@@ -271,7 +271,7 @@ test("the Move menu moves to a column, to the top and to the bottom", async ({
     .getByLabel(/^Move /)
     .click();
   const top = posted(page);
-  await page.getByRole("button", { name: "Move to top" }).click();
+  await page.getByRole("button", { name: "Top of this column" }).click();
   await top;
   expect((await idsIn(column(page, 3)))[0]).toBe(id);
   await card(page, id)

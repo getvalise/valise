@@ -5842,6 +5842,10 @@
     background: color-mix(in oklch, var(--danger) 4%, var(--background));
   }
 
+  .board-card.is-pending {
+    opacity: 0.6;
+  }
+
   .board-card.is-dragging {
     opacity: 0.35;
   }
@@ -5992,6 +5996,7 @@
   }
 
   .board-move-menu button {
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: flex-start;
@@ -6009,6 +6014,12 @@
 
   .board-move-menu button:is(:hover, :focus-visible) {
     background: var(--accent);
+  }
+
+  .board-move-menu button.is-first-column {
+    margin-top: 0.25rem;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 calc(var(--radius) - 4px) calc(var(--radius) - 4px);
   }
 
   .board-column-foot {
@@ -6108,18 +6119,11 @@
     gap: 0.25rem;
   }
 
-  .board-columns-ops > button {
-    display: grid;
-    width: 1.5rem;
-    height: 1.5rem;
-    place-items: center;
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 4px);
-    background: transparent;
-    color: var(--foreground);
+  .board-columns-left {
+    display: contents;
   }
 
-  .board-columns-ops > button:first-child svg {
+  .board-columns-left > svg {
     transform: rotate(180deg);
   }
 

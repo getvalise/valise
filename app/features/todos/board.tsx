@@ -108,6 +108,8 @@ export function TodoBoard({
   const queue = useRef<Move[]>([]);
   const inFlight = useRef<Move | null>(null);
   const snapshot = useRef<Item[] | null>(null);
+  // Cards whose move has not landed yet, dimmed until it does.
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
   const send = useCallback(() => {
     if (inFlight.current || queue.current.length === 0) return;
@@ -135,9 +137,15 @@ export function TodoBoard({
     if (mover.state !== "idle" || inFlight.current === null) return;
     const move = inFlight.current;
     inFlight.current = null;
+    setPending((ids) => {
+      const next = new Set(ids);
+      next.delete(move.id);
+      return next;
+    });
     if (mover.data?.boardError) {
       setNotice(`Could not move “${move.title}”: ${mover.data.boardError}`);
       queue.current = [];
+      setPending(new Set());
       if (snapshot.current) show(snapshot.current);
     } else {
       setNotice(null);
@@ -155,6 +163,7 @@ export function TodoBoard({
 
   const enqueue = (move: Move, previous: Item[]) => {
     if (snapshot.current === null) snapshot.current = previous;
+    setPending((ids) => new Set(ids).add(move.id));
     queue.current.push(move);
     send();
   };
@@ -387,7 +396,7 @@ export function TodoBoard({
                   {(item) => (
                     <KanbanCard<Item>
                       as="li"
-                      className={cardClass(item, opened)}
+                      className={`${cardClass(item, opened)}${pending.has(item.id) ? " is-pending" : ""}`}
                       disabled={!movable(item.card)}
                       key={item.id}
                       {...item}
@@ -598,15 +607,16 @@ function MoveMenu({
     (menu.current as unknown as { hidePopover(): void } | null)?.hidePopover();
     onMove(item, Number(column), position === "top" ? "top" : "bottom");
   };
-  const choices = columns.flatMap((column, index) => {
+  const ends =
+    movable(card) && !columns[current]?.done
+      ? [
+          { value: `${current}:top`, label: "Top of this column" },
+          { value: `${current}:bottom`, label: "Bottom of this column" },
+        ]
+      : [];
+  const others = columns.flatMap((column, index) => {
     if (done && column.done) return [];
     if (!done && !movable(card)) return [];
-    if (index === current && !column.done) {
-      return [
-        { value: `${index}:top`, label: "Move to top" },
-        { value: `${index}:bottom`, label: "Move to bottom" },
-      ];
-    }
     if (index === current) return [];
     return [
       {
@@ -619,6 +629,7 @@ function MoveMenu({
       },
     ];
   });
+  const choices = [...ends, ...others];
   if (choices.length === 0) return null;
   // A popover sits in the top layer, so a column's scroll box never clips
   // it; the button opens it without scripts, and Escape or a click outside
@@ -628,6 +639,7 @@ function MoveMenu({
       <button
         aria-label={`Move ${card.title}`}
         className="board-move"
+        data-slot="board-move"
         popoverTarget={menuId}
         title="Move"
         type="button"
@@ -647,8 +659,12 @@ function MoveMenu({
           <input name="intent" type="hidden" value="board-move-menu" />
           <input name="id" type="hidden" value={card.id} />
           <p className="board-move-label">Move “{card.title}” to</p>
-          {choices.map((choice) => (
+          {choices.map((choice, at) => (
             <button
+              className={
+                at === ends.length && at > 0 ? "is-first-column" : undefined
+              }
+              data-slot="board-move-item"
               key={choice.value}
               name="to"
               type="submit"

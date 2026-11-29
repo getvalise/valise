@@ -3,6 +3,7 @@ import { useFetcher, useNavigate } from "react-router";
 import { useHydrated, ViaFetcher } from "~/components/editable";
 import { Icon } from "~/components/icon";
 import { Modal } from "~/components/modal";
+import { Button } from "~/components/ui/button";
 import { type BoardColumn } from "~/concepts/board";
 import { type ListFilters, listHref } from "~/concepts/list-filters";
 
@@ -149,7 +150,9 @@ export function BoardColumnsEditor({
                   />
                 </td>
                 <td className="board-columns-ops">
-                  <button
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
                     aria-label={`Move ${column.name || `column ${index + 1}`} left`}
                     disabled={index === 0}
                     name="op"
@@ -157,9 +160,13 @@ export function BoardColumnsEditor({
                     type="submit"
                     value={`up:${index}`}
                   >
-                    <Icon name="expand" size={14} />
-                  </button>
-                  <button
+                    <span className="board-columns-left">
+                      <Icon name="expand" size={14} />
+                    </span>
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
                     aria-label={`Move ${column.name || `column ${index + 1}`} right`}
                     disabled={index === draft.length - 1}
                     name="op"
@@ -167,9 +174,11 @@ export function BoardColumnsEditor({
                     type="submit"
                     value={`down:${index}`}
                   >
-                    <Icon name="expanded" size={14} />
-                  </button>
-                  <button
+                    <Icon name="expand" size={14} />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
                     aria-label={`Remove ${column.name || `column ${index + 1}`}`}
                     disabled={draft.length === 1}
                     name="op"
@@ -180,21 +189,24 @@ export function BoardColumnsEditor({
                     value={`remove:${index}`}
                   >
                     <Icon name="remove" size={14} />
-                  </button>
+                  </Button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <button
-          className="add-value"
-          name="op"
-          onClick={local((rows) => [...rows, { name: "", tag: null }])}
-          type="submit"
-          value="add"
-        >
-          <Icon name="add" size={14} /> Add column
-        </button>
+        <div>
+          <Button
+            name="op"
+            onClick={local((rows) => [...rows, { name: "", tag: null }])}
+            size="sm"
+            type="submit"
+            value="add"
+            variant="outline"
+          >
+            <Icon name="add" size={14} /> Add column
+          </Button>
+        </div>
         {filters.project ? (
           <label className="board-columns-scope">
             <input
@@ -212,18 +224,12 @@ export function BoardColumnsEditor({
           </p>
         ) : null}
         <div className="board-columns-actions">
-          <button
-            className="btn btn-primary"
-            disabled={pending}
-            name="op"
-            type="submit"
-            value="save"
-          >
+          <Button disabled={pending} name="op" type="submit" value="save">
             {pending ? "Saving" : "Save columns"}
-          </button>
-          <button className="btn" name="op" type="submit" value="reset">
+          </Button>
+          <Button name="op" type="submit" value="reset" variant="outline">
             Reset to the default six
-          </button>
+          </Button>
         </div>
       </fetcher.Form>
     </Modal>
