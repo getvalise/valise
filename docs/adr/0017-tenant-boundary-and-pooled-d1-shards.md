@@ -446,6 +446,28 @@ unset until `todo:tdo_5986108d-2f2b-47bb-9156-5a2961708e35` picks a value from
 at least a week of metered usage. Mechanism and query:
 `docs/operations/vector-rebuild.md`.
 
+### 2026-11-29: daily reconciliation checks Vectorize instead of re-embedding
+
+The daily repair of an accepted vector no longer calls bge-m3. A due row whose
+acknowledgement belongs to its current epoch is checked with
+`VECTOR_INDEX.getByIds`, at most 20 ids a minute per drain
+(`app/search/vector-presence.ts`). A vector id is the SHA-256 stamp of model,
+partition and text, so an id present in the expected partition with exactly
+the expected metadata is what delivery would write; the row waits another day.
+A tombstone, or a passage whose source or file is no longer current, passes
+when the id is absent. Anything else drops its acknowledgement and goes back
+to delivery, which embeds or deletes it, in the same minute if a turn is free.
+Both writes are fenced on the epoch read with the page, so an edit, archive or
+new enrichment that lands during the check wins. A Vectorize error changes
+nothing and the rows are checked again the next minute.
+
+Production evidence from the 2026-11-29 cost model: `embedding_usage_daily`
+showed 1,642 to 1,775 source embeddings a day from 2026-11-03 to 2026-11-28
+against 1,789 `source_vector_pending` rows, 99% of embedding volume, because
+every accepted row was re-embedded daily. Checks no longer take the 20 memory
+or four source and file delivery turns a minute, so the capacity row in the
+table above now counts new and changed vectors only.
+
 ## Open questions
 
 - User-owned case or workspace-owned tenant: forced by shared ownership,

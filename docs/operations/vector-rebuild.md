@@ -133,23 +133,34 @@ Embedding and index-mutation waits have five-second deadlines. A stalled job
 backs off without preventing the remaining jobs from running. A timeout does
 not prove cancellation of a remote mutation; reconciliation still applies.
 
-Accepted rows are eligible for bounded reconciliation again after one day,
-including head/history re-embedding and repeated tombstone deletion. This catches
-late remote mutations a crashed worker could not report. Reconciliation shares
-the 20-job limit. The scheduled ceiling is 28,800 attempts/day, including daily reconciliation,
-not measured sustained capacity:
-5,000 settled generations consume 17.4% before writes/retries. A healthy empty
-5,000-generation index needs at least 250 minute ticks to accept its backfill;
-50-source enqueue pages keep ahead of delivery. The 2026-10-21 production census
-was 76 live memories and three revisions, not 5,000. At 300 tokens/generation,
-5,000 daily re-embeddings cost about $0.018 at $0.012/million tokens.
-28,800 attempts with 16KiB bodies cost about $1.42/day plus titles using four
-bytes/token. These are estimates, not token-metered bills or spending ceilings.
+Accepted rows are reconciled again after one day without an embedding. Each
+drain checks up to 20 due accepted rows a minute with `VECTOR_INDEX.getByIds`
+(`app/search/vector-presence.ts`). A head, history vector or current passage
+passes when its id is in the expected partition with exactly the expected
+metadata; a tombstone, or a passage whose source or file is no longer current,
+passes when its id is absent. A row that passes moves to the next day and
+keeps its acknowledgement. One that fails drops it (`completed_epoch = 0` for
+memories, `mutation_id = NULL` for passages) and is delivered again, in the
+same minute when a delivery turn is free. This catches late remote mutations a
+crashed worker could not report, and lost or misplaced vectors, at the price
+of one `getByIds` call and two D1 statements per drain a minute. Both writes
+are fenced on the epoch the page read; a Vectorize error leaves the rows due.
+Each drain reports `verified`, `requeued` and `verifyFailed` beside
+`delivered`.
 
-Pending and failed counts describe the latest delivery or reconciliation
-attempt. Claiming a previously accepted row marks it pending again. A failed
-reconciliation can therefore count as failed while its existing vector is still
-usable. These counters do not measure index visibility. `oldestPendingSeconds`
+Until 2026-11-29 reconciliation re-embedded every accepted row each day and
+shared the delivery turns: `embedding_usage_daily` showed about 1,770 bookmark
+passage embeddings a day for 1,789 ledger rows, 99% of all embedding volume.
+The scheduled ceiling of 28,800 memory delivery attempts a day now counts new
+and changed generations only, and is not measured sustained capacity. A
+healthy empty 5,000-generation index needs at least 250 minute ticks to accept
+its backfill; 50-source enqueue pages keep ahead of delivery. 28,800 attempts
+with 16KiB bodies cost about $1.42/day plus titles using four bytes/token.
+These are estimates, not token-metered bills or spending ceilings.
+
+Pending and failed counts describe the latest delivery attempt. A check that
+passes leaves an accepted row accepted; one that fails marks it pending, so a
+missing vector shows as pending until it is delivered again. These counters do not measure index visibility. `oldestPendingSeconds`
 measures enqueue-to-acceptance backlog age; `lastAcceptedAt` records acceptance,
 never visibility. Investigate a healthy-store backlog older than five minutes,
 or growing `failed`/`due` across ticks. Provider outages have no finite delivery

@@ -21,13 +21,14 @@ const embedding = Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0));
 const vectors = new Map<string, VectorizeVector>();
 const upsert = vi.fn<Vectorize["upsert"]>();
 const deleteByIds = vi.fn<Vectorize["deleteByIds"]>();
+const getByIds = vi.fn<Vectorize["getByIds"]>();
 const query = vi.fn<Vectorize["query"]>();
 const run = vi.fn();
 const bindings = {
   DB: db,
   AI: { run } as unknown as Pick<Ai, "run">,
   VALISE_VECTOR_NAMESPACE: "source-test",
-  VECTOR_INDEX: { upsert, deleteByIds, query },
+  VECTOR_INDEX: { upsert, deleteByIds, getByIds, query },
   TYPESAFE_API_KEY: "test",
 };
 
@@ -134,6 +135,11 @@ beforeEach(() => {
     for (const row of rows) vectors.set(row.id, row);
     return { mutationId: crypto.randomUUID() };
   });
+  getByIds
+    .mockReset()
+    .mockImplementation(async (ids) =>
+      ids.flatMap((id) => (vectors.has(id) ? [vectors.get(id)!] : [])),
+    );
   deleteByIds.mockReset().mockImplementation(async (ids) => {
     for (const id of ids) vectors.delete(id);
     return { mutationId: crypto.randomUUID() };
@@ -474,3 +480,137 @@ async function saveAndEnrich(
   await enrichSource(enrichEnv, "local", source.sourceId);
   return source.sourceId;
 }
+
+describe("daily reconciliation of delivered passages", () => {
+  const due = () =>
+    db.prepare("UPDATE source_vector_pending SET next_attempt_at = 0").run();
+  async function reconcile() {
+    const total = { delivered: 0, verified: 0, requeued: 0 };
+    for (;;) {
+      const report = await maintainSourceVectors(bindings);
+      if (!("verified" in report)) throw new Error("drain not configured");
+      total.delivered += report.delivered;
+      total.verified += report.verified ?? 0;
+      total.requeued += report.requeued ?? 0;
+      if (!report.delivered && !report.verified && !report.failed) return total;
+    }
+  }
+  const embeds = () =>
+    run.mock.calls.filter(([model]) => model === "@cf/baai/bge-m3").length;
+
+  it("checks an unchanged vector in Vectorize and embeds nothing", async () => {
+    const sourceId = await bookmark();
+    const passages = await passageCount(sourceId);
+    expect(await drain()).toBe(passages);
+    const acknowledged = await ledger();
+    run.mockClear();
+    upsert.mockClear();
+    await due();
+    expect(await reconcile()).toEqual({
+      delivered: 0,
+      verified: passages,
+      requeued: 0,
+    });
+    expect(embeds()).toBe(0);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(deleteByIds).not.toHaveBeenCalled();
+    expect(await ledger()).toEqual(acknowledged);
+    expect(
+      await db
+        .prepare(`SELECT COUNT(*) AS n FROM source_vector_pending
+          WHERE next_attempt_at BETWEEN unixepoch() + 86000 AND unixepoch() + 86400`)
+        .first(),
+    ).toEqual({ n: passages });
+    expect(
+      await db
+        .prepare(
+          "SELECT calls FROM embedding_usage_daily WHERE kind = 'source' AND user_id = 'local'",
+        )
+        .first(),
+    ).toEqual({ calls: passages });
+  });
+
+  it("re-embeds only the vector that is missing or stale in Vectorize", async () => {
+    const sourceId = await bookmark();
+    const passages = await passageCount(sourceId);
+    await drain();
+    const [missing, stale] = [...vectors.keys()];
+    vectors.delete(missing);
+    const moved = vectors.get(stale);
+    if (!moved) throw new Error("no vector");
+    vectors.set(stale, { ...moved, namespace: "s:elsewhere" });
+    run.mockClear();
+    await due();
+    expect(await reconcile()).toEqual({
+      delivered: 2,
+      verified: passages - 2,
+      requeued: 2,
+    });
+    expect(embeds()).toBe(2);
+    expect(vectors.size).toBe(passages);
+    expect(vectors.get(stale)?.namespace).toBe(moved.namespace);
+    expect(await sourceVectorCandidates(bindings, filters)).not.toEqual([]);
+  });
+
+  it("deletes the vector of a source archived since delivery without an embedding", async () => {
+    const sourceId = await bookmark();
+    await drain();
+    // Archived by a path that left the ledger alone, as an expiry would.
+    await db
+      .prepare(
+        "UPDATE sources SET archived_at = unixepoch() WHERE source_id = ?",
+      )
+      .bind(sourceId)
+      .run();
+    run.mockClear();
+    await due();
+    await reconcile();
+    expect(vectors.size).toBe(0);
+    expect(embeds()).toBe(0);
+    // Gone and meant to be gone: the next check confirms it.
+    await due();
+    expect(await reconcile()).toMatchObject({ delivered: 0, requeued: 0 });
+  });
+
+  it("lets an archive that lands during the check win over the check", async () => {
+    const sourceId = await bookmark();
+    const passages = await passageCount(sourceId);
+    await drain();
+    await due();
+    getByIds.mockImplementationOnce(async (ids) => {
+      await setSourceArchived(db, "local", sourceId, true);
+      return ids.flatMap((id) => (vectors.has(id) ? [vectors.get(id)!] : []));
+    });
+    const report = await maintainSourceVectors(bindings);
+    expect(report).toMatchObject({ verified: 0, requeued: 0 });
+    expect(
+      await db
+        .prepare(`SELECT COUNT(*) AS n FROM source_vector_pending
+          WHERE next_attempt_at = 0 AND mutation_id IS NULL`)
+        .first(),
+    ).toEqual({ n: passages });
+    await drain();
+    expect(vectors.size).toBe(0);
+  });
+
+  it("leaves rows due when Vectorize cannot answer", async () => {
+    await bookmark();
+    await drain();
+    await due();
+    getByIds.mockRejectedValueOnce(new Error("vectorize down"));
+    run.mockClear();
+    expect(await maintainSourceVectors(bindings)).toMatchObject({
+      delivered: 0,
+      verified: 0,
+      verifyFailed: expect.any(Number),
+    });
+    expect(embeds()).toBe(0);
+    expect(
+      await db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM source_vector_pending WHERE next_attempt_at > unixepoch()",
+        )
+        .first(),
+    ).toEqual({ n: 0 });
+  });
+});

@@ -58,6 +58,7 @@ const vectorIndex = {
   query: async () => ({ matches: [], count: 0 }),
   upsert: async () => ({ mutationId: "m" }),
   deleteByIds: async () => ({ mutationId: "m" }),
+  getByIds: async () => [],
 } as unknown as Vectorize;
 
 describe("source drain query plans", () => {
@@ -87,6 +88,29 @@ describe("source drain query plans", () => {
       ),
     ).toBe(true);
     expect(details.some((d) => d.includes("enrichment_id=?"))).toBe(true);
+  });
+
+  it("checks delivered passages through the per-enrichment key", async () => {
+    await db
+      .prepare(`INSERT INTO source_vector_pending
+        (namespace, user_id, enrichment_id, source_id, chunk, stamp, mutation_id)
+        VALUES ('s:plan-test', 'local', 'enr_plan', 'src_plan', 0, 'stamp', 'm')`)
+      .run();
+    try {
+      const seen: Seen[] = [];
+      await maintainSourceVectors({
+        DB: recording(seen),
+        AI: ai,
+        VALISE_VECTOR_NAMESPACE: "plan-test",
+        VECTOR_INDEX: vectorIndex,
+      } as never);
+      const details = await plan(seen, "SELECT c.enrichmentId, c.userId");
+      expect(details.filter((d) => userOnly.test(d))).toEqual([]);
+      expect(details.some((d) => d.includes("enrichment_id=?"))).toBe(true);
+    } finally {
+      await db.prepare("DELETE FROM source_vector_pending").run();
+      await db.prepare("DELETE FROM asset_drain_state").run();
+    }
   });
 
   it("scopes search candidates without a user-only enrichment scan", async () => {

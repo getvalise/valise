@@ -37,11 +37,12 @@ const embedding = Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0));
 const vectors = new Map<string, VectorizeVector>();
 const upsert = vi.fn<Vectorize["upsert"]>();
 const deleteByIds = vi.fn<Vectorize["deleteByIds"]>();
+const getByIds = vi.fn<Vectorize["getByIds"]>();
 const query = vi.fn<Vectorize["query"]>();
 const bindings = {
   DB: db,
   AI: env.AI,
-  VECTOR_INDEX: { upsert, deleteByIds, query },
+  VECTOR_INDEX: { upsert, deleteByIds, getByIds, query },
   VALISE_VECTOR_NAMESPACE: namespace,
 };
 let mutation = 0;
@@ -55,6 +56,11 @@ beforeEach(async () => {
     for (const row of rows) vectors.set(row.id, row);
     return { mutationId: String(++mutation) };
   });
+  getByIds
+    .mockReset()
+    .mockImplementation(async (ids) =>
+      ids.flatMap((id) => (vectors.has(id) ? [vectors.get(id)!] : [])),
+    );
   deleteByIds.mockReset().mockImplementation(async (ids) => {
     for (const id of ids) vectors.delete(id);
     return { mutationId: String(++mutation) };
@@ -1331,5 +1337,84 @@ describe("durable vector delivery", () => {
     expect(second).toMatchObject({ scanned: 2, done: true, pending: 52 });
     const final = await backfillVectors(bindings, second.cursor);
     expect(final).toMatchObject({ scanned: 0, done: true, pending: 52 });
+  });
+});
+
+describe("daily reconciliation of settled memory vectors", () => {
+  const due = () =>
+    db.prepare("UPDATE vector_pending SET next_attempt_at = 0").run();
+
+  it("checks unchanged heads and history in Vectorize and embeds nothing", async () => {
+    const memory = await add("first");
+    await drainVectors(bindings);
+    await edit(memory.id, "second");
+    await drainVectors(bindings);
+    expect(vectors.size).toBe(2);
+    const settled = await jobs();
+    vi.mocked(env.AI.run).mockClear();
+    upsert.mockClear();
+    await due();
+    expect(await drainVectors(bindings)).toMatchObject({
+      delivered: 0,
+      verified: 2,
+      requeued: 0,
+    });
+    expect(env.AI.run).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await vectorStatus(db, namespace)).toMatchObject({ pending: 0 });
+    expect((await jobs()).map(({ next_attempt_at: _, ...job }) => job)).toEqual(
+      settled.map(({ next_attempt_at: _, ...job }) => job),
+    );
+    expect(
+      await db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM vector_pending WHERE next_attempt_at > unixepoch() + 86000",
+        )
+        .first(),
+    ).toEqual({ n: 2 });
+  });
+
+  it("re-embeds a missing head and a history vector found in the head partition", async () => {
+    const memory = await add("first");
+    await drainVectors(bindings);
+    const history = [...vectors.values()][0];
+    await edit(memory.id, "second");
+    await drainVectors(bindings);
+    const head = [...vectors.values()].find((v) => v.id !== history.id);
+    if (!head) throw new Error("no head");
+    vectors.delete(head.id);
+    vectors.set(history.id, { ...history, namespace: tenantNamespace });
+    vi.mocked(env.AI.run).mockClear();
+    await due();
+    expect(await drainVectors(bindings)).toMatchObject({
+      delivered: 2,
+      verified: 0,
+      requeued: 2,
+    });
+    expect(env.AI.run).toHaveBeenCalledTimes(2);
+    expect(vectors.get(head.id)?.namespace).toBe(tenantNamespace);
+    expect(vectors.get(history.id)?.namespace).toBe(`h:${tenantNamespace}`);
+    expect(await vectorStatus(db, namespace)).toMatchObject({ pending: 0 });
+  });
+
+  it("lets an edit that lands during the check win over the check", async () => {
+    const memory = await add("first");
+    await drainVectors(bindings);
+    await due();
+    getByIds.mockImplementationOnce(async (ids) => {
+      await edit(memory.id, "second");
+      return ids.flatMap((id) => (vectors.has(id) ? [vectors.get(id)!] : []));
+    });
+    expect(await drainVectors(bindings)).toMatchObject({
+      verified: 0,
+      requeued: 0,
+    });
+    // The edit's new epoch is still owed delivery, not pushed to tomorrow.
+    expect(await vectorStatus(db, namespace)).toMatchObject({ pending: 2 });
+    await drainVectors(bindings);
+    expect(await vectorStatus(db, namespace)).toMatchObject({ pending: 0 });
+    expect([...vectors.values()].map((v) => v.namespace).sort()).toEqual(
+      [`h:${tenantNamespace}`, tenantNamespace].sort(),
+    );
   });
 });

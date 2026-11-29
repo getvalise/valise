@@ -14,6 +14,12 @@ import { capBody, type ProjectionRow } from "~/search/project";
 import type { SearchFilters } from "~/search/query";
 import type { VectorDeliveryEnv } from "~/search/vector-outbox";
 import {
+  type ExpectedVector,
+  storedVectors,
+  VECTOR_VERIFY_LIMIT,
+  vectorInPlace,
+} from "~/search/vector-presence";
+import {
   queryVector,
   reserveQueryEmbedding,
   tenantVectorNamespace,
@@ -177,6 +183,8 @@ type VectorJob = {
   stamp: string;
   attempts: number;
   epoch: number;
+  /** 1 once a mutation was acknowledged in this epoch: due means verify. */
+  delivered: number;
 };
 
 /** Publication changes dirty every recorded namespace in the authoritative batch. */
@@ -192,7 +200,11 @@ export function assetVectorInvalidateStatement(
     .bind(assetId, userId);
 }
 
-/** Four bounded chunks/minute, token-fenced retries, retained delete targets. */
+/**
+ * Four bounded chunks/minute, token-fenced retries, retained delete targets,
+ * and up to twenty delivered chunks a minute checked against Vectorize
+ * without an embedding.
+ */
 export async function maintainAssetVectors(env: VectorDeliveryEnv) {
   if (!env.VALISE_VECTOR_NAMESPACE || !env.AI || !env.VECTOR_INDEX)
     return { configured: false, delivered: 0, failed: 0 };
@@ -248,21 +260,28 @@ export async function maintainAssetVectors(env: VectorDeliveryEnv) {
       tenants.map(async ({ userId }) => {
         const { results } =
           await env.DB.prepare(`SELECT namespace, user_id AS userId,
-    processing_id AS processingId, asset_id AS assetId, chunk, stamp, attempts, epoch
+    processing_id AS processingId, asset_id AS assetId, chunk, stamp, attempts, epoch,
+    mutation_id IS NOT NULL AS delivered
     FROM asset_vector_pending WHERE namespace = ? AND user_id = ? AND next_attempt_at <= unixepoch()
-      AND lease_until <= unixepoch() ORDER BY next_attempt_at, processing_id, chunk LIMIT 4`)
-            .bind(namespace, userId)
+      AND lease_until <= unixepoch() ORDER BY next_attempt_at, processing_id, chunk LIMIT ?`)
+            .bind(namespace, userId, VECTOR_VERIFY_LIMIT)
             .all<VectorJob>();
         return results;
       }),
     );
-    const jobs: VectorJob[] = [];
-    for (let round = 0; round < 4 && jobs.length < 4; round++) {
-      for (const page of pages) {
-        if (page[round]) jobs.push(page[round]);
-        if (jobs.length === 4) break;
+    const roundRobin = (wanted: (job: VectorJob) => boolean, limit: number) => {
+      const picked: VectorJob[] = [];
+      const queues = pages.map((page) => page.filter(wanted));
+      for (let round = 0; picked.length < limit; round++) {
+        if (queues.every((queue) => round >= queue.length)) break;
+        for (const queue of queues) {
+          if (queue[round]) picked.push(queue[round]);
+          if (picked.length === limit) break;
+        }
       }
-    }
+      return picked;
+    };
+    const jobs = roundRobin((job) => !job.delivered, 4);
     await env.DB.prepare(
       "UPDATE asset_drain_state SET after_user_id = ? WHERE namespace = ? AND lease_token = ?",
     )
@@ -272,6 +291,13 @@ export async function maintainAssetVectors(env: VectorDeliveryEnv) {
         drainToken,
       )
       .run();
+    const verification = await verifyAssetVectors(
+      env,
+      namespace,
+      roundRobin((job) => Boolean(job.delivered), VECTOR_VERIFY_LIMIT),
+    );
+    // A missing vector is repaired this minute when a turn is free.
+    jobs.push(...verification.requeued.slice(0, 4 - jobs.length));
     let delivered = 0;
     let failed = 0;
     let budgetDeferred = 0;
@@ -410,7 +436,15 @@ export async function maintainAssetVectors(env: VectorDeliveryEnv) {
         failed++;
       }
     }
-    return { configured: true, delivered, failed, budgetDeferred };
+    return {
+      configured: true,
+      delivered,
+      failed,
+      budgetDeferred,
+      verified: verification.verified,
+      requeued: verification.requeued.length,
+      verifyFailed: verification.failed,
+    };
   } finally {
     await env.DB.prepare(
       "UPDATE asset_drain_state SET lease_token = NULL, lease_until = 0 WHERE namespace = ? AND lease_token = ?",
@@ -418,6 +452,99 @@ export async function maintainAssetVectors(env: VectorDeliveryEnv) {
       .bind(namespace, drainToken)
       .run();
   }
+}
+
+/**
+ * The daily reconciliation of delivered chunks, without bge-m3: the same
+ * rule as `verifySourceVectors` in `source-vectors.ts`. Liveness is
+ * `liveOutput`'s, so an asset that expired or lost its owner's verification
+ * since delivery has its vector deleted, as the re-delivery did.
+ */
+async function verifyAssetVectors(
+  env: VectorDeliveryEnv,
+  namespace: string,
+  rows: VectorJob[],
+): Promise<{ verified: number; requeued: VectorJob[]; failed: number }> {
+  const base = env.VALISE_VECTOR_NAMESPACE;
+  if (!rows.length || !base || !env.VECTOR_INDEX)
+    return { verified: 0, requeued: [], failed: 0 };
+  const { results: live } = await env.DB.prepare(
+    `SELECT o.processing_id AS processingId, o.user_id AS userId FROM asset_processing_outputs o
+    JOIN asset_processing_heads h USING (processing_id) JOIN assets a ON a.asset_id = h.asset_id
+    JOIN users u ON u.user_id = a.user_id AND (u.role = 'owner' OR u.email_verified = 1)
+    WHERE o.processing_id IN (SELECT value FROM json_each(?))
+      AND h.user_id = o.user_id AND a.user_id = o.user_id
+      AND a.state = 'ready' AND a.archived_at IS NULL
+      AND a.object_id = o.object_id AND (a.expires_at IS NULL OR a.expires_at > unixepoch())`,
+  )
+    .bind(JSON.stringify([...new Set(rows.map((row) => row.processingId))]))
+    .all<{ processingId: string; userId: string }>();
+  const current = new Set(
+    live.map((row) => `${row.userId} ${row.processingId}`),
+  );
+  let stored: Map<string, VectorizeVector>;
+  try {
+    stored = await storedVectors(
+      env.VECTOR_INDEX,
+      rows.map((row) => row.stamp),
+      5000,
+    );
+  } catch {
+    return { verified: 0, requeued: [], failed: rows.length };
+  }
+  const partitions = new Map<string, string>();
+  for (const row of rows)
+    if (!partitions.has(row.userId))
+      partitions.set(
+        row.userId,
+        `a:${await tenantVectorNamespace(base, row.userId)}`,
+      );
+  const inPlace: VectorJob[] = [];
+  const requeued: VectorJob[] = [];
+  for (const row of rows) {
+    const expected: ExpectedVector = current.has(
+      `${row.userId} ${row.processingId}`,
+    )
+      ? {
+          id: row.stamp,
+          namespace: partitions.get(row.userId) ?? "",
+          metadata: {
+            docKey: `asset:${row.assetId}`,
+            processingId: row.processingId,
+            chunk: row.chunk,
+            stamp: row.stamp,
+          },
+        }
+      : null;
+    (vectorInPlace(stored, row.stamp, expected) ? inPlace : requeued).push(row);
+  }
+  const keys = (list: VectorJob[]) =>
+    JSON.stringify(list.map((row) => [row.processingId, row.chunk, row.epoch]));
+  const fenced = `namespace = ? AND mutation_id IS NOT NULL AND lease_until <= unixepoch()
+    AND (processing_id, chunk, epoch) IN
+      (SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?))`;
+  const [kept, reopened] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE asset_vector_pending SET next_attempt_at = unixepoch() + 86400,
+        attempts = 0, error_code = NULL WHERE ${fenced}`,
+    ).bind(namespace, keys(inPlace)),
+    env.DB.prepare(
+      `UPDATE asset_vector_pending SET mutation_id = NULL, next_attempt_at = 0 WHERE ${fenced}
+      RETURNING processing_id AS processingId, chunk`,
+    ).bind(namespace, keys(requeued)),
+  ]);
+  const reopenedKeys = new Set(
+    (reopened.results as { processingId: string; chunk: number }[]).map(
+      (row) => `${row.processingId} ${row.chunk}`,
+    ),
+  );
+  return {
+    verified: kept.meta.changes,
+    requeued: requeued
+      .filter((row) => reopenedKeys.has(`${row.processingId} ${row.chunk}`))
+      .map((row) => ({ ...row, delivered: 0 })),
+    failed: 0,
+  };
 }
 
 function repairUncertainAssetMutation(db: D1Database, job: VectorJob) {

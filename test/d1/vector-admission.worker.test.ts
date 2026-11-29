@@ -21,7 +21,7 @@ const deleteByIds = vi.fn<Vectorize["deleteByIds"]>();
 const bindings = {
   DB: db,
   AI: env.AI,
-  VECTOR_INDEX: { upsert, deleteByIds },
+  VECTOR_INDEX: { upsert, deleteByIds, getByIds: async () => [] },
   VALISE_VECTOR_NAMESPACE: namespace,
   VALISE_VECTOR_BACKLOG_CAP: "3",
 };
