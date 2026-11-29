@@ -8,7 +8,10 @@ import {
   requireConsoleActor,
   requireSameOriginAction,
 } from "~/console/context.server";
-import { waitingQuestions } from "~/console/memory-sections.server";
+import {
+  openOwnerQuestions,
+  waitingQuestions,
+} from "~/console/memory-sections.server";
 import { parseSubjectCreate } from "~/console/subject-forms.server";
 import { MemorySections } from "~/features/memories/sections";
 import type { Route } from "./+types/memory-subjects";
@@ -23,6 +26,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   return {
     ...(await actor.store.subjects.list(page)),
     waiting: await waitingQuestions(actor.store),
+    questions: await openOwnerQuestions(actor.store),
     page,
     creating: url.searchParams.get("create") === "subject",
   };
@@ -62,7 +66,11 @@ export default function Subjects({
       title="Memories"
       lede="Subjects group supporting memories around a current understanding. Tags remain independent."
       sections={
-        <MemorySections current="subjects" waiting={loaderData.waiting} />
+        <MemorySections
+          current="subjects"
+          questions={loaderData.questions}
+          waiting={loaderData.waiting}
+        />
       }
     >
       <ItemList className="subjects" label="Subjects">

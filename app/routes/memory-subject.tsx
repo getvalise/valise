@@ -18,7 +18,10 @@ import {
   requireSameOriginAction,
 } from "~/console/context.server";
 import { afterSave } from "~/console/forms.server";
-import { waitingQuestions } from "~/console/memory-sections.server";
+import {
+  openOwnerQuestions,
+  waitingQuestions,
+} from "~/console/memory-sections.server";
 import {
   parseSubjectAction,
   validateSubjectField,
@@ -66,6 +69,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     candidates,
     tags: vocabulary.tags,
     waiting: await waitingQuestions(actor.store),
+    questions: await openOwnerQuestions(actor.store),
   };
 }
 
@@ -219,7 +223,11 @@ export default function SubjectDetail({ loaderData }: Route.ComponentProps) {
       title={subject.name}
       lede={`${subject.kind} · ${subject.description || "No description yet"}`}
       sections={
-        <MemorySections current="subjects" waiting={loaderData.waiting} />
+        <MemorySections
+          current="subjects"
+          questions={loaderData.questions}
+          waiting={loaderData.waiting}
+        />
       }
     >
       {/* Delete and Restore are one control in one place (P12). */}

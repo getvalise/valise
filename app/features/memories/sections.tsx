@@ -8,10 +8,13 @@ import { SubNav } from "~/components/ui";
 export function MemorySections({
   current,
   waiting,
+  questions,
 }: {
-  current: "all" | "subjects" | "review";
+  current: "all" | "subjects" | "review" | "tidy";
   /** Waiting questions; null when the count could not be read. */
   waiting: number | null;
+  /** Open drift-hygiene questions, where the page read them. */
+  questions?: number | null;
 }) {
   return (
     <SubNav
@@ -36,6 +39,16 @@ export function MemorySections({
             waiting === 1
               ? "1 question waiting"
               : `${waiting} questions waiting`,
+        },
+        {
+          href: "/memories/tidy",
+          label: "Tidy",
+          current: current === "tidy",
+          count: questions || undefined,
+          countLabel:
+            questions === 1
+              ? "1 question waiting"
+              : `${questions} questions waiting`,
         },
       ]}
     />

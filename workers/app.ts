@@ -16,6 +16,7 @@ import {
   sweepBuiltinSkills,
   syncBuiltinSkills,
 } from "~/concepts/builtin-skills";
+import { nightlyDriftHygiene } from "~/concepts/drift";
 import { HOOK_FILE_PATH, serveHookFile } from "~/concepts/hook-manifest";
 import { cleanupLibrary } from "~/concepts/library";
 import { overnightMemoryReview } from "~/concepts/memory-review";
@@ -315,6 +316,14 @@ export default {
       meterJob(env, "otel_retention", purgeRemovedMembers).then((report) => {
         if (report.members || report.errors.length)
           console.log(JSON.stringify({ event: "otel_retention", ...report }));
+      }),
+    );
+    // Project and tag spellings folded into the most-used one, each merge
+    // logged with undo; fuzzier pairs only as rare questions.
+    // docs/design/drift-hygiene.md.
+    ctx.waitUntil(
+      meterJob(env, "drift_hygiene", nightlyDriftHygiene).then((report) => {
+        console.log(JSON.stringify({ event: "drift_hygiene", ...report }));
       }),
     );
     // One tarball per GitHub repository and one download per skills.sh

@@ -484,6 +484,13 @@
       "when": 1795958638104,
       "tag": "0070_mcp_call_trace",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1795967754234,
+      "tag": "0071_drift_hygiene",
+      "breakpoints": true
     }
   ]
 }

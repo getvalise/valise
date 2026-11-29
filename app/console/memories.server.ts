@@ -17,7 +17,10 @@ import {
   parseMemoryId,
   parseMemoryLinkEdit,
 } from "~/console/forms.server";
-import { waitingQuestions } from "~/console/memory-sections.server";
+import {
+  openOwnerQuestions,
+  waitingQuestions,
+} from "~/console/memory-sections.server";
 import { fileSize, MAX_OBJECT_BYTES, ObjectRefused } from "~/r2/objects";
 import type { Route } from "../routes/+types/memories";
 
@@ -78,6 +81,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     editing,
     opened,
     waiting: await waitingQuestions(actor.store),
+    questions: await openOwnerQuestions(actor.store),
     links: opened
       ? await memoriesStore.links(opened.slice("memory:".length), true)
       : [],

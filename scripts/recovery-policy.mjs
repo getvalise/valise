@@ -58,6 +58,10 @@ export const TABLES = [
   "vector_snapshots",
   "transcripts",
   "transcript_turns",
+  // Drift hygiene: the undo log and the owner's answers. A merge before its items.
+  "drift_merges",
+  "drift_merge_items",
+  "drift_questions",
   // Load captured eligibility last: memory/link INSERT triggers have run by then.
   "memory_review_pending",
 ];
@@ -107,6 +111,8 @@ export const OMITTED = [
   // The scheduled backup's own run log and alert state. ADR-0019.
   "backup_runs",
   "backup_alerts",
+  // The nightly drift-hygiene run log; the merges it made are in drift_merges.
+  "drift_runs",
 ];
 
 export function checkTables(names) {

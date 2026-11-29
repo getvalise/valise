@@ -881,6 +881,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 24px;
+    min-width: 24px;
     color: var(--ink-3);
     font-size: 0.75rem;
     font-weight: 500;

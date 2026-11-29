@@ -3,6 +3,7 @@ import { docKey } from "~/search/project";
 import { type HitProvenance, readProvenance } from "~/search/provenance";
 import { search } from "~/search/query";
 import { vectorSnapshotStatement } from "~/search/vector-outbox";
+import { foldSpellings } from "./drift";
 import { everyTagSql, type ListFilters, tagsParam } from "./list-filters";
 import {
   type MemoryRelation,
@@ -77,6 +78,8 @@ export async function saveMemory(
   input: MemoryDraft,
   provenance: Provenance,
 ): Promise<SavedMemory> {
+  // An existing spelling of the same project or tag wins (drift hygiene).
+  input = await foldSpellings(env.DB, provenance.userId, input);
   const id = `mem_${crypto.randomUUID()}`;
   const createdAt = Math.floor(Date.now() / 1000);
   const tagsJson = JSON.stringify(input.tags);
@@ -442,6 +445,8 @@ export async function editMemory(
 ): Promise<ConsoleMemory | null> {
   const current = await getMemory(env.DB, provenance.userId, id);
   if (current === null) return null;
+  if (edit.project !== undefined || edit.tags !== undefined)
+    edit = await foldSpellings(env.DB, provenance.userId, edit);
 
   const links = await memoryLinkStatements(env.DB, id, relates, provenance);
   const now = Math.floor(Date.now() / 1000);

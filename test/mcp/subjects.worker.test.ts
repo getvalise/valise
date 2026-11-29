@@ -290,6 +290,15 @@ describe("subject suggestions (ADR-0012, 2026-11-05)", () => {
     ).id as string;
     const a = await tagged("Wrote the first program", ["ada-lovelace"]);
     const b = await tagged("Worked with Babbage", ["Ada_Lovelace", "history"]);
+    // Saving folds a new spelling into the one already in use (drift
+    // hygiene); force the variant back, as rows saved before that rule hold.
+    await db
+      .prepare("UPDATE memories SET tags_json = ? WHERE memory_id = ?")
+      .bind(
+        JSON.stringify(["Ada_Lovelace", "history"]),
+        b.replace("memory:", ""),
+      )
+      .run();
     await tagged("Unrelated", ["ada"]);
 
     const suggested = (s: Record<string, unknown>) =>
