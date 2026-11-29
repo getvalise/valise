@@ -549,3 +549,59 @@ sandbox; the owner's reading is the control.
     tests check the brief's lines, the project filter, the cut, and the
     suspension line. Reports from real machines in production are the
     owner's to observe.
+- 2026-11-30, the standard handoff entry, and its contract, recorded before
+  the control was built. To-do
+  todo:tdo_5b17f0ff-e438-4b8a-b418-7c046feb7673.
+  - The entry is `handoff`, on `Stop`. Its argv is `["node",
+    "./handoff.mjs"]`, and its one file is `app/hooks/standard/handoff.mjs`,
+    a port of `handoff-on-stop.sh` from dumkydewilde/tools #107.
+    - Gates: `min_context_tokens: 120000`, `changed_since_last_run`,
+      `git_repo_only`.
+    - Outputs: `HANDOFF.md`. Timeout 300 s, daily cap $0.50, 20 runs a day.
+  - What the original did itself, the runner now does: the git and context
+    gates, the per-repository lock, detaching, ignoring SIGHUP and the
+    recursion guard. The script keeps the rest:
+    - skip a stop that follows a blocked stop (`stop_hook_active`)
+    - condense the transcript (user and assistant text, tool calls, tool
+      errors; tool output dropped; the last 200,000 characters)
+    - gather the git state
+    - run `claude -p --model haiku --output-format json` with no settings,
+      tools or MCP servers
+    - write the scripted header and the model's Markdown
+    - report `total_cost_usd` as the run's cost
+    
+    It is Node rather than bash, so it needs no `jq` and no BSD or GNU
+    `date` and `stat`. `HANDOFF_MODEL` still picks the model.
+  - Locally it writes `HANDOFF.md` at the repository root, through a temp
+    file under `.git`, for the Herdr `handoff-md` pane. Its result is
+    "HANDOFF.md written, N lines".
+  - On a cloud VM (`CLAUDE_CODE_REMOTE=true`) it writes no file. The
+    handoff, asked for in under 1,800 characters and cut to 2,000, is the
+    run's result. It reaches the next session through the brief.
+  - The brief therefore shows the newest result in the session's project
+    whole, up to the 2 KiB the server keeps. Other results stay cut to 400
+    characters. A local result is one line, so only a cloud handoff is ever
+    long.
+  - The runner still refuses a declared output that git neither ignores nor
+    keeps under `.git/`. On a cloud VM without a global ignore for
+    `HANDOFF.md`, the repository must list it in `.gitignore`; otherwise
+    the run is refused and the brief names the failure. Whether the runner
+    should add such an output to `.git/info/exclude` itself, as the
+    original script did, is the owner's decision. It is asked, not taken.
+  - Getting it: when no entry is named `handoff`, the Runnable hooks section
+    on `/hooks` offers "Propose the standard handoff hook". It is a form
+    under the session alone, because it only proposes. It stores the
+    version as the console's proposal and opens its review. Approval is the
+    passkey flow, as for any proposal.
+    - With scripting off, it is the same form.
+    - Its failure states are those of `propose_hook`. When an entry named
+      `handoff` exists, the control is not shown.
+  - Evidence boundary:
+    - The script is run by the real runner against a scratch repository,
+      with a stand-in `claude` on PATH, locally and as a cloud VM.
+    - A worker test checks that the console's proposal carries the file
+      byte for byte.
+    - A Playwright walkthrough at 1280 and 390 px proposes the entry and
+      lands on its review.
+    - A real `claude -p` run and its cost are the owner's first session
+      after approving it.
