@@ -1,9 +1,18 @@
 {
   "name": "valise",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "The Valise connector for Claude Code: skills, memories, and to-dos over MCP, with session headers and hooks that nudge capture and recall.",
   "author": {
-    "name": "getvalise"
+    "name": "getvalise",
+    "url": "https://getvalise.dev"
   },
-  "license": "Apache-2.0"
+  "homepage": "https://getvalise.dev",
+  "repository": "https://github.com/getvalise/valise",
+  "license": "Apache-2.0",
+  "keywords": ["mcp", "skills", "memory", "todos", "agents"],
+  "icon": "./assets/icon.png",
+  "privacyPolicyUrl": "https://getvalise.dev/privacy",
+  "network": {
+    "hosts": ["app.valise.run"]
+  }
 }

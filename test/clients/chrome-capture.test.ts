@@ -9,6 +9,7 @@ it("passes the isolated Chrome capture client suite", () => {
       "--test-reporter=tap",
       "clients/chrome-extension/test/client.test.mjs",
       "clients/chrome-extension/test/oauth.test.mjs",
+      "clients/chrome-extension/test/package.test.mjs",
     ],
     { encoding: "utf8" },
   );

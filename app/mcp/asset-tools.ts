@@ -7,6 +7,7 @@ import {
   assetRef,
   MAX_ASSET_BYTES,
 } from "~/concepts/assets";
+import { toolHints } from "~/mcp/annotations";
 import { resourceContents } from "~/mcp/attachment-resources";
 import {
   getAssetDownloadInput,
@@ -34,6 +35,7 @@ export function registerAssetTools(
     "upload_asset",
     {
       title: "Upload a file to Valise",
+      annotations: toolHints("upload_asset"),
       description:
         "Store a file, such as a screenshot or PDF, so another session or machine can fetch it later by id. When the user attached the file in this chat and your client passes attachments as file, send it as file: Valise downloads and stores it, and the call returns it ready. Otherwise give file_name and size: the result has the asset id and a short-lived HTTP PUT URL, and running the returned command sends the bytes and stores the file. Never put file contents in a tool argument. Pass folder with a stored asset's id to keep the new file in that asset's folder, such as a page's stylesheet beside the page.",
       inputSchema: uploadAssetInput,
@@ -118,6 +120,7 @@ export function registerAssetTools(
     "update_asset",
     {
       title: "Update a Valise file's details",
+      annotations: toolHints("update_asset"),
       description:
         "Change a stored file's title, description, project, tags, or expiry, or group it: folder moves it into another file's folder and folder_name renames its folder. page publishes an HTML file as a page, private or public, or takes it down; the result's page.url is the link to give the user. Send only the fields you are changing. The file's bytes never change; a new version is a new upload. fetch lists a file's folder and the files in it.",
       inputSchema: updateAssetInput,
@@ -201,6 +204,7 @@ export function registerAssetTools(
     "get_asset_download",
     {
       title: "Get a Valise file download URL",
+      annotations: toolHints("get_asset_download"),
       description:
         "Get a short-lived URL that downloads a stored file's original bytes, for an asset id from search, fetch, or a note. Download it right away with any HTTP client; keep the asset id, not the URL.",
       inputSchema: getAssetDownloadInput,

@@ -5,7 +5,9 @@
  * To-do side filled in and once added, each in the light and the dark theme,
  * then the archived page in the archive viewer. The popup is a real action
  * popup at its real size, opened through CDP as test/ui/fixtures/extension.ts
- * does.
+ * does. `store/` gets the Chrome Web Store screenshots: 1280x800, the page
+ * as captured with the popup laid over its top right corner, where Chrome
+ * opens it. docs/operations/chrome-web-store.md.
  *
  *   npm run dev
  *   node scripts/extension-shots.mjs
@@ -20,12 +22,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { DEV_ORIGIN } from "./dev-lever.mjs";
+import { DEV_PASSWORD } from "./dev-setup.mjs";
 
 const out = process.env.VALISE_SHOTS_DIR ?? ".context/evidence/extension-popup";
-const password =
-  process.env.VALISE_ADMIN_PASSWORD ?? "local-development-password-01";
+const password = process.env.VALISE_ADMIN_PASSWORD ?? DEV_PASSWORD;
 const dir = mkdtempSync(join(tmpdir(), "valise-extension-"));
-mkdirSync(out, { recursive: true });
+mkdirSync(`${out}/store`, { recursive: true });
+// The Chrome Web Store takes screenshots at exactly 1280x800 or 640x400.
+const STORE = { width: 1280, height: 800 };
 
 const debugPort = await new Promise((done) => {
   const server = createServer().listen(0, () => {
@@ -43,6 +47,9 @@ const context = await chromium.launchPersistentContext("", {
     `--remote-debugging-port=${debugPort}`,
   ],
 });
+// A second browser composes the store shots: a new page in the extension's
+// browser takes focus, and Chrome closes the popup when it loses focus.
+const composer = await chromium.launch({ channel: "chromium" });
 const cdp = await context.browser().newBrowserCDPSession();
 const { id } = await cdp.send("Extensions.loadUnpacked", { path: dir });
 
@@ -147,13 +154,33 @@ header { border-bottom: 4px solid #1d3557; background: url("stripe.png") repeat-
     });
   });
   const page = await context.newPage();
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize(STORE);
   await page.goto(`https://capture.example.org${story}`);
+
+  /** The page behind the popup, with the popup where Chrome draws it. */
+  async function storeFrame(popup, name, scheme) {
+    const [behind, front] = await Promise.all([
+      page.screenshot(),
+      popup.screenshot(),
+    ]);
+    const frame = await composer.newPage();
+    await frame.setViewportSize(STORE);
+    await frame.setContent(
+      `<body style="margin:0;position:relative;width:${STORE.width}px;height:${STORE.height}px;overflow:hidden">
+<img src="data:image/png;base64,${behind.toString("base64")}" style="display:block">
+<img src="data:image/png;base64,${front.toString("base64")}" style="position:absolute;top:8px;right:16px;border-radius:8px;box-shadow:0 8px 28px rgb(0 0 0 / .28)">
+</body>`,
+      { waitUntil: "load" },
+    );
+    await frame.screenshot({ path: `${out}/store/${name}-${scheme}.png` });
+    await frame.close();
+  }
 
   async function themes(popup, name) {
     for (const scheme of ["light", "dark"]) {
       await popup.emulateMedia({ colorScheme: scheme });
       await popup.screenshot({ path: `${out}/${name}-${scheme}.png` });
+      await storeFrame(popup, name, scheme);
     }
     const [width, height, content] = await popup.evaluate(() => [
       window.innerWidth,
@@ -197,11 +224,14 @@ header { border-bottom: 4px solid #1d3557; background: url("stripe.png") repeat-
   await saved.locator("#todo-added").waitFor();
   await themes(saved, "todo-added");
   const archive = await saved.locator("#archive-link").getAttribute("href");
+  await consolePage.setViewportSize(STORE);
   await consolePage.goto(archive);
   await consolePage.waitForLoadState("networkidle");
   await consolePage.screenshot({ path: `${out}/archive-viewer.png` });
+  await consolePage.screenshot({ path: `${out}/store/archive-viewer.png` });
   console.log(`Archive viewer at ${new URL(consolePage.url()).pathname}`);
   console.log(`Screenshots in ${out}`);
 } finally {
+  await composer.close();
   await context.close();
 }

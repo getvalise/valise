@@ -130,9 +130,9 @@ matches the three Limited Use prohibitions above.
 
 | Asset | Requirement | Source | Valise |
 |---|---|---|---|
-| Manifest icons | 128 px required, 48 and 16 px recommended, 32 px in the example; no WebP or SVG. | [icons](https://developer.chrome.com/docs/extensions/reference/manifest/icons) | None in 0.9.0 |
-| Store icon | 128x128 PNG, 96x96 artwork with 16 px transparent padding per side. | [images](https://developer.chrome.com/docs/webstore/images) | None |
-| Screenshots | 1 to 5, exactly 1280x800 or 640x400, square corners, full bleed. | [images](https://developer.chrome.com/docs/webstore/images) | `npm run shots:extension` makes popup-sized shots only |
+| Manifest icons | 128 px required, 48 and 16 px recommended, 32 px in the example; no WebP or SVG. | [icons](https://developer.chrome.com/docs/extensions/reference/manifest/icons) | 16, 32, 48 and 128 px in `clients/chrome-extension/icons/`, from `public/favicon.svg` by `node clients/chrome-extension/icons.mjs` |
+| Store icon | 128x128 PNG, 96x96 artwork with 16 px transparent padding per side. | [images](https://developer.chrome.com/docs/webstore/images) | `icons/icon-128.png`, drawn that way |
+| Screenshots | 1 to 5, exactly 1280x800 or 640x400, square corners, full bleed. | [images](https://developer.chrome.com/docs/webstore/images) | `npm run shots:extension`, with `npm run dev` running, writes eleven 1280x800 PNGs to `store/` in its output folder: the fixture article with the popup drawn over it, unsaved, Note open, saved, to-do form and to-do added, light and dark, and the archive viewer. They show fixture content only |
 | Small promo tile | 440x280 PNG or JPEG. Optional, but items without one are shown after items with one. | [images](https://developer.chrome.com/docs/webstore/images) | None |
 | Marquee | 1400x560, optional, needed to be featured. | [images](https://developer.chrome.com/docs/webstore/images) | None |
 | `name`, `description` | At most 75 and 132 characters. | [prepare](https://developer.chrome.com/docs/webstore/prepare) (2023-10-16) | 14 and 130 |
@@ -189,6 +189,11 @@ Detailed description draft:
 
 - Upload a ZIP with `manifest.json` at its root and no comments in the
   manifest ([prepare](https://developer.chrome.com/docs/webstore/prepare)).
+  `npm run package:extension` builds one into a temporary directory and writes
+  `release/valise-capture-<version>.zip` with its SHA-256. It refuses a
+  manifest with a `key`, a missing icon, a description over 132 characters or
+  a version Chrome cannot parse. The zip is reproducible (`scripts/zip.mjs`),
+  so the SHA-256 names what was uploaded.
 - Every upload needs a higher `version` than the last: one to four
   dot-separated integers, 0 to 65535, no leading zeros
   ([version](https://developer.chrome.com/docs/extensions/reference/manifest/version);
@@ -223,7 +228,7 @@ Detailed description draft:
    (`todo:tdo_0f44f7bd-4bb3-4760-a311-2722eb39145e`).
 4. Create a reviewer account on app.valise.run with a password sign-in and
    sample captures.
-5. Create the item, upload the ZIP, fill the listing, privacy practices and
+5. Create the item, upload the ZIP from `npm run package:extension`, fill the listing, privacy practices and
    test instructions from this file, choose visibility, submit, and answer the
    reviewers.
 6. Decide whether the store build keeps optional `https://*/*` for

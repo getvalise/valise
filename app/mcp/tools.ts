@@ -50,6 +50,7 @@ import {
 } from "~/concepts/transcripts";
 import { unreadableSummary } from "~/concepts/update-summary";
 import type { SearchConcept } from "~/db/schema";
+import { SKILL_TOOL_HINTS, toolHints } from "~/mcp/annotations";
 import { fetchAsset, registerAssetTools } from "~/mcp/asset-tools";
 import {
   attachmentEntries,
@@ -287,6 +288,8 @@ export async function createServer(
   server.registerTool(
     "read_skill_file",
     {
+      title: "Read a Valise skill file",
+      annotations: toolHints("read_skill_file"),
       description:
         "Read a text supporting file referenced by an already-loaded skill. Pass its name and a path from its files manifest, such as references/guide.md. Read only files needed for the task. To load the skill instructions first, use its skill_<name> tool or get_skill. Does not execute files; binary files require MCP resources/read.",
       inputSchema: readSkillFileInput,
@@ -309,6 +312,7 @@ export async function createServer(
     "create_todo",
     {
       title: "Create a Valise to-do",
+      annotations: toolHints("create_todo"),
       description:
         "Create durable cross-session work when another agent may need to claim it. Use a concise title and the project that owns the work. Name the repo, files, or page in refs when you already know them; do not go looking first.",
       inputSchema: createTodoInput,
@@ -336,6 +340,7 @@ export async function createServer(
     "list_ready",
     {
       title: "List ready Valise to-dos",
+      annotations: toolHints("list_ready"),
       description:
         "List pending, unblocked to-dos before starting cross-session work. Call claim_todo before working a listed ticket. Pass include_blocked to also see blocked ones with their blocked_on, such as a to-do waiting on a PR that may have merged since. A pending to-do can still hold progress in its updates; for what is going on in a project, pass activity.",
       inputSchema: listReadyInput,
@@ -394,6 +399,7 @@ export async function createServer(
     "get_brief",
     {
       title: "Get bounded Valise orientation",
+      annotations: toolHints("get_brief"),
       description:
         "Orient a new session without hooks or guessed search keywords: the project's core memory and the global one, which hold what every session should know first, then recent projects and rollup IDs, ready work, active claims, blockers, recent completions and changed memories. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
       inputSchema: getBriefInput,
@@ -450,6 +456,7 @@ export async function createServer(
     "list_todos",
     {
       title: "Page through Valise to-dos",
+      annotations: toolHints("list_todos"),
       description:
         "Enumerate tasks by project, state, or completion time: completed_since (inclusive) and completed_before (exclusive), Unix seconds. Returns compact state, blockers and progress summaries, never full task bodies. Follow next_cursor with the same filters until null for a complete report; fetch IDs for evidence. Stable creation-time ordering excludes later inserts; state membership stays live, not a snapshot. For a bounded mixed-context orientation use get_brief; for work to claim use list_ready.",
       inputSchema: listTodosInput,
@@ -476,6 +483,7 @@ export async function createServer(
     "claim_todo",
     {
       title: "Claim a Valise to-do",
+      annotations: toolHints("claim_todo"),
       description:
         "Atomically claim a ready to-do before beginning it. With its id already in the conversation, claim it directly; do not search for it first. Keep the returned fencing token for update_todo and complete_todo. Claiming a manually blocked to-do reopens it: do that only once its blocked_on is resolved. Claiming a done to-do reopens it too: do that only when its work turns out unfinished or has to be redone. Structured prerequisites must all be done; claim never clears them.",
       inputSchema: claimTodoInput,
@@ -503,6 +511,7 @@ export async function createServer(
     "update_todo",
     {
       title: "Update a claimed Valise to-do",
+      annotations: toolHints("update_todo"),
       description:
         "Append a finding, renew the lease, repoint refs, manually block, or release a to-do you hold, with its fencing token. Release when you stop before finishing, so it is claimable again at once instead of when the lease expires. For a relation-only edit, pass relations without token: set its parent or add/remove blocking prerequisites. Relations never clear manual blocked_on or cascade completion.",
       inputSchema: updateTodoInput,
@@ -544,6 +553,7 @@ export async function createServer(
     "complete_todo",
     {
       title: "Complete a Valise to-do",
+      annotations: toolHints("complete_todo"),
       description:
         "Close a to-do with a concise result summary. If you hold it, include the fencing token returned by claim_todo. To close one nobody holds, such as work already finished elsewhere, omit the token; do not claim it first. A to-do another agent holds is refused.",
       inputSchema: completeTodoInput,
@@ -585,6 +595,7 @@ export async function createServer(
     "edit_todo_tags",
     {
       title: "Edit a Valise to-do's tags",
+      annotations: toolHints("edit_todo_tags"),
       description:
         "Add or remove tags on an existing to-do, including priority:1 (highest) through priority:5 (lowest). Pass add_tags and/or remove_tags; other tags stay unchanged. To replace a priority, remove the old tag and add the new one together. Needs no claim or token and never changes state, blockers or another agent's lease. Returns the saved tags; does not delete or recreate the to-do.",
       inputSchema: editTodoTagsInput,
@@ -601,6 +612,7 @@ export async function createServer(
     "comment_todo",
     {
       title: "Comment on a Valise to-do",
+      annotations: toolHints("comment_todo"),
       description:
         "Leave a comment on any to-do: a question for whoever holds it, an answer to one, or context the next agent needs. Needs no claim and no token, and does not change who holds it or its state. Your own findings on a to-do you hold go in update_todo.",
       inputSchema: commentTodoInput,
@@ -627,6 +639,7 @@ export async function createServer(
     "search",
     {
       title: "Search Valise",
+      annotations: toolHints("search"),
       description:
         "Search context another client saved in Valise. For broad questions about what is saved on a topic or author, omit type and set include_library: true to search all kinds together. For requests specifically for files, books or PDFs, use type: asset; for bookmarks and saved references, use type: source. Files match metadata and available processed text; unprocessed file contents are not indexed. Sources match notes, authors and captured page text; set author for one person's sources. Use a returned id with fetch for the full item and extraction coverage. Cite a library passage you use; do not pad an answer with ones you do not.",
       inputSchema: searchInput,
@@ -772,6 +785,7 @@ export async function createServer(
     "list_skills",
     {
       title: "List Valise skills",
+      annotations: toolHints("list_skills"),
       description:
         "List every available skill when you need reusable instructions; only the most-used ones also appear as skill_ tools. Call get_skill only for a skill you decide to use.",
       inputSchema: listSkillsInput,
@@ -796,6 +810,7 @@ export async function createServer(
     "get_skill",
     {
       title: "Get a Valise skill",
+      annotations: toolHints("get_skill"),
       description:
         "Get the full SKILL.md for a listed skill. Omit version for the current version, or provide it to retrieve an older immutable version.",
       inputSchema: getSkillInput,
@@ -813,6 +828,7 @@ export async function createServer(
     "publish_skill",
     {
       title: "Publish a Valise skill",
+      annotations: toolHints("publish_skill"),
       description:
         "Publish a reusable procedure as a skill: a complete SKILL.md with YAML name and description frontmatter. Use this whenever the user wants instructions others should follow, including a house procedure, a checklist, or a workflow. A fact or a preference is save_memory instead. Publishing creates an immutable version and makes it current.",
       inputSchema: publishSkillInput,
@@ -837,6 +853,7 @@ export async function createServer(
     "fetch",
     {
       title: "Fetch a Valise item",
+      annotations: toolHints("fetch"),
       description:
         "Fetch the full authoritative skill, memory, to-do, or subject after search or list_subjects returns its id. Do not guess ids. A to-do leads with its status line; its updates come newest first, ten per page, with next_cursor for older ones. A to-do may carry related_library, one saved page or file that may bear on it: use it only if it changes the answer, citing it; otherwise ignore it. A transcript comes a page of turns at a time, each line tagged [t-<n>]: pass a link to one message (transcript:<id>#t-<n>, or the console URL a person pastes) to read it with five turns either side, and follow prev_cursor or next_cursor only if you need more.",
       inputSchema: fetchInput,
@@ -879,6 +896,7 @@ export async function createServer(
     "save_memory",
     {
       title: "Save a memory",
+      annotations: toolHints("save_memory"),
       description:
         "Save a claim only when a future agent will act better because of it; saving nothing is the default. One durable claim per memory: an insight, a fact, a preference, a reference, or a decision a person explicitly chose or approved. Default session learnings to insight. Title the claim in one sentence; put conclusion, evidence, and pointers back in the body. When it corrects an existing memory, pass relates with kind supersedes so the older one leaves search. Where work stands belongs in a to-do, and a reusable procedure in publish_skill. The server refuses a status snapshot, a restatement of an existing memory and generic advice, and says what to do instead.",
       inputSchema: saveMemoryInput,
@@ -967,6 +985,7 @@ export async function createServer(
     "edit_memory",
     {
       title: "Edit or link a memory",
+      annotations: toolHints("edit_memory"),
       description:
         "Change an existing memory's title, body, type, tags, or project, or link it to another memory with relates. Send only fields you are changing; project: null clears the project. Content edits keep the previous wording in history. A link-only call does not edit the claim. A supersedes link takes the older memory out of search and the brief at once, unless the owner stated it and you did not: that one waits for the owner to confirm it in the console. A core memory (type core, which get_brief returns first) changes only through patch, never body; a result over its cap is refused, naming the lines to move into their own memories.",
       inputSchema: editMemoryInput,
@@ -1083,6 +1102,7 @@ export async function createServer(
     "list_subjects",
     {
       title: "List memory subjects",
+      annotations: toolHints("list_subjects"),
       description:
         "List the user's memory subjects: a person, topic, area or profile that groups supporting memories under a current understanding. Pass name to find one. 30 a page, by name; has_more means another page. fetch a subject's id for its summary and members.",
       inputSchema: listSubjectsInput,
@@ -1109,6 +1129,7 @@ export async function createServer(
     "list_memories",
     {
       title: "Page through Valise memories",
+      annotations: toolHints("list_memories"),
       description:
         "Enumerate saved memories, newest saved first, by project, memory_type, tags (all must match), or updated_since (inclusive) and updated_before (exclusive), Unix seconds. Returns compact rows with a one-line summary, never bodies; fetch an id for the whole memory. Follow next_cursor with the same filters until null for a complete listing; an edit never moves a row between pages. To find memories about a topic, use search instead.",
       inputSchema: listMemoriesInput,
@@ -1132,6 +1153,7 @@ export async function createServer(
     "save_subject",
     {
       title: "Create a memory subject",
+      annotations: toolHints("save_subject"),
       description:
         "Create a subject to group memories about one person, topic, area or the user's profile. Names are unique per user, ignoring case: when one already exists, it is returned with created: false and nothing is created. Add memories and a summary with edit_subject.",
       inputSchema: saveSubjectInput,
@@ -1159,6 +1181,7 @@ export async function createServer(
     "edit_subject",
     {
       title: "Edit, organize or delete a memory subject",
+      annotations: toolHints("edit_subject"),
       description:
         "Change a subject's name, kind or description, add or remove supporting memories, set its summary to an existing memory or write a new one, or delete or restore it. Send only what changes; deleted goes alone. Deleting hides the subject and keeps every memory; deleted: false brings it back.",
       inputSchema: editSubjectInput,
@@ -1185,6 +1208,7 @@ export async function createServer(
     "list_hooks",
     {
       title: "List Valise hook text",
+      annotations: toolHints("list_hooks"),
       description:
         "List the text Valise injects into a session at SessionStart, at Stop, and after a failed shell command, with each entry's id, and the runnable hooks with the version approved to run and any awaiting the owner. A client without Valise's hooks receives the enabled text as server instructions instead. Call this before edit_hook changes or removes an entry.",
       inputSchema: listHooksInput,
@@ -1211,6 +1235,7 @@ export async function createServer(
     "edit_hook",
     {
       title: "Edit Valise hook text",
+      annotations: toolHints("edit_hook"),
       description:
         "Change the text Valise injects into every future session, when the user asks to change what their hooks say. One entry per call: add puts new text in its own entry, change edits an entry's text, enabled, or every_turns, and remove deletes a custom entry. Send only the fields you are changing. Machines with the hooks pick up the change within ten minutes; a chat app reads it when it next connects, and ChatGPT only after its connector is refreshed.",
       inputSchema: editHookInput,
@@ -1240,6 +1265,7 @@ export async function createServer(
     "propose_hook",
     {
       title: "Propose a runnable Valise hook",
+      annotations: toolHints("propose_hook"),
       description:
         "Propose a hook that runs a command on the user's machines at SessionStart, Stop or SessionEnd, with its scripts inline, when the user asks for a hook that does something rather than says something. Nothing runs until the owner approves this exact version in the console; until then the previously approved version, if any, keeps running. The hook must print nothing, write only its declared outputs, and report its cost to $VALISE_HOOK_REPORT. For hook text, use edit_hook.",
       inputSchema: proposeHookInput,
@@ -1379,6 +1405,7 @@ async function registerSkillTools(
       skillToolName(skill.name),
       {
         title: skill.name,
+        annotations: SKILL_TOOL_HINTS,
         // The lead clause is doing real work. A skill's own description is
         // written for a host that activates it as a mode; as a tool it sits
         // next to the tools it talks about, and without this it wins turns
