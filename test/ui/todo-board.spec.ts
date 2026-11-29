@@ -239,14 +239,18 @@ test("the keyboard picks a card up with Space, moves it with arrows, and drops i
   await link.focus();
   await page.keyboard.press("Space");
   await expect(card(page, before[0])).toHaveClass(/\bis-dragging\b/);
-  const region = page.locator("[id^='DndLiveRegion']");
-  await expect(region).toContainText("Picked up");
-  // Under load an arrow pressed before dnd-kit has measured the cards moves
-  // nothing; the announcement says when one landed, so press until it does.
+  // dnd-kit announces the card over itself once it has measured the cards;
+  // an arrow pressed before that moves nothing. The next card shifting up
+  // says the arrow landed, so press until it does.
+  await expect(page.locator("[id^='DndLiveRegion']")).toContainText("is over");
   for (let tries = 0; tries < 3; tries++) {
     await page.keyboard.press("ArrowDown");
     try {
-      await expect(region).toContainText("is over", { timeout: 2000 });
+      await expect(card(page, before[1])).toHaveAttribute(
+        "style",
+        /translate3d\(0px, -\d/,
+        { timeout: 2000 },
+      );
       break;
     } catch (missed) {
       if (tries === 2) throw missed;
