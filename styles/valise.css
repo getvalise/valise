@@ -6768,6 +6768,43 @@
     white-space: normal;
   }
 
+  /* A failed or canceled row's second line, where a blocked row's sits and
+     at its measure: what happened, then Reopen, and Cancel on a failed one. */
+  .todo-ended {
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+  }
+
+  .todo-ended > form,
+  .todo-state-actions > form {
+    display: contents;
+  }
+
+  .todo-ended button.small {
+    flex: 0 0 auto;
+    height: 1.5rem;
+    padding: 0 0.5rem;
+  }
+
+  .todo-list .todo-ended {
+    margin-left: 1.75rem;
+    padding-block: 0 0.125rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+
+  .todo-detail .todo-ended {
+    margin-left: 0;
+  }
+
+  /* Block this and Cancel to-do: one line of quiet actions under the status. */
+  .todo-state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+  }
+
   .todo-last-update-when {
     color: var(--muted-foreground);
   }
@@ -7146,7 +7183,7 @@
     position: relative;
   }
 
-  .todo-state-slot.editing > p.todo-state {
+  .todo-state-slot.editing > .todo-state-actions {
     visibility: hidden;
   }
 
@@ -7162,6 +7199,20 @@
   .ghost-link {
     color: var(--ink-3);
     font-size: 0.8125rem;
+  }
+
+  /* The same quiet action as a button, where it posts a form. */
+  button.ghost-link {
+    min-height: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  button.ghost-link:hover {
+    color: var(--ink);
+    text-decoration: underline;
   }
 
   /* A fact's value may now be an editable, which must not inherit the label. */

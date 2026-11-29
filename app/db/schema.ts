@@ -923,7 +923,7 @@ export const todos = sqliteTable(
     project: text("project"),
     tagsJson: text("tags_json").notNull().default("[]"),
     state: text("state", {
-      enum: ["pending", "claimed", "done", "blocked"],
+      enum: ["pending", "claimed", "done", "blocked", "failed", "canceled"],
     })
       .notNull()
       .default("pending"),
@@ -971,7 +971,7 @@ export const todos = sqliteTable(
     index("todos_user_state").on(table.userId, table.state, table.updatedAt),
     check(
       "todos_state_check",
-      sql`${table.state} IN ('pending','claimed','done','blocked')`,
+      sql`${table.state} IN ('pending','claimed','done','blocked','failed','canceled')`,
     ),
   ],
 );
@@ -1026,7 +1026,15 @@ export const todoUpdates = sqliteTable(
       .notNull()
       .references(() => todos.todoId),
     kind: text("kind", {
-      enum: ["progress", "claim", "release", "complete", "blocked"],
+      enum: [
+        "progress",
+        "claim",
+        "release",
+        "complete",
+        "blocked",
+        "failed",
+        "canceled",
+      ],
     }).notNull(),
     author: text("author").notNull(),
     /** The author's session name, beside `author`, which stays the lease holder. */
@@ -1046,7 +1054,7 @@ export const todoUpdates = sqliteTable(
     index("todo_updates_todo").on(table.todoId, table.createdAt),
     check(
       "todo_updates_kind_check",
-      sql`${table.kind} IN ('progress','claim','release','complete','blocked')`,
+      sql`${table.kind} IN ('progress','claim','release','complete','blocked','failed','canceled')`,
     ),
   ],
 );

@@ -237,7 +237,7 @@ export function selectBrief(rows: BriefRows, window: BriefWindow) {
     window: { since: window.since, until: window.now },
     // Whole, never cut: what every session in the project starts from.
     core: rows.cores,
-    note: "Bounded orientation, not a complete store or lease authority. Fetch ids before acting; list_todos paginates stored states, list_ready selects work to claim. Blocked includes stored blocked tasks and pending work waiting on manual reasons or unfinished dependencies; state and blocked_on are unchanged. State mirrors the coordinator asynchronously.",
+    note: "Bounded orientation, not a complete store or lease authority. Fetch ids before acting; list_todos paginates stored states, list_ready selects work to claim. Blocked includes stored blocked tasks, failed tasks awaiting a retry or a cancel, and pending work waiting on manual reasons or unfinished dependencies; state and blocked_on are unchanged. State mirrors the coordinator asynchronously.",
     // First, because a stopped job is the one thing here nobody else will say.
     stopped_jobs: rows.jobs.map((job) => ({
       ...job,

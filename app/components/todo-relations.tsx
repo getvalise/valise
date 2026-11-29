@@ -138,6 +138,7 @@ export function TodoRelationSection({
           ))}
         </ul>
       ) : null}
+      <EndedPrerequisites relations={relations} />
       {relations.child_progress.total > 0 ? (
         <p className="muted small">
           {relations.child_progress.done} of {relations.child_progress.total}{" "}
@@ -248,7 +249,33 @@ function RelatedLink({ todo }: { todo: RelatedTodo }) {
 }
 
 function pillTone(state: string) {
+  if (state === "failed") return "blocked";
+  if (state === "canceled") return "done";
   return state === "claimed" || state === "blocked" || state === "done"
     ? state
     : "pending";
+}
+
+/**
+ * A prerequisite that failed or was canceled never becomes done by itself,
+ * so the to-do behind it waits until someone acts. Says on what, and what
+ * clears it, under the list that holds the remove (ADR-0018, amendment of
+ * 2026-11-29).
+ */
+function EndedPrerequisites({ relations }: { relations: TodoRelations }) {
+  const ended = relations.depends_on.filter(
+    (todo) => todo.state === "failed" || todo.state === "canceled",
+  );
+  if (!ended.length) return null;
+  return (
+    <>
+      {ended.map((todo) => (
+        <p className="muted small" key={todo.id} role="note">
+          {todo.state === "failed"
+            ? `Waiting on “${todo.title}”, which failed. This stays unclaimable until it is retried or the relation is removed.`
+            : `Waiting on “${todo.title}”, which was canceled. Remove the relation, or point it at the work that replaced it.`}
+        </p>
+      ))}
+    </>
+  );
 }

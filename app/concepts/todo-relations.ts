@@ -12,11 +12,33 @@ export function todoDependenciesReadySql(table = "todos") {
       AND (r.user_id <> ${table}.user_id OR prerequisite.todo_id IS NULL OR prerequisite.state <> 'done')
   )`;
 }
-/** Orientation category, not a stored state or a replacement manual reason. */
+/**
+ * Orientation category, not a stored state or a replacement manual reason.
+ * Failed work counts: nobody will pick it up until someone retries or
+ * cancels it (ADR-0018, amendment of 2026-11-29).
+ */
 export function todoEffectivelyBlockedSql(table = "todos") {
-  return `(${table}.state = 'blocked' OR (${table}.state = 'pending'
+  return `(${table}.state IN ('blocked', 'failed') OR (${table}.state = 'pending'
     AND (${table}.blocked_on IS NOT NULL OR NOT ${todoDependenciesReadySql(table)})))`;
 }
+/**
+ * A dependent of a failed or canceled to-do waits until a person decides:
+ * retry the prerequisite, or re-point or drop the dependency. The refusal
+ * names which, because no state change on the dependent can clear it.
+ */
+export function endedPrerequisite(
+  id: string,
+  state: "failed" | "canceled",
+): string {
+  return state === "failed"
+    ? `prerequisite ${id} failed; retry it by claiming it, or remove the dependency`
+    : `prerequisite ${id} was canceled; remove the dependency or point it at the work that replaced it`;
+}
+
+export function canceledPrerequisite(id: string): string {
+  return `${id} is canceled and cannot become a prerequisite; reopen it first or depend on the work that replaced it`;
+}
+
 export const TODO_GRAPH_FENCE_SQL =
   "EXISTS (SELECT 1 FROM todo_relation_fences WHERE user_id = ? AND token = ?)";
 

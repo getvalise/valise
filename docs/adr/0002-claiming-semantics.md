@@ -283,6 +283,41 @@ the holder's re-claim and the refusals around it, revival after and before
 the alarm, the refusals after a re-claim, another agent or a release, a
 prerequisite added while the lease lapsed, and the release's alarm.
 
+## Amendment, 2026-11-29: failed and canceled end a claim without finishing it
+
+Owner decision of 2026-11-24, todo:tdo_222f00d4-0a99-4aca-b6ce-4df82243add3.
+"Tried and could not" and "superseded" were closed as `done` with a note, and
+under ADR-0018 that made every dependent claimable. Two states join the four:
+`failed` and `canceled`. Migration 0081 widens `todos.state` and
+`todo_updates.kind` (`failed`, `canceled`); ADR-0018's amendment of the same
+date holds readiness and the console.
+
+Every transition still goes through the coordinator. The holder ends its claim
+with `complete(..., outcome)`: `done`, `failed` or `canceled`, one
+`todo_updates` row of kind `complete`, `failed` or `canceled`, `completed_at`
+set to the time it closed. A claimed prerequisite was never done, so no outcome
+of a claim changes a dependent's readiness, and all three share admission.
+
+Closing without a token (`close`, the 2026-11-06 amendment) takes `done` or
+`canceled`. `failed` is refused there, because it says someone tried, which is
+what the token proves. A live claim still refuses, and a done to-do is refused
+with a pointer to reopen it first. The console's override takes `canceled` as
+well as `pending`, `blocked` and `done`, and fences a holder out as any
+override does. Leaving `done` for `canceled` (or `failed`) follows the reopen
+rules: exclusive admission, refused under a live dependent claim, guarded by
+`uncertain_reopens`.
+
+A claim of a failed to-do retries it and one of a canceled to-do reopens it,
+as a claim of a done one does: the token bumps, the `claim` row reads
+`retried a failed to-do` or `reopened a canceled to-do`, and the batch writes
+`state = 'claimed'` and clears `completed_at` with the fence, so D1 never
+shows a closed to-do with a holder. Only leaving `done` is marked uncertain:
+neither failed nor canceled was satisfying a dependent. The console's reopen
+is the override to `pending`.
+
+The coordinator's SQLite `coordinator_todos.state` is untyped text, so it needs
+no migration. `test/mcp/todo-outcomes.worker.test.ts` covers each path.
+
 ## Consequences
 
 ADR-0018 extends the per-ticket FIFO with shared readiness/exclusive graph

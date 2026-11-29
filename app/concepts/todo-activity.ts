@@ -40,6 +40,8 @@ export const STATUS_KINDS: readonly TodoUpdate["kind"][] = [
   "comment",
   "blocked",
   "complete",
+  "failed",
+  "canceled",
 ];
 
 /**
@@ -47,7 +49,12 @@ export const STATUS_KINDS: readonly TodoUpdate["kind"][] = [
  * leaves that state: a reopen is a release, and claiming a blocked to-do
  * resolves its blocker. Past one, those entries are history, not status.
  */
-const STATE_KINDS: readonly TodoUpdate["kind"][] = ["blocked", "complete"];
+const STATE_KINDS: readonly TodoUpdate["kind"][] = [
+  "blocked",
+  "complete",
+  "failed",
+  "canceled",
+];
 const TRANSITION_KINDS: readonly TodoUpdate["kind"][] = ["claim", "release"];
 
 /** The newest entry that says where the work stands, if any. */
@@ -209,8 +216,9 @@ export type ActivityTodo = {
 export const ACTIVITY_DONE_DAYS = 7;
 
 /**
- * What is going on in a project: every open to-do and those finished in the
- * last week, grouped claimed, pending, blocked, done, and within each group
+ * What is going on in a project: every open to-do, failed ones included, and
+ * those done or canceled in the last week, grouped claimed, pending, blocked,
+ * failed, then done and canceled, and within each group
  * the most recent activity first, whether that was an edit or an update.
  * The answer to "what is going on", which the ready queue is not: it hides
  * claimed work, and orders by row edits rather than by progress.
@@ -233,11 +241,12 @@ export async function listActivity(
                 COALESCE((SELECT MAX(created_at) FROM todo_comments c
                   WHERE c.todo_id = t.todo_id), 0)) AS active_at
          FROM todos t
-        WHERE t.user_id = ? AND (t.state <> 'done' OR t.completed_at >= ?)
+        WHERE t.user_id = ?
+          AND (t.state NOT IN ('done', 'canceled') OR t.completed_at >= ?)
           AND (? IS NULL OR t.project = ?)
         ORDER BY CASE t.state
                    WHEN 'claimed' THEN 0 WHEN 'pending' THEN 1
-                   WHEN 'blocked' THEN 2 ELSE 3 END,
+                   WHEN 'blocked' THEN 2 WHEN 'failed' THEN 3 ELSE 4 END,
                  active_at DESC, t.todo_id
         LIMIT ?`,
     )
