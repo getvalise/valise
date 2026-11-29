@@ -19,16 +19,27 @@
  * - Escape clears the active card and calls `onDragCancel`, so the caller
  *   can undo the column change drag over made; a drop on a column with no
  *   card under it does not move the card to the end of the data.
- * - Announcements name columns, not their ids, and the overlay copy is
- *   hidden from assistive technology.
+ * - Announcements name columns, not their ids.
+ * - Collision detection keeps the last target for a frame after a card
+ *   changes column (dnd-kit's multiple-containers example), so the layout
+ *   shift cannot bounce it between two columns.
+ * - A column sorts as a vertical list and cards move by translation only:
+ *   dnd-kit's default grid strategy and scale stretched a card to the
+ *   height of the one whose place it took, and cards differ in height.
+ * - The drag overlay is `KanbanProvider`'s `overlay` render prop, not a
+ *   tunnel-rat portal each card fills: a card that re-rendered on every
+ *   overlay measurement refilled the tunnel and looped until React stopped it
+ *   (error #185) once columns were wide enough for the measurement to move.
  */
 import type {
   Announcements,
+  CollisionDetection,
   DndContextProps,
   DragEndEvent,
   DraggableAttributes,
   DragOverEvent,
   DragStartEvent,
+  UniqueIdentifier,
 } from "@dnd-kit/core";
 import {
   closestCenter,
@@ -47,6 +58,7 @@ import {
   SortableContext,
   sortableKeyboardCoordinates,
   useSortable,
+  verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -54,14 +66,14 @@ import {
   type ElementType,
   type HTMLAttributes,
   type ReactNode,
+  useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import tunnel from "tunnel-rat";
 import { cn } from "~/lib/utils";
-
-const t = tunnel();
 
 export type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 
@@ -164,10 +176,9 @@ export const KanbanCard = <T extends KanbanItemProps = KanbanItemProps>({
     transform,
     isDragging,
   } = useSortable({ id, disabled });
-  const { activeCardId } = useContext(KanbanContext) as KanbanContextProps;
   const style = {
     transition,
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
   };
   const body = children ?? <p>{name}</p>;
   return (
@@ -191,13 +202,6 @@ export const KanbanCard = <T extends KanbanItemProps = KanbanItemProps>({
           {body}
         </HandleContext.Provider>
       </Element>
-      {activeCardId === id && (
-        <t.In>
-          <div aria-hidden="true" className={cn(className, "is-overlay")}>
-            {body}
-          </div>
-        </t.In>
-      )}
     </>
   );
 };
@@ -219,7 +223,7 @@ export const KanbanCards = <T extends KanbanItemProps = KanbanItemProps>({
   const filteredData = data.filter((item) => item.column === props.id);
   const items = filteredData.map((item) => item.id);
   return (
-    <SortableContext items={items}>
+    <SortableContext items={items} strategy={verticalListSortingStrategy}>
       <Element className={className} {...props} id={undefined}>
         {filteredData.map(children)}
       </Element>
@@ -244,6 +248,14 @@ export type KanbanProviderProps<
   onDragEnd?: (event: DragEndEvent) => void;
   onDragOver?: (event: DragOverEvent) => void;
   onDragCancel?: () => void;
+  /** What the drag overlay shows for the card being dragged. */
+  overlay?: (item: T) => ReactNode;
+};
+
+// The worker's tsconfig has no DOM lib; effects run only in the browser.
+const frames = globalThis as unknown as {
+  requestAnimationFrame(callback: () => void): number;
+  cancelAnimationFrame(frame: number): void;
 };
 
 export const KanbanProvider = <
@@ -259,9 +271,34 @@ export const KanbanProvider = <
   columns,
   data,
   onDataChange,
+  overlay = (item) => <p>{item.name}</p>,
   ...props
 }: KanbanProviderProps<T, C>) => {
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const active = activeCardId
+    ? data.find((item) => item.id === activeCardId)
+    : undefined;
+
+  // dnd-kit's multiple-containers guard: right after a card changes column
+  // the layout shifts under the pointer, and a fresh collision can name the
+  // column it left, which moves it back, and so on until React stops the
+  // loop (error #185). Until the next frame, keep the last target.
+  const lastOverId = useRef<UniqueIdentifier | null>(null);
+  const movedColumn = useRef(false);
+  useEffect(() => {
+    if (!movedColumn.current) return;
+    const frame = frames.requestAnimationFrame(() => {
+      movedColumn.current = false;
+    });
+    return () => frames.cancelAnimationFrame(frame);
+  }, [data]);
+  const collisionDetection: CollisionDetection = useCallback((args) => {
+    if (movedColumn.current && lastOverId.current !== null)
+      return [{ id: lastOverId.current }];
+    const found = closestCenter(args);
+    if (found[0]) lastOverId.current = found[0].id;
+    return found;
+  }, []);
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -304,6 +341,7 @@ export const KanbanProvider = <
       columns.find((col) => col.id === over.id)?.id ??
       columns[0]?.id;
     if (activeItem.column !== overColumn) {
+      movedColumn.current = true;
       const activeIndex = data.findIndex((item) => item.id === active.id);
       const overIndex = data.findIndex((item) => item.id === over.id);
       const moved = data.map((item, index) =>
@@ -320,6 +358,8 @@ export const KanbanProvider = <
 
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveCardId(null);
+    movedColumn.current = false;
+    lastOverId.current = null;
     onDragEnd?.(event);
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -331,6 +371,8 @@ export const KanbanProvider = <
 
   const handleDragCancel = () => {
     setActiveCardId(null);
+    movedColumn.current = false;
+    lastOverId.current = null;
     onDragCancel?.();
   };
 
@@ -363,7 +405,7 @@ export const KanbanProvider = <
               "Press Space to pick the card up. Arrow keys move it, Space drops it, Escape puts it back. Enter opens it.",
           },
         }}
-        collisionDetection={closestCenter}
+        collisionDetection={collisionDetection}
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
         onDragOver={handleDragOver}
@@ -376,9 +418,7 @@ export const KanbanProvider = <
         </div>
         {typeof window !== "undefined" &&
           createPortal(
-            <DragOverlay>
-              <t.Out />
-            </DragOverlay>,
+            <DragOverlay>{active ? overlay(active) : null}</DragOverlay>,
             (
               document as unknown as {
                 body: Parameters<typeof createPortal>[1];

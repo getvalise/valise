@@ -121,9 +121,45 @@ test("the board lays a project's to-dos out by their column tags, at production 
   await expect(column(page, 5).locator(".board-column-foot a")).toHaveText(
     `${older} done before the last 14 days`,
   );
-  // Six columns side by side at 1280, Done in view.
-  const done = (await column(page, 5).boundingBox())!;
-  expect(done.x + done.width).toBeLessThanOrEqual(1280);
+  // At 1280 the columns are wide enough for a two-line title, so the board,
+  // not the page, scrolls sideways by less than two columns, and a column cut
+  // at the edge says there is more.
+  const { client, scroll, pageFits } = await page.evaluate<{
+    client: number;
+    scroll: number;
+    pageFits: boolean;
+  }>(`(() => {
+    const board = document.querySelector(".board-scroll");
+    return {
+      client: board.clientWidth,
+      scroll: board.scrollWidth,
+      pageFits:
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    };
+  })()`);
+  const width = (await column(page, 0).boundingBox())!.width;
+  expect(pageFits).toBe(true);
+  expect(width).toBeGreaterThanOrEqual(220);
+  expect(scroll).toBeGreaterThan(client);
+  expect(scroll - client).toBeLessThan(2 * width);
+  const edge = (await page.locator(".board-scroll").boundingBox())!;
+  const cut = (await column(page, 4).boundingBox())!;
+  expect(cut.x).toBeLessThan(edge.x + edge.width);
+  expect(cut.x + cut.width).toBeGreaterThan(edge.x + edge.width);
+  // A title is two lines at most, the rest in its tooltip.
+  const { lineHeight, heights } = await page.evaluate<{
+    lineHeight: number;
+    heights: number[];
+  }>(`({
+    lineHeight: Number.parseFloat(
+      getComputedStyle(document.querySelector(".board-card-title")).lineHeight,
+    ),
+    heights: [...document.querySelectorAll(".board-card-open")].map(
+      (title) => title.clientHeight,
+    ),
+  })`);
+  for (const height of heights)
+    expect(height).toBeLessThanOrEqual(2 * lineHeight + 1);
   // A blocked card says on what; a claimed one says it is claimed.
   await expect(
     page.locator(".board-card.is-blocked .board-blocked").first(),

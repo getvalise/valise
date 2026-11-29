@@ -360,6 +360,22 @@ export function TodoBoard({
           onDragCancel={onDragCancel}
           onDragEnd={onDragEnd}
           onDragStart={onDragStart}
+          overlay={(item) => (
+            <div
+              aria-hidden="true"
+              className={`${cardClass(item, opened)} is-overlay`}
+            >
+              <BoardCardBody
+                back={back}
+                columns={view.columns}
+                filters={filters}
+                hydrated={hydrated}
+                item={item}
+                onMove={menuMove}
+                spansProjects={spansProjects}
+              />
+            </div>
+          )}
         >
           {(column) => {
             const index = indexOfKey(column.id);
