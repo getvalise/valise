@@ -230,8 +230,9 @@ describe("runPromotion", () => {
   });
 
   it("skips core memories and the retired upkeep's rollups", async () => {
+    // One project core and the global core: at most one of each (ADR-0025).
     await save(MERGE_A, "s1", { type: "core" });
-    await save(MERGE_B, "s2", { type: "core" });
+    await save(MERGE_B, "s2", { type: "core", project: null });
     await save(MERGE_A, "s3", { agent: "valise:memory-upkeep" });
     await save(MERGE_B, "s4", { agent: "valise:memory-upkeep" });
     expect((await runPromotion(env, userId)).proposed).toBe(0);
