@@ -122,9 +122,9 @@ test("transcripts read as prompts with folded tools, numbers, tags and subjects"
   await expect(page.locator(".item-row").first()).toContainText(
     "Synthetic session 3",
   );
-  // The range is a UTC day, and the list groups by the browser's local day,
-  // so in the hours where the two differ the sessions span two day lists.
-  // What matters is that no list holds the excluded sessions.
+  // The range and the day groups are both UTC days (`dayKey`). A session
+  // active on that day may be listed under the day it started, so what
+  // matters is that no list holds the excluded sessions.
   await expect(
     page.locator(".item-list", { hasText: "Synthetic session 1 " }),
   ).toHaveCount(0);
