@@ -2491,3 +2491,34 @@ export const driftQuestions = sqliteTable(
     ),
   ],
 );
+
+/**
+ * A stored HTML file published as a page, ADR-0026. The asset holds the bytes
+ * and everything else about the file; this row says only who may open it and
+ * at which address. `slug` is the public link's path segment, kept across a
+ * switch between private and public and gone with the row when the page is
+ * turned off.
+ */
+export const pages = sqliteTable(
+  "pages",
+  {
+    pageId: text("page_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.assetId, { onDelete: "cascade" }),
+    visibility: text("visibility").notNull(),
+    slug: text("slug").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("pages_asset").on(table.assetId),
+    uniqueIndex("pages_slug").on(table.slug),
+    index("pages_user").on(table.userId, table.createdAt),
+    check(
+      "pages_visibility_check",
+      sql`${table.visibility} IN ('public','private')`,
+    ),
+  ],
+);

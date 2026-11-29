@@ -40,6 +40,8 @@ export const TABLES = [
   "assets",
   "asset_folders",
   "asset_folder_files",
+  // Published pages: who may open an HTML asset, and its public slug. ADR-0026.
+  "pages",
   "asset_processing",
   "asset_processing_outputs",
   "asset_processing_heads",

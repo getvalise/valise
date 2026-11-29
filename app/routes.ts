@@ -29,6 +29,7 @@ export default [
   route("library/read/:sourceId", "routes/library-read.tsx"),
   route("library/read-file/:assetId", "routes/library-read-file.tsx"),
   route("library/archive/:assetId", "routes/library-archive.tsx"),
+  route("library/page/:assetId", "routes/library-page.tsx"),
   route("library/:assetId/process", "routes/asset-process.tsx"),
   route("activity", "routes/activity.tsx"),
   route("activity/transcripts", "routes/activity.transcripts.tsx"),

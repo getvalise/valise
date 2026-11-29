@@ -107,6 +107,7 @@ import {
 import { afterSave, tagsOf } from "~/console/forms.server";
 import { ExtractedText } from "~/features/library/extracted-text";
 import { LibraryNav } from "~/features/library/nav";
+import { PageControl, type PageState } from "~/features/library/page-control";
 import {
   articleExcerpt,
   fileKind,
@@ -276,8 +277,20 @@ export async function loader({ context, request }: Route.LoaderArgs) {
       ...members.map((asset) => asset.assetId),
     ]),
   ]);
+  const origin = new URL(request.url).origin;
+  const htmlIds = [
+    ...new Set(
+      [...assets, ...(selectedAsset ? [selectedAsset] : [])]
+        .filter((asset) => asset.contentType === "text/html")
+        .map((asset) => asset.assetId),
+    ),
+  ];
+  const pages: Record<string, PageState> = {};
+  for (const [assetId, page] of await library.pagesFor(htmlIds))
+    pages[assetId] = library.pageLink(page, origin);
   return {
     archived,
+    pages,
     editing: params.get("edit") ?? undefined,
     expanded: params.get("details"),
     view: params.get("view") === "documents" ? "documents" : "pages",
@@ -645,6 +658,26 @@ export async function action({ context, request }: Route.ActionArgs) {
         });
         return redirect(back);
       }
+      case "asset-page": {
+        const assetId = assetIdOf(id);
+        const visibility = String(form.get("visibility") ?? "");
+        if (
+          assetId === null ||
+          (visibility !== "off" &&
+            visibility !== "private" &&
+            visibility !== "public")
+        )
+          throw new Response("Invalid page change.", { status: 400 });
+        const outcome = await library.setPage(assetId, visibility);
+        if (!outcome.ok)
+          return refuse(
+            outcome.reason === "not_html"
+              ? "Only an HTML file can be a page."
+              : "This file is gone or not ready yet.",
+            outcome.reason === "not_html" ? 400 : 404,
+          );
+        return redirect(back);
+      }
       case "asset-archive":
       case "asset-restore": {
         const assetId = assetIdOf(id);
@@ -948,6 +981,7 @@ export default function Library({ loaderData }: Route.ComponentProps) {
       processingPane={
         focused?.assetId === asset.assetId ? processingPane : null
       }
+      page={loaderData.pages[asset.assetId] ?? null}
     />
   );
   const filters: ListFilters = {
@@ -1805,6 +1839,7 @@ function AssetCard({
   selectable = false,
   ticked = false,
   onTick,
+  page,
 }: {
   asset: Asset;
   archived: boolean;
@@ -1827,6 +1862,8 @@ function AssetCard({
   selectable?: boolean;
   ticked?: boolean;
   onTick?: (on: boolean) => void;
+  /** The file's published page, ADR-0026; null when it has none. */
+  page: PageState | null;
 }) {
   const id = assetRef(asset.assetId);
   const back = libraryParam(listBack, "details", id);
@@ -1919,6 +1956,16 @@ function AssetCard({
               : ""}
             {fileSize(folder?.size ?? asset.size ?? 0)}
             {(folder?.count ?? 1) > 1 ? " total" : ""}
+            {page ? (
+              <>
+                {" · "}
+                <span className="library-page-badge">
+                  {page.visibility === "public"
+                    ? "Public page"
+                    : "Private page"}
+                </span>
+              </>
+            ) : null}
           </p>
         </div>
       </div>
@@ -1966,6 +2013,14 @@ function AssetCard({
           <DetailPane closeHref={libraryBrowseHref(back)} title={asset.title}>
             <div className="stack">
               {folderContents}
+              {asset.contentType === "text/html" && asset.state === "ready" ? (
+                <PageControl
+                  action={back}
+                  id={id}
+                  page={page}
+                  title={asset.title}
+                />
+              ) : null}
               <ExtractedText asset={asset} extracted={extracted} />
               <AssetProcessing
                 assetId={asset.assetId}

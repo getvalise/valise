@@ -81,6 +81,13 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-11-29, an HTML asset can carry a page. ADR-0026 adds `pages`, one
+  row per published HTML asset, served with scripts in an opaque-origin
+  sandbox from its own host; the asset's folder supplies the page's other
+  files. Deleting the asset deletes its page in the same batch, and a page
+  does not protect its asset from expiry: an expired asset's page answers
+  404. The archive viewer is unchanged and still runs no scripts.
+
 - 2026-11-29, the related item leaves the brief. `get_brief` no longer
   offers `related_library`; a to-do `fetch` still does, chosen as the
   2026-11-02 amendments describe. ADR-0003's amendment of the same date

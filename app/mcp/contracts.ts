@@ -1445,6 +1445,12 @@ export const updateAssetInput = z
       .max(200)
       .optional()
       .describe("Rename the folder this file is in, after any move."),
+    page: z
+      .enum(["public", "private", "off"])
+      .optional()
+      .describe(
+        "HTML files only: publish the file as a page that opens and runs in a browser. private opens only for the owner, signed in; public opens for anyone with the link; off takes the page down and kills its link. Scripts run sandboxed and may load only from the page's own folder and cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, esm.sh and Google Fonts.",
+      ),
   })
   .refine(
     (input) =>
@@ -1454,7 +1460,8 @@ export const updateAssetInput = z
       input.tags !== undefined ||
       input.expires_in_seconds !== undefined ||
       input.folder !== undefined ||
-      input.folder_name !== undefined,
+      input.folder_name !== undefined ||
+      input.page !== undefined,
     "provide a field to change",
   );
 /** The folder a file is in, by name, and the files it holds. */
@@ -1473,8 +1480,16 @@ const folderSummary = z
     ),
   })
   .nullable();
+/** An HTML file's published page, ADR-0026; null when it has none. */
+export const pageSummary = z
+  .looseObject({
+    visibility: z.enum(["public", "private"]),
+    url: z.string(),
+  })
+  .nullable();
 export const updateAssetOutput = assetRecord.extend({
   folder: folderSummary.optional(),
+  page: pageSummary.optional(),
 });
 
 export const getAssetDownloadInput = z.object({ id: assetId });

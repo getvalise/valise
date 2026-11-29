@@ -149,6 +149,11 @@ async function purgeAsset(
     ...assetUnpublishStatements(env.DB, asset.assetId, asset.userId),
     assetVectorInvalidateStatement(env.DB, asset.userId, asset.assetId),
     ...forgetUseStatements(env.DB, asset.userId, "asset", asset.assetId),
+    // A published page goes with its file, ADR-0026.
+    env.DB.prepare("DELETE FROM pages WHERE asset_id = ? AND user_id = ?").bind(
+      asset.assetId,
+      asset.userId,
+    ),
     env.DB.prepare(
       "DELETE FROM assets WHERE asset_id = ? AND user_id = ?",
     ).bind(asset.assetId, asset.userId),

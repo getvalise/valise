@@ -55,7 +55,12 @@ MCP_RESOURCE_URL=https://<app>.<actual-workers-subdomain>.workers.dev/mcp
 ```
 
 The hosted `wrangler.jsonc` is untouched. No preview bindings, custom domains,
-Vectorize index or production vector namespace is copied. The compatibility
+Vectorize index or production vector namespace is copied.
+
+`PAGES_ORIGIN` is not set, so published pages (ADR-0026) answer on
+`APP_ORIGIN` under `/p/` and `/v/`, inside the same script sandbox. To give
+them a host of their own, add a second custom domain to the Worker and set
+`PAGES_ORIGIN` to it in the dashboard; `keep_vars` keeps it across deploys. The compatibility
 date stays at the application's tested date, not the setup date.
 
 Setup asks whether to run background jobs every minute, `on` by default. `on`
