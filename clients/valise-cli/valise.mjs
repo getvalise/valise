@@ -44,6 +44,8 @@ import { watchSessions } from "./watch.mjs";
  *                                  send the sessions in copies or exports that Valise does not hold yet
  *   valise watch                   send sessions as they are written; what the login agent runs
  *   valise status                  the same facts as `valise`, tab-separated, on stdout
+ *   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
+ *   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
  */
 
 const NAMES = {
@@ -220,9 +222,32 @@ try {
       );
       break;
     }
+    case "otel-headers": {
+      // Claude Code runs this at startup and every 29 minutes; it must print
+      // one JSON object of string headers and nothing else on stdout.
+      const token = await accessToken();
+      process.stdout.write(
+        `${JSON.stringify({ Authorization: `Bearer ${token}` })}\n`,
+      );
+      break;
+    }
+    case "otel-env": {
+      const base = readConfig().origin.replace(/\/+$/, "");
+      const env = {
+        CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+        OTEL_METRICS_EXPORTER: "otlp",
+        OTEL_LOGS_EXPORTER: "otlp",
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+        OTEL_EXPORTER_OTLP_ENDPOINT: `${base}/mcp/otlp`,
+      };
+      process.stdout.write(
+        `${JSON.stringify({ otelHeadersHelper: "valise otel-headers", env }, null, 2)}\n`,
+      );
+      break;
+    }
     default:
       console.error(
-        "usage: valise [login|logout|install|uninstall|import|watch|status]",
+        "usage: valise [login|logout|install|uninstall|import|watch|status|otel-headers|otel-env]",
       );
       process.exit(1);
   }

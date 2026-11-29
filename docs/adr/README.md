@@ -34,6 +34,7 @@ The number is read off this directory, so two parallel sessions can take the sam
 | [0017](0017-tenant-boundary-and-pooled-d1-shards.md) | D1 now; tenant-scoped access and measured pooled shards, with routing, move and recovery boundaries. |
 | [0019](0019-scheduled-backups-in-cloudflare.md) | Daily backup Workflow into a locked R2 bucket in the same account; alerts once per incident. |
 | [0022](0022-transcripts-concept-and-cli-grant.md) | Transcripts as a concept, distilled turns in D1 and R2; written by a Valise CLI holding a scoped per-machine OAuth grant. |
+| [0024](0024-opentelemetry-in-r2-for-motherduck.md) | OTel from agents and Valise's MCP spans as raw OTLP JSON in R2 for MotherDuck; 90-day expiry, removed members purged nightly, joined to transcripts on session id. |
 
 ## Memory decisions
 

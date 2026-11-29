@@ -79,6 +79,12 @@ export type McpCallRecord = {
   /** What `search`'s rerank stage did, as JSON. Null when it did not run. */
   rerank: string | null;
   searchResultIds?: readonly string[] | null;
+  /** The call as an OTel span. ADR-0024. */
+  traceId?: string | null;
+  spanId?: string | null;
+  parentSpanId?: string | null;
+  jsonrpcId?: string | null;
+  protocolVersion?: string | null;
 };
 
 export type AuthEventKind =
@@ -107,9 +113,10 @@ export async function recordMcpCall(
           limiter_method, limiter_name, method, tool, required_scope, args_json, args_bytes, intent,
           outcome, error_code, error_message, status, duration_ms,
           result_bytes, client_info, user_agent, session_name, host, plugin,
-          target_id, rerank_json, search_result_ids_json
+          target_id, rerank_json, search_result_ids_json,
+          trace_id, span_id, parent_span_id, jsonrpc_id, protocol_version
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       `cal_${crypto.randomUUID()}`,
       record.at,
@@ -142,6 +149,11 @@ export async function recordMcpCall(
       record.targetId,
       record.rerank,
       record.searchResultIds ? JSON.stringify(record.searchResultIds) : null,
+      record.traceId ?? null,
+      record.spanId ?? null,
+      record.parentSpanId ?? null,
+      record.jsonrpcId ?? null,
+      record.protocolVersion ?? null,
     );
     // The request-load proxy on the spend view, counted with the row so the
     // view never scans mcp_calls. docs/design/spend.md.

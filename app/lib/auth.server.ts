@@ -190,6 +190,8 @@ const SCOPE_SENTENCES: Record<McpScope, string> = {
   "transcripts:write": "Send session transcripts from this machine.",
   "hooks:exec":
     "Run the hooks you approved on this machine, and report how each run went.",
+  "telemetry:write":
+    "Send OpenTelemetry metrics, events and traces from this machine's agents.",
 };
 
 function consentPage(

@@ -2,6 +2,7 @@
 
 Date: 2026-10-16
 Status: accepted
+Amended: 2026-11-29 by ADR-0024, trace columns and the hourly span export.
 
 ## Context
 
@@ -79,6 +80,7 @@ so its own traffic logs itself under the agent `valise-eval`.
 
 ## Amendments
 
+- 2026-11-29. Each row is also an OpenTelemetry MCP server span (ADR-0024). `observeCall()` stores `trace_id`, `span_id` and `parent_span_id` (the caller's trace from `params._meta.traceparent`, else the HTTP `traceparent` header, else a new trace), `jsonrpc_id` and `protocol_version` (migration 0070). The minute cron at minute 5 writes the previous UTC hour's rows to R2 as OTLP/JSON, one file per member at `otel/traces/source=valise/user=<id>/dt=/hour=/mcp.json` (`app/otel/export.ts`), without arguments, results or intent. The row stays the one record; the span is derived from it, so the rule that every MCP path records its call covers the span too. Agents' own OTLP arrives at `/mcp/otlp/v1/*` under `telemetry:write`; that route is plain HTTP, not an MCP path, and writes no row.
 - 2026-11-02. A call without an `mcp-method` header is rate-limited by its JSON-RPC method instead of the shared `rpc` fallback, when that method is one of the MCP methods in `LIMITER_METHODS` (`workers/mcp.ts`). Anything else stays in `rpc`, so a client cannot open buckets by naming methods, and `mcp-name` keeps its `unclassified` fallback, so header-less tool calls still share one `tools/call` bucket. A sent header still decides. `limiter_method` records the same effective value. From 2026-10-21 to 10-30 OpenCode 2.1 polled `resources/list` and `resources/templates/list` about 24 times per connection without the header. Its subagents filled the one per-user bucket, and 1,069 `initialize` and 161 `tools/list` calls were refused, every refused discovery call that recorded a key having used `rpc:unclassified`. Those sessions had no Valise tools. Raising the 60-per-minute limit was rejected: the busiest shared minute held 982 calls. `test/mcp/rate-limit.worker.test.ts` fills a 60-per-key limiter with `resources/list` and admits `initialize` and `tools/list` after it; that case fails on the previous key.
 - 2026-10-21. The OpenCode V2 eval lane uses one private foreground server and API session per case, without the user's service, configuration, plugins or credential database. It awaits the observed catalog handshake before admitting input and reads the route from `mcp_calls` for that same session and eval agent. Run headers carry the client version, and the bundled index labels OpenCode as its own condition. `evals/README.md`, "The OpenCode harness lane".
 

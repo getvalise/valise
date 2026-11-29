@@ -306,7 +306,32 @@ function observed(
     sessionName: headerValue(request, "x-valise-session-name"),
     host: headerValue(request, "x-valise-host"),
     plugin: headerValue(request, "x-valise-plugin"),
+    jsonrpcId:
+      typeof envelope?.id === "string" || typeof envelope?.id === "number"
+        ? String(envelope.id).slice(0, 200)
+        : null,
+    protocolVersion: headerValue(request, "mcp-protocol-version"),
+    traceparent: traceparent(request, envelope),
   };
+}
+
+/**
+ * The caller's W3C trace context: `params._meta.traceparent` first, where the
+ * MCP conventions put it, then the HTTP header Claude Code's HTTP MCP client
+ * sends. Only ever the parent of the call's OTel span.
+ */
+function traceparent(
+  request: Request,
+  envelope: RpcEnvelope | null,
+): string | null {
+  const meta = envelope?.params?._meta;
+  const value =
+    meta !== null && typeof meta === "object"
+      ? (meta as Record<string, unknown>).traceparent
+      : undefined;
+  return typeof value === "string"
+    ? value.slice(0, 128)
+    : headerValue(request, "traceparent");
 }
 
 /** An explicit event-stream offer, not a wildcard or a q=0 exclusion. */
