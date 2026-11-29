@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { saveMemory } from "~/concepts/memories";
 import {
+  nightlyPromotion,
   PROMOTION_AGENT,
   PROMOTION_TAG,
   PROPOSAL_TTL_SECONDS,
@@ -324,5 +325,20 @@ describe("runPromotion", () => {
       .prepare("SELECT DISTINCT state FROM memory_promotions")
       .all<{ state: string }>();
     expect(state.results).toEqual([{ state: "expired" }]);
+  });
+
+  it("fails the nightly job as a whole when an account's pass fails, after every account ran", async () => {
+    await db
+      .prepare("ALTER TABLE promotion_runs RENAME TO promotion_runs_gone")
+      .run();
+    try {
+      await expect(nightlyPromotion(env)).rejects.toThrow(
+        /^memory promotion failed for \d+ of \d+ accounts: /,
+      );
+    } finally {
+      await db
+        .prepare("ALTER TABLE promotion_runs_gone RENAME TO promotion_runs")
+        .run();
+    }
   });
 });
