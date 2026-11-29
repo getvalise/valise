@@ -309,9 +309,9 @@ A candidate is one of:
 
 - Recall: a memory fetched by at least 3 distinct sessions other than the one
   that saved it, read from `mcp_calls` (`tool = 'fetch'`, `target_id`, the
-  log's 30 days). When the usage record of
-  `todo:tdo_e79de70e-2dd0-4ba8-8cc1-cf36c8d56afe` lands, recall reads it
-  instead.
+  log's 30 days). The usage record of
+  `todo:tdo_e79de70e-2dd0-4ba8-8cc1-cf36c8d56afe` keeps only a memory's
+  newest use, which cannot count sessions, so recall reads the call log.
 - Repetition: two or more live memories saved by different sessions whose
   titles share at least 0.3 of their content words (Jaccard over lowercased
   words longer than two letters, stop words dropped, plurals folded; a title
@@ -363,7 +363,7 @@ three open.
 | Disclosed secondary details | The memory ids in the body and refs; `fetch` on each shows the memory and, once accepted, `promoted_into`. |
 | Failure states | Already covered or wrong: complete it saying so; nothing changes and it is never proposed again. Nobody takes it: closed after 14 days, nothing changes. Wrong acceptance: reopen the to-do. A failed run is a `failed` row in `promotion_runs` with its error and stops only that account's pass; the nightly job then fails as a whole, so `memory_promotion` shows as stopped in `get_brief` and the console header. |
 | Loading budget | One read of the account's live memory titles (at most 5,000), one grouped read of 30 days of fetch calls, at most 3 to-dos created. No model call. |
-| Evidence boundary | D1 tests for both signals, the weekly clock, the open cap, exclusions, accept, decline, expiry and reopen; an MCP test that `fetch` names the document and `search` drops both memories. Whether promoted lines reduce owner corrections is measured against the baseline above, not tested. |
+| Evidence boundary | D1 tests for both signals, the weekly clock, the open cap, exclusions, accept, decline, expiry and reopen; an MCP test that `fetch` names the document and `search` drops both memories; the proposal in `/todos` at 1280 and 390 px, from `POST /__dev/promotion` over seeded memories, in `docs/design/evidence/2026-11-29-promotion/`. Whether promoted lines reduce owner corrections is measured against the baseline above, not tested. |
 
 ## Open questions
 

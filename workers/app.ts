@@ -20,7 +20,7 @@ import { nightlyDriftHygiene } from "~/concepts/drift";
 import { HOOK_FILE_PATH, serveHookFile } from "~/concepts/hook-manifest";
 import { superviseJob } from "~/concepts/job-health";
 import { cleanupLibrary } from "~/concepts/library";
-import { nightlyPromotion } from "~/concepts/memory-promotion";
+import { nightlyPromotion, runPromotion } from "~/concepts/memory-promotion";
 import { checkAllUpstream } from "~/concepts/skills-upstream";
 import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import { meterJob } from "~/concepts/spend";
@@ -425,6 +425,14 @@ async function devRoute(
         return json(await drainVectors(env));
       return json(
         await backfillVectors(env, url.searchParams.get("after") ?? ""),
+      );
+    }
+
+    case "/__dev/promotion": {
+      // One account's promotion pass now, as the nightly cron would run it.
+      if (request.method !== "POST") return json({ error: "POST only" }, 405);
+      return json(
+        await runPromotion(env, url.searchParams.get("user") ?? "local"),
       );
     }
 
