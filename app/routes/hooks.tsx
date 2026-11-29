@@ -28,6 +28,7 @@ import {
   type RunnableRow,
   reviewHref,
 } from "~/features/hooks/runnables";
+import { RunsView } from "~/features/hooks/runs";
 import { nowSeconds } from "~/r2/objects";
 import type { Route } from "./+types/hooks";
 
@@ -90,7 +91,20 @@ export async function loader({ context, request }: Route.LoaderArgs) {
       actor.store.runnableReview.read(name),
       actor.store.passkeys.list(),
     ]);
+    const runs = review
+      ? await actor.store.runnableReview.runs(review.entry.runnableId)
+      : null;
+    // The caps that apply are those of what runs; with nothing running,
+    // those of the version under review.
+    const capped = review?.entry.running ?? review?.subject ?? null;
     return {
+      runs,
+      caps: capped
+        ? {
+            dailyCapUsd: capped.content.daily_cap_usd,
+            maxRunsPerDay: capped.content.max_runs_per_day,
+          }
+        : null,
       view: "review" as const,
       name,
       review,
@@ -175,6 +189,11 @@ export default function Hooks({ loaderData }: Route.ComponentProps) {
             heading={loaderData.heading}
             notice={loaderData.notice}
             review={review as RunnableReview}
+            runs={
+              loaderData.runs ? (
+                <RunsView caps={loaderData.caps} runs={loaderData.runs} />
+              ) : null
+            }
           />
         )}
       </ApplicationShell>
