@@ -602,7 +602,9 @@ export const listReadyInput = z.object({
     .min(1)
     .max(100)
     .optional()
-    .describe("Default 20, most recently updated first; raise it to see more."),
+    .describe(
+      "Default 20. To-dos in the board's Today column come first, in board order, then the rest most recently updated first; raise it to see more.",
+    ),
   include_blocked: z
     .boolean()
     .optional()

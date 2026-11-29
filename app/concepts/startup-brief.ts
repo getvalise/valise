@@ -1,4 +1,5 @@
 import { unpublishedMemorySql } from "~/search/memory-source";
+import { readTodayTag } from "./board";
 import { type CoreMemory, readCores } from "./core-memory";
 import { type JobAlert, jobAlerts, jobAlertText } from "./job-health";
 import { queryTodos } from "./todo-query";
@@ -119,12 +120,20 @@ export async function loadBriefRows(
                  ORDER BY updated_at DESC, memory_id LIMIT ?5`)
         .bind(userId, since, now, project, BRIEF_MEMORIES + 1)
         .all<MemoryRow>(),
-      queryTodos(
-        db,
-        userId,
-        { project: todoProject, state: "pending", limit: BRIEF_TODOS },
-        now,
-        { readyOnly: true, sampleBy: "activity" },
+      // The board's Today column first; its tag is one small read, run
+      // beside the other sections rather than before them.
+      readTodayTag(db, userId, project ?? null).then((today) =>
+        queryTodos(
+          db,
+          userId,
+          { project: todoProject, state: "pending", limit: BRIEF_TODOS },
+          now,
+          {
+            readyOnly: true,
+            sampleBy: "activity",
+            todayTag: today?.toLowerCase() ?? null,
+          },
+        ),
       ),
       queryTodos(
         db,

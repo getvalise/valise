@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { todayFirstSql } from "./board";
 import {
   freshnessFields,
   NO_UPDATES,
@@ -55,10 +56,16 @@ export async function queryTodos(
     readyOnly = false,
     effectiveBlockedOnly = false,
     sampleBy,
+    todayTag,
   }: {
     readyOnly?: boolean;
     effectiveBlockedOnly?: boolean;
     sampleBy?: "activity" | "completion";
+    /**
+     * A sample only: the lower-cased tag of the board's Today column, whose
+     * to-dos come first in board order (`todayFirstSql`); null for none.
+     */
+    todayTag?: string | null;
   } = {},
 ) {
   const limit = Math.min(100, Math.max(1, input.limit ?? 50));
@@ -127,7 +134,7 @@ export async function queryTodos(
          AND (?7 = 0 OR (state = 'pending' AND blocked_on IS NULL AND ${todoDependenciesReadySql()}))
          AND ${effectiveBlockedOnly ? todoEffectivelyBlockedSql() : "1"}
         AND (?8 IS NULL OR created_at < ?8 OR (created_at = ?8 AND todo_id > ?9))
-      ORDER BY ${sampleBy === "activity" ? "active_at" : sampleBy === "completion" ? "completed_at" : "created_at"} DESC, todo_id ASC LIMIT ?10`,
+      ORDER BY ${sampleBy && todayTag !== undefined ? `${todayFirstSql("?12")}, ` : ""}${sampleBy === "activity" ? "active_at" : sampleBy === "completion" ? "completed_at" : "created_at"} DESC, todo_id ASC LIMIT ?10`,
     )
     .bind(
       userId,
@@ -141,6 +148,7 @@ export async function queryTodos(
       cursor?.id ?? null,
       limit + 1,
       input.completed_before ?? null,
+      ...(sampleBy && todayTag !== undefined ? [todayTag] : []),
     )
     .all<{
       todo_id: string;

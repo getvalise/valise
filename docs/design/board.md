@@ -261,8 +261,10 @@ itself on the all-projects board.
 for the person's default. A board for a project reads that project's row,
 then the default, then the built-in six. The column marked `today` is the
 column `list_ready` and `get_brief` list first
-(`todo:tdo_022b471e-6dd8-4f76-afa2-0b564aa2f9fc`); `todayTag(config)` in
-`app/concepts/board.ts` is what that to-do reads, from the default row.
+(`todo:tdo_022b471e-6dd8-4f76-afa2-0b564aa2f9fc`, ADR-0003 amendment of
+2026-11-29): `readTodayTag` reads the named project's board, else the
+default, and `todayFirstSql` in `app/concepts/board.ts` orders that column's
+to-dos first, in board order.
 
 ### No swimlanes, no WIP limits, no sort
 
