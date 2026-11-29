@@ -6,8 +6,10 @@ capture and recall. Valise is the shared MCP memory and to-do endpoint.
 - `.mcp.json` registers the `valise` MCP server, with a `headersHelper` that
   tells Valise which session made each request.
 - One zero-dependency Node script, shared verbatim between Claude Code and
-  Codex, runs at `SessionStart` and `Stop`. It only injects text and never
-  calls Valise.
+  Codex, runs at `SessionStart`, `Stop` and `SessionEnd`. In the session it
+  only injects text and never calls Valise. The owner's approved runnable
+  hooks, if any, run in detached processes beside it; see
+  [Runnable hooks](#runnable-hooks).
 - Two `mcp_tool` hooks call Valise over the connector's own sign-in: `search`
   after a failed Bash command (`PostToolUseFailure`), and `get_brief` after a
   compaction.
@@ -333,6 +335,58 @@ standing rules in those instructions.
 `GET /config/hooks`, `/config/brief` and `/config/recall` still answer a
 console-minted bearer, for a client that holds one. The plugin no longer
 calls them.
+
+## Runnable hooks
+
+A runnable hook runs a command instead of injecting text (ADR-0023). An agent
+proposes one with `propose_hook`; it runs only after the owner approves that
+exact version in the console with a passkey. `scripts/valise-runner.mjs`
+runs the approved ones. Nothing it does shows in the session: it prints
+nothing, never blocks a stop, and exits 0.
+
+- `SessionStart` (on `startup`, `clear` and `resume`) spawns a detached sync.
+  It fetches `GET /mcp/hooks/manifest`, downloads each file it does not hold,
+  checks its SHA-256, and writes the manifest to
+  `~/.cache/valise/hooks/manifest.json`. A file stays at
+  `~/.cache/valise/hooks/<sha256>/<name>`. The session never waits for it, so
+  on a fresh machine an entry runs from the next event after the sync.
+- `Stop` and `SessionEnd` read only the cached manifest. They check
+  `every_turns`, `cooldown_minutes`, `min_context_tokens` and the daily caps
+  from files, spawn each due entry detached, and return.
+- The detached run checks `git_repo_only` and `changed_since_last_run`,
+  takes a lock for the entry and repository, and refuses to start if a
+  declared output is neither under `.git/` nor ignored by git. It runs argv
+  in the repository root with the hook's JSON on stdin, `VALISE_HOOK_RUN=1`,
+  `VALISE_HOOK_ENTRY` and `VALISE_HOOK_REPORT` set, and kills the process
+  group at the entry's timeout. An argument `./<path>` naming one of the
+  entry's files becomes the cached file's path.
+- A run that changes a tracked file is reported as a violation, and Valise
+  suspends that version on every machine until the owner approves it again.
+- An entry reports its cost and a one-line result by writing
+  `{"cost_usd": 0.0042, "result": "HANDOFF.md written"}` to
+  `$VALISE_HOOK_REPORT`. The runner posts each run to `/mcp/hooks/runs`. A
+  report it cannot send waits in `~/.cache/valise/hooks/outbox/` until the
+  next sync.
+- With `VALISE_HOOK_RUN=1` set, `valise-hook.mjs` exits at once, so a hook's
+  own `claude -p` does not run hooks again.
+
+Every run and failure is a line in `~/.cache/valise/hooks/runs.log`.
+`VALISE_HOOKS_CACHE` moves the cache directory.
+
+The runner needs a credential with `hooks:exec`, and only its detached
+processes use one:
+
+- On a machine with the [Valise CLI](../valise-cli/README.md), signed in with
+  `valise login`, the runner asks `valise hooks token`. A sign-in made before
+  the CLI asked for `hooks:exec` is refused there, and nothing runs until
+  `valise login` is run again.
+- On a cloud VM, set `VALISE_TOKEN` to a bearer minted in the console with
+  `hooks:exec`, and `VALISE_ORIGIN` when it is not `https://app.valise.run`.
+  `VALISE_DEVICE` names the machine in run reports.
+
+When Valise refuses the credential (401 or 403), the runner deletes the
+cached manifest, and nothing runs until a sync succeeds. Any other failure
+keeps the manifest it had.
 
 ## Trust
 

@@ -1001,6 +1001,66 @@ describe("sign-in", () => {
   });
 });
 
+describe("hooks token", () => {
+  const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
+  function hooksToken(scope: string) {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-hooks-token-"));
+    writeFileSync(
+      path.join(home, "cli.json"),
+      JSON.stringify({
+        origin: "https://valise.example",
+        device: "laptop",
+        auth: {
+          client_id: "c",
+          refresh_token: "r",
+          access_token: "live",
+          expires_at: Date.now() + 3_600_000,
+          scope,
+        },
+      }),
+    );
+    try {
+      const stdout = execFileSync(
+        process.execPath,
+        [VALISE, "hooks", "token"],
+        {
+          env: { ...process.env, VALISE_HOME: home },
+          stdio: ["ignore", "pipe", "pipe"],
+          encoding: "utf8",
+        },
+      );
+      return { code: 0, stdout, stderr: "" };
+    } catch (error) {
+      const e = error as { status: number; stdout: string; stderr: string };
+      return { code: e.status, stdout: e.stdout, stderr: e.stderr };
+    }
+  }
+
+  it("prints a live token for the hook runner when the sign-in holds hooks:exec", () => {
+    const result = hooksToken(
+      "search:read transcripts:write transcripts:read hooks:exec",
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      origin: "https://valise.example",
+      device: "laptop",
+      access_token: "live",
+    });
+  });
+
+  it("asks for a new sign-in when the one on this machine predates hooks:exec", () => {
+    const result = hooksToken("search:read transcripts:write transcripts:read");
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("valise login");
+  });
+
+  it("asks for hooks:exec at sign-in", async () => {
+    const { CLI_SCOPES } = await cli("auth.mjs");
+    expect(CLI_SCOPES.split(" ")).toContain("hooks:exec");
+  });
+});
+
 describe("import speed and output", () => {
   it("keeps the progress line on one terminal row", async () => {
     const { fitLine } = await cli("ui.mjs");

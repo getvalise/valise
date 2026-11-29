@@ -17,13 +17,27 @@
             "type": "mcp_tool",
             "server": "plugin:valise:valise",
             "tool": "get_brief",
-            "input": { "cwd": "${cwd}", "hook": "SessionStart" },
+            "input": {
+              "cwd": "${cwd}",
+              "hook": "SessionStart"
+            },
             "timeout": 10
           }
         ]
       }
     ],
     "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/valise-hook.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
       {
         "hooks": [
           {
