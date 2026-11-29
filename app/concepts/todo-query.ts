@@ -92,15 +92,18 @@ export async function queryTodos(
       );
     }
   }
-  const high =
+  // The high-water mark only exists to go into a cursor, and a sample never
+  // issues one, so a sample skips that round trip and filters on no rowid.
+  const high: number | null =
     cursor?.high ??
-    (await db
-      .prepare(
-        "SELECT COALESCE(MAX(rowid), 0) AS high FROM todos WHERE user_id = ?",
-      )
-      .bind(userId)
-      .first<number>("high")) ??
-    0;
+    (sampleBy
+      ? null
+      : ((await db
+          .prepare(
+            "SELECT COALESCE(MAX(rowid), 0) AS high FROM todos WHERE user_id = ?",
+          )
+          .bind(userId)
+          .first<number>("high")) ?? 0));
   const at = cursor?.at ?? now;
   const { results } = await db
     .prepare(
@@ -115,7 +118,7 @@ export async function queryTodos(
                 : ""
             }
        FROM todos
-      WHERE user_id = ?1 AND rowid <= ?2
+      WHERE user_id = ?1 AND (?2 IS NULL OR rowid <= ?2)
         AND (?3 IS NULL OR project = ?3)
         AND (?4 IS NULL OR state = ?4)
         AND ((?5 IS NULL AND ?11 IS NULL) OR (state = 'done'

@@ -85,16 +85,20 @@ export async function loadBriefRows(
         SELECT project, MAX(at) AS active_at FROM activity
          WHERE project IS NOT NULL AND (?2 IS NULL OR project = ?2)
          GROUP BY project ORDER BY active_at DESC, project LIMIT ?3
+      ), picked AS (
+        SELECT recent.*, (
+          SELECT m.memory_id FROM memories m
+           WHERE m.user_id = ?1 AND m.project = recent.project AND m.deleted_at IS NULL
+             AND NOT ${supersededMemorySql("m")}
+             AND EXISTS (SELECT 1 FROM json_each(m.tags_json) WHERE value = 'rollup')
+           ORDER BY m.updated_at DESC, m.memory_id LIMIT 1
+        ) AS rollup_id FROM recent
       )
-      SELECT recent.*, (
-        SELECT m.memory_id FROM memories m
-         WHERE m.user_id = ?1 AND m.project = recent.project AND m.deleted_at IS NULL
-           AND NOT ${supersededMemorySql("m")}
-           AND EXISTS (SELECT 1 FROM json_each(m.tags_json) WHERE value = 'rollup')
-         ORDER BY m.updated_at DESC, m.memory_id LIMIT 1
-      ) AS rollup_id FROM recent ORDER BY active_at DESC, project`)
+      SELECT picked.*, (
+        SELECT tags_json FROM memories WHERE user_id = ?1 AND memory_id = picked.rollup_id
+      ) AS rollup_tags_json FROM picked ORDER BY active_at DESC, project`)
         .bind(userId, project, BRIEF_PROJECTS + 1)
-        .all<ProjectRow>(),
+        .all<ProjectRow & { rollup_tags_json: string | null }>(),
       db
         .prepare(`SELECT memory_id, substr(COALESCE(title, body), 1, 500) AS title,
                        project, updated_at, memory_type
@@ -139,15 +143,20 @@ export async function loadBriefRows(
         { sampleBy: "completion" },
       ),
     ]);
-  // Facets only for the bounded selected projects, never every rollup.
-  const { results: rollupTags } = await db
-    .prepare(
-      "SELECT memory_id, tags_json FROM memories WHERE user_id = ? AND memory_id IN (SELECT value FROM json_each(?))",
-    )
-    .bind(userId, JSON.stringify(selectedRollupIds(projects.results)))
-    .all<{ memory_id: string; tags_json: string }>();
+  // Facets only for the bounded selected projects, never every rollup. They
+  // ride on the projects read, so the brief waits on no second round trip.
+  const selected = new Set(selectedRollupIds(projects.results));
+  const rollupTags = projects.results.flatMap((row) =>
+    row.rollup_id &&
+    row.rollup_tags_json !== null &&
+    selected.has(row.rollup_id)
+      ? [{ memory_id: row.rollup_id, tags_json: row.rollup_tags_json }]
+      : [],
+  );
   return {
-    projects: projects.results,
+    projects: projects.results.map(
+      ({ rollup_tags_json: _tags, ...row }) => row,
+    ),
     rollupTags,
     memories: memories.results,
     ready,

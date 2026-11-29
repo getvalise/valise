@@ -184,11 +184,27 @@ export async function rerankedSearch(
   filters: SearchFilters,
 ): Promise<{ hits: SearchHit[]; rerank: RerankOutcome | null }> {
   const limit = filters.limit ?? DEFAULT_LIMIT;
+  // The vector stage needs only the query, so it runs beside the FTS read
+  // rather than after it: the OR fallback alone can take 90 ms of D1 time on
+  // a long query, and the embedding and Vectorize calls are as long again.
+  const vectorStarted = Date.now();
+  const vectors =
+    mode === "hybrid" && env.TYPESAFE_API_KEY
+      ? Promise.all([
+          memoryVectorCandidates(env, filters),
+          assetVectorCandidates(env, filters),
+          sourceVectorCandidates(env, filters),
+        ]).then((pages) => pages.flat())
+      : null;
+  // Awaited in the try below; this only keeps a failure that lands while
+  // FTS is still reading, or after FTS threw, from going unhandled.
+  vectors?.catch(() => undefined);
   const fts = await search(env, {
     ...filters,
     limit: Math.max(DEPTH, limit),
   });
-  const started = Date.now();
+  // The stage's time still counts from when its first call went out.
+  const started = vectors ? vectorStarted : Date.now();
   const outcome = (fallback?: string): RerankOutcome => ({
     backend: mode === "fts" || mode === "clef" ? "clef" : "jev",
     reranked: fallback === undefined,
@@ -200,26 +216,22 @@ export async function rerankedSearch(
     if (mode === "hybrid" && !env.TYPESAFE_API_KEY) {
       throw new VectorSearchFailure("hybrid requires Jev key");
     }
-    const currentVectorHeads =
-      mode === "hybrid"
-        ? (
-            await Promise.all([
-              memoryVectorCandidates(env, filters),
-              assetVectorCandidates(env, filters),
-              sourceVectorCandidates(env, filters),
-            ])
-          ).flat()
-        : [];
+    // The FTS candidates' bodies are read while the vector stage finishes.
+    const [currentVectorHeads, { results }] = await Promise.all([
+      vectors ?? [],
+      keys.size === 0
+        ? { results: [] as Doc[] }
+        : env.DB.prepare(
+            `SELECT doc_key, concept, concept_id, project, title, body, updated_at
+               FROM search_docs
+              WHERE user_id = ? AND doc_key IN (SELECT value FROM json_each(?))`,
+          )
+            .bind(filters.userId, JSON.stringify([...keys]))
+            .all<Doc>(),
+    ]);
     // Nothing to reorder, so no rerank stage ran and none is recorded.
     if (keys.size === 0 && currentVectorHeads.length === 0)
       return { hits: [], rerank: null };
-    const { results } = await env.DB.prepare(
-      `SELECT doc_key, concept, concept_id, project, title, body, updated_at
-         FROM search_docs
-        WHERE user_id = ? AND doc_key IN (SELECT value FROM json_each(?))`,
-    )
-      .bind(filters.userId, JSON.stringify([...keys]))
-      .all<Doc>();
     // In FTS rank order, so Jev's batches of 30 split the candidates where
     // `evals/retrieval/rerank.mjs` split them, and a tie keeps the FTS order.
     const order = [...keys];

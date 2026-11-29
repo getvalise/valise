@@ -623,3 +623,25 @@ terms, 17 with bge-m3 alone and 18 with rank fusion. Asset passages
 therefore get one vector each through the existing asset ledger
 (ADR-0015, amendment of 2026-10-29). Memories, skills and to-dos are
 unchanged.
+
+## Amendment, 2026-11-29: the vector stage runs beside the lexical read
+
+Under `hybrid`, `rerankedSearch` read the FTS top 50 and only then started
+the vector stage (eligibility reads, the metered query embedding, Vectorize,
+hydration). Neither depends on the other: the vector stage needs only the
+query and filters. It now starts first and runs while FTS reads, and the FTS
+candidates' bodies are read while it finishes. Candidates, the union, the Jev
+call, the fallbacks and the hits are unchanged.
+
+- The stage's `ms` in `_meta["valise/rerank"]` and `mcp_calls.rerank_json`
+  counts from when the vector stage started under `hybrid`, so it now
+  overlaps the FTS read; under `jev` and `clef` it still starts after FTS.
+- A search whose FTS read throws may already have metered its query
+  embedding against the daily budget. The search still fails as before.
+- Measured on todo:tdo_240f67ea: a to-do title's FTS OR fallback took 90 ms
+  of D1 time and read 27.7k rows on production, all of it previously ahead
+  of the embedding call. `get_brief`'s related-library lookup is the caller
+  that motivated it; `search` gets the same saving.
+- `test/d1/vector-candidates.worker.test.ts` holds the FTS read until the
+  query embedding is requested, so a search that runs the stages in sequence
+  fails.
