@@ -99,6 +99,9 @@ type StoreEnv = {
   VALISE_MEMBER_ALLOWANCE?: string;
   /** Admins get the owner's file allowance. */
   VALISE_ADMIN_EMAILS?: string;
+  /** The app host and the host pages are served from. ADR-0026. */
+  APP_ORIGIN?: string;
+  PAGES_ORIGIN?: string;
 };
 
 /** Only authentication adapters construct stores; operations never take an owner. */
@@ -258,6 +261,8 @@ function dataEnvironment(env: StoreEnv, route: TenantStorage) {
     VALISE_SOURCE_DAILY_USD: env.VALISE_SOURCE_DAILY_USD,
     VALISE_MEMBER_ALLOWANCE: env.VALISE_MEMBER_ALLOWANCE,
     VALISE_ADMIN_EMAILS: env.VALISE_ADMIN_EMAILS,
+    APP_ORIGIN: env.APP_ORIGIN,
+    PAGES_ORIGIN: env.PAGES_ORIGIN,
   });
 }
 

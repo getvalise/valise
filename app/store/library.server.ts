@@ -91,7 +91,7 @@ type After2<F> = F extends (
  * was built.
  */
 export function libraryStore(
-  data: ProcessingEnv,
+  data: ProcessingEnv & PageEnv,
   userId: string,
   provenance: Provenance,
 ) {
@@ -163,15 +163,13 @@ export function libraryStore(
     /** Pages for a page of list rows, one query. */
     pagesFor: (assetIds: string[]) => readPagesFor(db, userId, assetIds),
     setPage: (assetId: string, visibility: PageVisibility | "off") =>
-      setPage(data as PageEnv, userId, assetId, visibility),
+      setPage(data, userId, assetId, visibility),
     /** The public link, or the console route that opens a private page. */
     pageLink: (page: Page, appOrigin: string) =>
-      pageLink(data as PageEnv, page, appOrigin),
+      pageLink(data, page, appOrigin),
     /** A signed view of one of this tenant's pages. */
     pageView: async (page: Page, appOrigin: string) =>
-      page.userId === userId
-        ? issuePageView(data as PageEnv, page, appOrigin)
-        : null,
+      page.userId === userId ? issuePageView(data, page, appOrigin) : null,
     issueDownload: async (asset: Asset, origin: string) =>
       (await owned(asset)) ? issueAssetDownload(data, asset, origin) : null,
     readObject: async (asset: Asset) =>
