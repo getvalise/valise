@@ -273,7 +273,14 @@ async function classify(
     errorMessage: null,
     bytes,
     resultId: typeof id === "string" && id ? id.slice(0, 200) : null,
-    searchResultIds: deliveredSearchIds(structured?.results),
+    // A recall-on-error hook call delivers its hits as hook context and names
+    // them in `recalled`; they count as delivered like search results.
+    searchResultIds: deliveredSearchIds([
+      ...(Array.isArray(structured?.results) ? structured.results : []),
+      ...(Array.isArray(structured?.recalled)
+        ? structured.recalled.map((id: unknown) => ({ id }))
+        : []),
+    ]),
     rerank:
       rerank && typeof rerank === "object" ? JSON.stringify(rerank) : null,
   };

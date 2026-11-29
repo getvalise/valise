@@ -10,6 +10,7 @@
 import { memoryProjectionStatements } from "~/search/memory";
 import type { VectorAdmissionEnv } from "~/search/vector-outbox";
 import { facetProjectionStatement } from "~/search/write";
+import { reportJob } from "./job-health";
 import type { Provenance } from "./memories";
 import { completeTodo, createTodo } from "./todos";
 
@@ -1198,15 +1199,28 @@ export async function nightlyDriftHygiene(
   };
   for (const { user_id } of results) {
     total.users++;
+    // Each account's outcome goes to job_health, so a stopped run shows in
+    // that account's brief and console header. ADR-0019, 2026-11-29.
+    const health = { userId: user_id, expectEverySeconds: 86_400 };
     try {
       const report = await runDriftHygiene(env, user_id);
       total.merges += report.merges;
       total.items += report.items;
       total.subjects += report.subjects;
       total.questions += report.questions;
+      await reportJob(env.DB, "drift_hygiene", { ok: true }, health);
     } catch (error) {
       total.failed++;
       console.error("drift hygiene failed", user_id, error);
+      await reportJob(
+        env.DB,
+        "drift_hygiene",
+        {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        health,
+      );
     }
   }
   return total;

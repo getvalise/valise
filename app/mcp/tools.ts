@@ -219,11 +219,18 @@ export async function createServer(
    * normalised error, an error already injected this session, or a session
    * that already had three injections searches nothing. The call is still
    * one row in the call log, like every other. ADR-0004, 2026-11-04.
+   *
+   * `recalled` names the ids it injected, so the call log records them as
+   * delivered like a search's results; `results` stays empty, because the
+   * hits reach the model as hook context, not as search results. Before
+   * 2026-11-29 the log saw only the empty `results` and read 0 hits for
+   * calls that had injected some. ADR-0004.
    */
   async function recallOnError(error: string, sessionId: string | undefined) {
     const read = hookEntries((await store.hooks.read()).document);
     const entries = "error" in read ? [] : read.entries;
     const texts: string[] = [];
+    const recalled: string[] = [];
     const shipped = entries.find((entry) => entry.id === "recall-on-error");
     if (shipped?.enabled !== false) {
       const query = normaliseError(error);
@@ -237,12 +244,17 @@ export async function createServer(
           if (
             hits.length &&
             (await store.recallGate.record(sessionId, fingerprint, now))
-          )
+          ) {
             texts.push(recallHitsText(hits));
+            recalled.push(...hits.map((hit) => hit.id));
+          }
         }
       } else if (query) {
         const hits = await store.recall(query);
-        if (hits.length) texts.push(recallHitsText(hits));
+        if (hits.length) {
+          texts.push(recallHitsText(hits));
+          recalled.push(...hits.map((hit) => hit.id));
+        }
       }
     }
     for (const entry of entries)
@@ -254,6 +266,7 @@ export async function createServer(
         texts.push(entry.text);
     return {
       results: [],
+      ...(recalled.length && { recalled }),
       ...(texts.length && {
         hookSpecificOutput: {
           hookEventName: "PostToolUseFailure",

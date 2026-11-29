@@ -356,6 +356,35 @@ describe("bounded orientation shared by MCP and hooks", () => {
     expect(text).not.toContain("rollup-deleted");
   });
 
+  it("names only a person-requested overview and keeps the nightly review's rollups out of the brief", async () => {
+    await db.batch([
+      memory("asked", NOW - 50, ["rollup", "covers_up_to:2026-11-01"]),
+      // A plain topic tag is not an overview.
+      memory("topic", NOW - 5, ["rollup", "evals"]),
+      memory("upkeep", NOW - 1, ["rollup", "covers_up_to:2026-11-20"]),
+      db
+        .prepare(
+          "UPDATE memories SET source_agent = 'valise:memory-upkeep' WHERE memory_id = 'upkeep'",
+        )
+        .bind(),
+    ]);
+    const brief = getBriefOutput.parse(
+      await readProjectBrief(db, "local", {}, NOW),
+    );
+    expect(
+      brief.projects.items.find((row) => row.project === "valise"),
+    ).toMatchObject({ rollup_id: "memory:asked", covers_up_to: "2026-11-01" });
+    expect(brief.changed_memories.items.map((row) => row.id)).not.toContain(
+      "memory:upkeep",
+    );
+    // Demoted, not deleted: fetch still reads it by id.
+    expect(
+      await db
+        .prepare("SELECT deleted_at FROM memories WHERE memory_id = 'upkeep'")
+        .first(),
+    ).toEqual({ deleted_at: null });
+  });
+
   it("omits confirmed superseded memories but restores one if its successor is archived", async () => {
     await db.batch([
       memory("old"),

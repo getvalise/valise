@@ -31,6 +31,7 @@ afterEach(async () => {
     "drift_merges",
     "drift_runs",
     "drift_questions",
+    "job_health",
     "todo_updates",
     "memory_subject_members",
     "memory_subjects",
@@ -552,5 +553,14 @@ describe("the nightly pass", () => {
     expect(report.failed).toBe(0);
     expect(report.merges).toBeGreaterThanOrEqual(0);
     expect(report.users).toBeGreaterThanOrEqual(1);
+    // Each account's run reports to job_health, so a stop shows in its brief.
+    expect(
+      await db
+        .prepare(
+          "SELECT failures, expect_every FROM job_health WHERE user_id = ? AND job = 'drift_hygiene'",
+        )
+        .bind(userId)
+        .first(),
+    ).toEqual({ failures: 0, expect_every: 86_400 });
   });
 });

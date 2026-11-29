@@ -23,6 +23,7 @@ import { findSubjectByName, NAME_FREE } from "~/concepts/memory-subjects";
 import { spendStatement } from "~/concepts/spend";
 import { accountAdmissionSql, accountAdmitted } from "~/concepts/users";
 import { memoryProjectionStatements } from "~/search/memory";
+import { UPKEEP_AGENT } from "~/search/memory-source";
 import { search } from "~/search/query";
 import { vectorSnapshotStatement } from "~/search/vector-outbox";
 import type { VectorBindings } from "~/search/vectors";
@@ -2077,7 +2078,7 @@ export async function reflectNow(db: D1Database, userId: string) {
     .run();
 }
 
-export const UPKEEP_AGENT = "valise:memory-upkeep";
+export { UPKEEP_AGENT };
 
 /** Apply one additive result for the person. A refusal (stale source, consent withdrawn) leaves it a question. */
 async function applyAutomatically(

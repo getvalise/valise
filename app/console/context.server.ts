@@ -1,6 +1,7 @@
 import { createContext, type RouterContextProvider } from "react-router";
 import { type AuthEventRecord, recordAuthEvent } from "~/concepts/activity";
 import { provisionBuiltinSkills } from "~/concepts/builtin-skills";
+import { type JobAlert, jobAlerts } from "~/concepts/job-health";
 import type { Provenance } from "~/concepts/memories";
 import {
   getUserForPasswordAuth,
@@ -163,6 +164,26 @@ export async function consoleIdentity(
     role: record.role,
     admin: isAdmin(environment(context), record),
   };
+}
+
+/**
+ * The signed-in person's stopped unattended jobs, for the console header:
+ * their own account's, and the system's when they are an admin. A failed
+ * read draws nothing rather than failing the page it decorates.
+ */
+export async function consoleJobAlerts(
+  context: Readonly<RouterContextProvider>,
+  identity: ConsoleIdentity | null,
+): Promise<JobAlert[]> {
+  if (identity === null) return [];
+  try {
+    return await jobAlerts(environment(context).DB, identity.userId, {
+      admin: identity.admin,
+    });
+  } catch (error) {
+    console.error("job health: alerts unavailable", error);
+    return [];
+  }
 }
 
 /** The admin pages: invites, people and the workbench. Anyone else gets a 404, not a hint. */

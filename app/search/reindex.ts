@@ -3,7 +3,7 @@ import { ARTICLE_TEXT_SQL } from "~/concepts/source-articles";
 import { sourceSearchStatements } from "~/concepts/source-search";
 import { readTranscriptTurns } from "~/concepts/transcripts";
 import type { Concept, SearchConcept } from "~/db/schema";
-import { supersededMemorySql } from "~/search/memory";
+import { unpublishedMemorySql } from "~/search/memory";
 import {
   type AssetSource,
   type ProjectionRow,
@@ -261,7 +261,7 @@ async function readMemories(db: D1Database) {
   const { results } = await db
     .prepare(
       `SELECT memory_id, user_id, memory_type, title, body, tags_json, project, deleted_at, updated_at,
-              ${supersededMemorySql("memories")} AS superseded
+              ${unpublishedMemorySql("memories")} AS superseded
          FROM memories
         ORDER BY memory_id`,
     )
