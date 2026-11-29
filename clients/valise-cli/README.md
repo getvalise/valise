@@ -21,12 +21,18 @@ keeps working after the checkout or worktree is gone. Rerun it, then
 
 `valise login` registers an OAuth client with a loopback redirect, opens the
 consent page, catches the code on 127.0.0.1 and exchanges it with PKCE. It
-asks for `search:read transcripts:write transcripts:read telemetry:write`,
-and the consent page grants exactly that, so the refresh token on this
-machine can send and read transcripts, send OpenTelemetry, and nothing else.
-A sign-in made before `telemetry:write` existed is refused at `/mcp/otlp`
-with 403; `valise login` again. Revoke it on Connections; the CLI then
-asks you to sign in again.
+asks for `search:read transcripts:write transcripts:read telemetry:write
+hooks:exec`, and the consent page grants exactly that, so the refresh token
+on this machine can send and read transcripts, send OpenTelemetry, fetch the
+owner's approved hooks, and nothing else. A sign-in made before
+`telemetry:write` existed is refused at `/mcp/otlp` with 403; `valise login`
+again. Revoke it on Connections; the CLI then asks you to sign in again.
+
+`valise hooks token` prints a live access token as JSON (`origin`, `device`,
+`access_token`, `expires_at`), refreshing it first when it is within a
+minute of expiry. The Claude Code plugin's hook runner calls it, so OAuth
+refresh happens in the CLI alone (ADR-0023). A sign-in made before the CLI
+asked for `hooks:exec` is refused with a request to run `valise login`.
 
 The sign-in is kept in `~/.config/valise/cli.json` (or `$XDG_CONFIG_HOME`,
 or `$VALISE_HOME`), mode 0600. The OS keychain is not used yet.

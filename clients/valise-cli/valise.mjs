@@ -46,6 +46,7 @@ import { watchSessions } from "./watch.mjs";
  *   valise status                  the same facts as `valise`, tab-separated, on stdout
  *   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
  *   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
+ *   valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
  */
 
 const NAMES = {
@@ -245,9 +246,31 @@ try {
       );
       break;
     }
+    case "hooks": {
+      if (rest[0] !== "token") throw new Error("usage: valise hooks token");
+      // The plugin's hook runner asks here, so OAuth refresh stays in one
+      // program (ADR-0023, "Credentials on each kind of machine").
+      const config = readConfig();
+      const token = await accessToken(config);
+      if (
+        !String(config.auth?.scope ?? "")
+          .split(" ")
+          .includes("hooks:exec")
+      )
+        throw new SignInNeeded("This machine's sign-in predates hooks:exec");
+      console.log(
+        JSON.stringify({
+          origin: config.origin,
+          device: config.device,
+          access_token: token,
+          expires_at: config.auth.expires_at,
+        }),
+      );
+      break;
+    }
     default:
       console.error(
-        "usage: valise [login|logout|install|uninstall|import|watch|status|otel-headers|otel-env]",
+        "usage: valise [login|logout|install|uninstall|import|watch|status|otel-headers|otel-env|hooks token]",
       );
       process.exit(1);
   }

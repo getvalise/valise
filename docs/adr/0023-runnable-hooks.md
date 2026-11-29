@@ -333,3 +333,49 @@ sandbox; the owner's reading is the control.
     beside the agent that proposed it.
   - Not in this change: the brief's results and failures lines, the console
     view of runs, and the runner itself.
+- 2026-11-29, the runner as built. To-do
+  todo:tdo_53df63d8-34be-414a-a7cc-b1e2b1eb5230.
+  - The runner is `clients/valise/scripts/valise-runner.mjs`, beside
+    `valise-hook.mjs`, which loads it on `SessionStart`, and on `Stop` and
+    `SessionEnd` only when a cached manifest exists. Measured on 2026-11-29
+    at a load average of 15 to 30: loading it took 21 ms, a `dispatch` with
+    no entry due 0.06 ms, and one that spawns a due entry 4 ms.
+  - Credentials: the runner stays in the plugin's script on every kind of
+    machine, and the CLI keeps only the OAuth refresh. `valise hooks token`
+    prints a live access token as JSON, and the runner's detached processes
+    call it. There is no `valise hooks run <event>`: a second copy of the
+    runner in the CLI would be a second set of rules to keep equal.
+    `VALISE_TOKEN` comes first when set, with `VALISE_ORIGIN` and
+    `VALISE_DEVICE`. The CLI's sign-in now names `hooks:exec`, so a machine
+    signed in before this change runs nothing until `valise login` is run
+    again; `valise hooks token` refuses the older grant and says so, and the
+    runner logs it.
+  - The cache is `~/.cache/valise/hooks/` (`$XDG_CACHE_HOME`, or
+    `VALISE_HOOKS_CACHE`). A file is `<sha256>/<name>`, mode 0755, under
+    the name it was proposed with, so an interpreter that reads the
+    extension still sees it. `manifest.json`, `state/` (last start and
+    fingerprint per entry and repository), `locks/`, `ledger/<UTC day>.jsonl`,
+    `outbox/` and `runs.log` (rotated at 1 MiB) sit beside them. A file no
+    current entry names is deleted a day after it was last written.
+  - A manifest request answered 401 or 403 deletes the cached manifest: a
+    machine Valise no longer accepts runs nothing it cached. Any other
+    failure keeps the cached manifest.
+  - The sync and `SessionStart` entries run on `startup`, `clear` and
+    `resume`, not on `compact`, which is not a new session.
+  - A broken `~/.valise/config.json` still fails the text entries as before,
+    and no longer stops runnable entries, which do not read it.
+  - `every_turns` fires on the first stop and every Nth, the cadence text
+    entries have. A cooldown counts per entry and repository root, found by
+    walking up to a `.git` without running git, or per directory outside a
+    repository. A `daily_cap_usd` of 0 lets unpriced runs through and stops
+    the entry once a run reports a cost.
+  - A run that starts is reported; one a git gate or the lock skips is not.
+    `repo` in a report is the project name the startup brief uses
+    (`.valise.json`, else the `origin` remote's name), else the directory's
+    name, never a path. A report that cannot be sent waits in `outbox/`, and
+    the next sync sends it; one older than 6 days is dropped, because Valise
+    refuses reports over a week old.
+  - The tracked-file check compares `git status --porcelain
+    --untracked-files=no` before and after the run, as decided. It cannot
+    tell a hook's change from one the session made while the hook ran. That
+    is an open question in `docs/adr/README.md`.

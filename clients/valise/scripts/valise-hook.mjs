@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -744,14 +745,49 @@ function printEffectiveConfig(config, configPath) {
   process.stdout.write(`${JSON.stringify({ configPath, entries }, null, 2)}\n`);
 }
 
-async function main() {
-  const { config, error, configPath } = loadConfig();
-  if (error) {
-    process.stderr.write(`${error}\n`);
-    process.exit(1);
-  }
+/**
+ * Where `valise-runner.mjs` keeps the cached manifest; its `cacheRoot()` is
+ * the same rule, and the runner tests hold the two together.
+ */
+export function runnerManifestPath() {
+  const root =
+    process.env.VALISE_HOOKS_CACHE ||
+    path.join(
+      process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache"),
+      "valise",
+      "hooks",
+    );
+  return path.join(root, "manifest.json");
+}
 
+/**
+ * Hand the event to the runner for runnable entries (ADR-0023). It reads
+ * only the cached manifest, spawns what is due detached, and prints nothing,
+ * so a runnable entry never shows in the session. Compaction is not a new
+ * session and runs nothing.
+ */
+async function dispatchRunnables(eventName, payload, turn) {
+  if (eventName === "SessionStart" && payload.source === "compact") return;
+  // Most machines have no runnable entries; Stop then skips loading the runner.
+  if (eventName !== "SessionStart" && !existsSync(runnerManifestPath())) return;
+  try {
+    const { dispatch } = await import("./valise-runner.mjs");
+    dispatch({ event: eventName, payload, turn });
+  } catch {
+    // The runner logs its own failures; the session hears nothing of them.
+  }
+}
+
+async function main() {
+  // A hook's own `claude -p` would run this hook again. ADR-0023.
+  if (process.env.VALISE_HOOK_RUN === "1") process.exit(0);
+
+  const { config, error, configPath } = loadConfig();
   if (process.argv.includes("--print")) {
+    if (error) {
+      process.stderr.write(`${error}\n`);
+      process.exit(1);
+    }
     printEffectiveConfig(config, configPath);
     process.exit(0);
   }
@@ -764,12 +800,28 @@ async function main() {
   }
 
   const eventName = payload.hook_event_name;
-  if (eventName !== "Stop" && eventName !== "SessionStart") {
+  if (
+    eventName !== "Stop" &&
+    eventName !== "SessionStart" &&
+    eventName !== "SessionEnd"
+  ) {
     process.exit(0);
   }
   if (eventName === "Stop" && payload.stop_hook_active === true) {
     process.exit(0);
   }
+  // Approved runnable entries do not depend on the text config, so a broken
+  // `~/.valise/config.json` does not stop them. Stop entries need the turn,
+  // and dispatch for Stop waits until the counter has advanced.
+  const configError = () => {
+    process.stderr.write(`${error}\n`);
+    process.exit(1);
+  };
+  if (eventName !== "Stop") {
+    await dispatchRunnables(eventName, payload, null);
+    if (error) configError();
+  }
+  if (eventName === "SessionEnd") process.exit(0);
 
   let counterValue = 0;
   if (eventName === "Stop") {
@@ -786,6 +838,8 @@ async function main() {
       process.stderr.write(`${written.error}\n`);
       process.exit(0);
     }
+    await dispatchRunnables(eventName, payload, counterValue + 1);
+    if (error) configError();
   }
 
   const project =
@@ -835,4 +889,6 @@ const invoked = (() => {
     return false;
   }
 })();
-if (invoked) await main();
+// Not awaited: the runner imports this module back, and a top-level await
+// here would leave that import waiting on main() forever.
+if (invoked) main();
