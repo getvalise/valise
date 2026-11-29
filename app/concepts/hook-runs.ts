@@ -9,7 +9,7 @@ import { nowSeconds } from "~/r2/objects";
 
 export const RECENT_RUNS = 20;
 export const RUN_DAYS = 7;
-/** A result in the brief is cut here; the console holds all of it. */
+/** A result in the brief other than the newest is cut here; the console holds all of it. */
 export const BRIEF_RESULT_CHARS = 400;
 export const BRIEF_FAILURES = 3;
 const BRIEF_RESULTS = 5;
@@ -188,9 +188,9 @@ export async function briefHookRunLines(
   }[];
   if (resultRows.length) {
     lines.push(
-      "Hook results in the last day (the console's Hooks page holds each in full):",
+      "Hook results in the last day (the newest whole; the console's Hooks page holds the others in full):",
     );
-    for (const row of resultRows) {
+    for (const [index, row] of resultRows.entries()) {
       const where = [
         clock(row.startedAt),
         row.session ? `session ${row.session.slice(0, 8)}` : null,
@@ -198,9 +198,20 @@ export async function briefHookRunLines(
       ]
         .filter(Boolean)
         .join(", ");
-      lines.push(
-        `- ${row.name}: ${cut(row.result, BRIEF_RESULT_CHARS)} (${where})`,
-      );
+      // The newest is whole, line breaks kept: a cloud VM's handoff reaches
+      // the next session only this way (amendment of 2026-11-30). The
+      // server keeps at most 2 KiB of it.
+      const text = row.result.trim();
+      if (index === 0 && text.includes("\n")) {
+        lines.push(
+          `- ${row.name} (${where}):`,
+          ...text.split("\n").map((line) => `  ${line}`.trimEnd()),
+        );
+      } else {
+        lines.push(
+          `- ${row.name}: ${index === 0 ? text : cut(text, BRIEF_RESULT_CHARS)} (${where})`,
+        );
+      }
     }
   }
   for (const row of failures.results as {

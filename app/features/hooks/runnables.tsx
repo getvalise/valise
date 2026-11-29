@@ -33,7 +33,14 @@ export function reviewHref(name: string): string {
   return `/hooks?runnable=${encodeURIComponent(name)}`;
 }
 
-export function RunnableList({ rows }: { rows: RunnableRow[] }) {
+export function RunnableList({
+  rows,
+  offerHandoff,
+}: {
+  rows: RunnableRow[];
+  /** No entry is named handoff yet, so the standard one can be proposed. */
+  offerHandoff: boolean;
+}) {
   return (
     <section aria-labelledby="runnable-hooks">
       <h2 className="eyebrow" id="runnable-hooks">
@@ -65,6 +72,23 @@ export function RunnableList({ rows }: { rows: RunnableRow[] }) {
           ))}
         </ul>
       )}
+      {offerHandoff ? (
+        <Form className="standard-hook" method="post">
+          <input name="intent" type="hidden" value="propose-standard-handoff" />
+          <p className="muted">
+            The standard handoff hook writes HANDOFF.md when a long session
+            stops, with a small model, so the next session can pick up from it
+            and git. On a cloud machine it sends the note to Valise for the next
+            session's brief instead. Proposing it opens its review; it runs only
+            once you approve it.
+          </p>
+          <div className="row">
+            <button className="ghost" type="submit">
+              Propose the standard handoff hook
+            </button>
+          </div>
+        </Form>
+      ) : null}
     </section>
   );
 }

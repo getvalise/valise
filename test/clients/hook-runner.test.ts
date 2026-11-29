@@ -22,6 +22,7 @@ import {
   expect,
   test,
 } from "vitest";
+import { fakeClaude, HANDOFF_SCRIPT, transcript } from "./handoff-fixtures";
 
 /**
  * The runner for runnable hook entries (ADR-0023, "The runner"), off the
@@ -434,6 +435,101 @@ describe("credentials", () => {
     });
     expect(valise.state.manifestCalls).toBe(1);
     expect(manifest().entries).toHaveLength(1);
+  });
+});
+
+describe("the standard handoff entry", () => {
+  // ADR-0023, amendment of 2026-11-30: the entry the console proposes,
+  // synced from the manifest and run by the runner end to end, with a
+  // stand-in claude on PATH.
+  const standard = (): Entry => ({
+    name: "handoff",
+    event: "Stop",
+    argv: ["node", "./handoff.mjs"],
+    gates: {
+      min_context_tokens: 120000,
+      changed_since_last_run: true,
+      git_repo_only: true,
+    },
+    outputs: ["HANDOFF.md"],
+    timeout_seconds: 300,
+    files: { "handoff.mjs": readFileSync(HANDOFF_SCRIPT, "utf8") },
+  });
+
+  test("syncs, writes HANDOFF.md and reports its cost; on a cloud VM it reports the note instead", async () => {
+    valise.state.entries = [standard()];
+    await sync();
+    expect(manifest().entries.map((entry: Entry) => entry.name)).toEqual([
+      "handoff",
+    ]);
+    const bin = fakeClaude(path.dirname(repo));
+    const stop = {
+      cwd: repo,
+      session_id: "1a2b3c4d-0000-4000-8000-000000000000",
+      transcript_path: transcript(path.dirname(repo)),
+      hook_event_name: "Stop",
+    };
+    const runWith = (env: Record<string, string>) =>
+      node(RUNNER, ["run", "handoff", VERSION, payloadFile(stop)], "", {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        FAKE_CLAUDE_LOG: path.join(path.dirname(repo), "claude.json"),
+        ...env,
+      });
+
+    expect((await runWith({ CLAUDE_CODE_REMOTE: "" })).code).toBe(0);
+    const note = readFileSync(path.join(repo, "HANDOFF.md"), "utf8");
+    expect(note).toContain("Next: npm test");
+    expect(valise.state.reports[0]).toMatchObject({
+      name: "handoff",
+      outcome: "ok",
+      cost_usd: 0.0042,
+      result: expect.stringMatching(/^HANDOFF\.md written, \d+ lines$/),
+    });
+
+    rmSync(path.join(repo, "HANDOFF.md"));
+    // changed_since_last_run: nothing changed, so nothing runs.
+    expect((await runWith({ CLAUDE_CODE_REMOTE: "true" })).code).toBe(0);
+    expect(valise.state.reports).toHaveLength(1);
+    writeFileSync(path.join(repo, "notes.txt"), "new work\n");
+    expect((await runWith({ CLAUDE_CODE_REMOTE: "true" })).code).toBe(0);
+    expect(existsSync(path.join(repo, "HANDOFF.md"))).toBe(false);
+    expect(valise.state.reports[1]).toMatchObject({
+      outcome: "ok",
+      cost_usd: 0.0042,
+      result: expect.stringContaining("Next: npm test"),
+    });
+  });
+
+  test("is refused before it runs where git would track HANDOFF.md", async () => {
+    writeFileSync(path.join(repo, ".gitignore"), "");
+    valise.state.entries = [standard()];
+    await sync();
+    const bin = fakeClaude(path.dirname(repo));
+    await node(
+      RUNNER,
+      [
+        "run",
+        "handoff",
+        VERSION,
+        payloadFile({
+          cwd: repo,
+          session_id: "s1",
+          transcript_path: transcript(path.dirname(repo)),
+        }),
+      ],
+      "",
+      {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        FAKE_CLAUDE_LOG: path.join(path.dirname(repo), "claude.json"),
+      },
+    );
+    expect(existsSync(path.join(path.dirname(repo), "claude.json"))).toBe(
+      false,
+    );
+    expect(valise.state.reports[0]).toMatchObject({
+      outcome: "failed",
+      result: expect.stringContaining("HANDOFF.md"),
+    });
   });
 });
 

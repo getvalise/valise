@@ -388,6 +388,23 @@ When Valise refuses the credential (401 or 403), the runner deletes the
 cached manifest, and nothing runs until a sync succeeds. Any other failure
 keeps the manifest it had.
 
+### The standard handoff hook
+
+`/hooks` offers "Propose the standard handoff hook" until an entry named
+`handoff` exists. It proposes `app/hooks/standard/handoff.mjs`, a port of
+`handoff-on-stop.sh` from dumkydewilde/tools. Once approved, a Stop in a git
+repository, with at least 120,000 tokens of context and a change since its
+last run, has `claude -p --model haiku` write a handoff note:
+
+- Locally it is `HANDOFF.md` at the repository root.
+- On a cloud VM (`CLAUDE_CODE_REMOTE=true`) it is the run's result, which
+  the next session's brief shows whole.
+
+The runner refuses an output git would track, so a repository whose
+`HANDOFF.md` is ignored only by a global ignore needs it in `.gitignore` for
+cloud runs. `HANDOFF_MODEL` picks another model. Each run reports what
+`claude -p` says it cost.
+
 ## Trust
 
 This config file carries the same trust as `CLAUDE.md`, `AGENTS.md`, or any
