@@ -30,6 +30,9 @@ export default defineConfig({
     // cores rather than all of them. The 5 s default still failed a
     // pagination test that takes 0.1 s alone when the machine was busy.
     maxWorkers: "50%",
+    // One runtime per Vitest worker, not per file; the setup file resets
+    // storage for each file. AGENTS.md, Commands.
+    isolate: false,
     testTimeout: 30_000,
     include: ["test/d1/**/*.worker.test.ts"],
     setupFiles: ["./test/d1/apply-migrations.ts"],

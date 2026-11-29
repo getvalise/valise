@@ -201,9 +201,16 @@ gone is cleared by the next caller. `verify:ci` takes no lock, so agents run it
 side by side and the Workers Build is unaffected. A full verify took 5.7
 minutes on 2026-11-05 at a load of 7 to 10: `verify:ci` 3.7, Playwright 2.0
 (266 tests). `verify:ci` runs lint, typecheck and the migration audit at
-once, then the d1 and mcp suites at once, then the clients suite on its own:
-its recovery drills have a 360 s limit to allow for slow local Wrangler commands
-on the two-vCPU build machine. Each Wrangler command still has its own 300 s
+once, then the d1 and mcp suites at once, then the clients suite on its own.
+The d1 and mcp suites run with `isolate: false`: one Workers runtime serves
+every file a Vitest worker takes, because starting one per file was most of
+their time (side by side, 141 s became 49 s on 2026-11-29).
+`test/d1/apply-migrations.ts` gives each file empty D1, R2, KV and Durable
+Object storage before it migrates, but modules are shared between files, so
+a test that changes module state (pushes onto an exported array, swaps a
+global) restores it in `afterAll`. The clients suite's recovery drills have
+a 360 s limit to allow for slow local Wrangler commands on the two-vCPU
+build machine. Each Wrangler command still has its own 300 s
 limit. The Playwright suite builds the
 Worker once, then gives each worker its own `wrangler dev` on that build, with
 a free port and its own store under `.wrangler/ui-test/`. A fixture that

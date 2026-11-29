@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   BUILTIN_SKILLS,
   BUILTIN_SWEEP_LIMIT,
@@ -21,11 +21,17 @@ import { capBody, MAX_BODY_BYTES } from "~/search/project";
 
 // Valise bundles one skill; a second, test-only entry keeps the multi-skill
 // paths (partial failure, per-skill holds) covered.
-BUILTIN_SKILLS.push({
+const fixture = {
   name: "fixture-builtin",
   body: "---\nname: fixture-builtin\ndescription: A second bundled skill, for tests that need two.\n---\n\nFixture instructions.\n",
-});
+};
+BUILTIN_SKILLS.push(fixture);
 const originalBodies = BUILTIN_SKILLS.map((skill) => skill.body);
+// Files share one module graph (isolate: false), so the fixture leaves with
+// this file rather than showing up in another file's built-in sync.
+afterAll(() => {
+  BUILTIN_SKILLS.splice(BUILTIN_SKILLS.indexOf(fixture), 1);
+});
 const author = {
   userId: "local",
   agent: "test",
