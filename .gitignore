@@ -7,6 +7,8 @@ node_modules/
 wrangler.self-host.jsonc*
 .context/
 dist/
+# Store upload zips: npm run package:extension, npm run package:openai-plugin.
+/release/
 build/
 test-results/
 playwright-report/

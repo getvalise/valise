@@ -44,7 +44,7 @@ website.
 | OAuth 2.0 with PKCE S256, `code_challenge_methods_supported` advertised; a 401 whose `WWW-Authenticate` names `resource_metadata`; `resource` equal to the MCP URL. | [authentication](https://claude.com/docs/connectors/building/authentication.md) | Yes: `/.well-known/oauth-authorization-server` advertises S256, and the server answers 401 with resource metadata |
 | Register `https://claude.ai/api/mcp/auth_callback` for the hosted apps; Claude Code uses a loopback redirect on any port. | same | Dynamic client registration admits both |
 | DCR and Client ID Metadata Documents are both "Supported by default"; Claude picks CIMD when the metadata advertises `client_id_metadata_document_supported: true` and `none` among token auth methods. | same | Both advertised |
-| "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data." Names at most 64 characters. | [review-criteria](https://claude.com/docs/connectors/building/review-criteria.md) | **No tool declares annotations**; several have no `title` |
+| "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data." Names at most 64 characters. | [review-criteria](https://claude.com/docs/connectors/building/review-criteria.md) | Yes: every tool carries a `title` and all three hints, from `TOOL_HINTS` in `app/mcp/annotations.ts` (ADR-0003, 2026-11-29); `test/mcp/tool-annotations.worker.test.ts` fails on a gap |
 | A single tool taking both safe and unsafe operations is rejected; split it. | same | Each tool is one intent (ADR-0003); none is a catch-all |
 | Tool descriptions must not "direct Claude to pull behavioral instructions from external sources". | review-criteria; Policy §2.F | Risk, see below |
 | Privacy policy covering collection, use and retention; a verified support contact; at least three working example prompts; a standard test account with sample data; the developer owns the domains the server reaches. | Policy §3A, §3B, §3E, §3D, §3F | Privacy page missing (`getvalise.dev/privacy` was 404 on 2026-11-29); the rest is the owner's |
@@ -98,13 +98,17 @@ subset of the portal's checks that Claude Code ships (2.1.332 on 2026-11-29).
 | Requirement | Source | Valise |
 |---|---|---|
 | A README of at least 40 words; a LICENSE file or `license` field. Blocking. | [pre-submission-checklist](https://claude.com/docs/plugins/pre-submission-checklist.md) | Yes: 2,630 words, Apache-2.0 |
-| `description`, `author`, `version`; the release checklist adds `homepage` and `repository`. Warnings. | same; [plugins-reference](https://code.claude.com/docs/en/plugins-reference) | `homepage` and `repository` missing |
-| `icon`: a square PNG or JPEG, 512 to 2048 px, under 2 MB, at `.claude-plugin/icon.png` or named in `plugin.json`. It becomes the listing icon only on the first save or submit; later changes do not apply. | validator `ICON_MISSING` | Missing |
-| `privacyPolicyUrl`, plus `documentationUrl`, `supportUrl`, `termsOfServiceUrl` for the listing. | validator `PRIVACY_URL_MISSING`; plugins-reference | Missing |
-| Declare the hosts the plugin reaches under `network.hosts`. | validator hint | Missing |
+| `description`, `author`, `version`; the release checklist adds `homepage` and `repository`. Warnings. | same; [plugins-reference](https://code.claude.com/docs/en/plugins-reference) | Yes |
+| `icon`: a square PNG or JPEG, 512 to 2048 px, under 2 MB, at `.claude-plugin/icon.png` or named in `plugin.json`. It becomes the listing icon only on the first save or submit; later changes do not apply. | validator `ICON_MISSING` | Yes: `clients/valise/assets/icon.png`, 512 px, rendered from `public/favicon.svg` by `node clients/chrome-extension/icons.mjs` |
+| `privacyPolicyUrl`, plus `documentationUrl`, `supportUrl`, `termsOfServiceUrl` for the listing. | validator `PRIVACY_URL_MISSING`; plugins-reference | `privacyPolicyUrl` is https://getvalise.dev/privacy, which answered 404 on 2026-11-29; the other three go in the listing |
+| Declare the hosts the plugin reaches under `network.hosts`. | Yes: `app.valise.run` |
 | An MCP server `url` must be an absolute `https://` or `wss://` URL, a `${user_config.KEY}` reference, or `""`; anything else Blocks. | pre-submission-checklist | **Blocks**: `.mcp.json` uses `${VALISE_MCP_URL:-https://app.valise.run/mcp}` |
 | A hook or server command that runs a non-shell file is held for a reviewer ("Policy hold"): the submission goes through and a person reads the held file before it can go live. | pre-submission-checklist | Every version will be held: both command hooks and `headersHelper` run `node …/*.mjs` |
 | The security scan looks for undisclosed behavior; "describe in the README everything the plugin runs, sends, or fetches". | same | Covered by the README section above |
+
+`claude plugin validate --profile directory --strict clients/valise` reports
+nothing on 2026-11-29 (Claude Code 2.1.332). It does not read the
+`.mcp.json` URL rule; the portal does.
 
 What the listed plugin does on each surface
 ([plugins/platform-support](https://claude.com/docs/plugins/platform-support.md)):

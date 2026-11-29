@@ -24,6 +24,12 @@ for (const file of [
 ]) {
   await copyFile(new URL(file, import.meta.url), new URL(file, destination));
 }
+// Rendered from public/favicon.svg by icons.mjs and committed.
+await mkdir(new URL("icons/", destination), { recursive: true });
+for (const size of [16, 32, 48, 128]) {
+  const file = `icons/icon-${size}.png`;
+  await copyFile(new URL(file, import.meta.url), new URL(file, destination));
+}
 // The extension ships the console's exact generated sheet, not a second theme.
 await copyFile(
   new URL("../../public/valise.css", import.meta.url),

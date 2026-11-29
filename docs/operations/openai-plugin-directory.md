@@ -36,7 +36,7 @@ pass domain verification, authenticate, wait for the automated tool scan, then
 |---|---|---|
 | "All plugin submissions must come from verified individuals or organizations." Submitters are organization owners or members with Apps Management Write; individual or business verification in organization settings. | [plugin-guidelines](https://developers.openai.com/plugins/plugin-guidelines); submission | Owner |
 | Review details, given in the dashboard, not the ZIP: "a login and password for a fully featured demo account that includes sample data", usable without MFA, email or SMS codes, magic links or a private network; five positive and three negative test cases (scenario, prompt, expected tools, expected result); a reachable walkthrough video URL; release notes. | plugin-guidelines; submission | Owner. app.valise.run has password sign-in |
-| Domain verification: the exact token from the portal as plain text at `https://<host>/.well-known/openai-apps-challenge`, "not JSON or a list of tokens". | submission | **No route** on app.valise.run |
+| Domain verification: the exact token from the portal as plain text at `https://<host>/.well-known/openai-apps-challenge`, "not JSON or a list of tokens". | submission | `workers/app.ts` serves the dashboard var `OPENAI_APPS_CHALLENGE` there as `text/plain`, and 404 while it is unset. It is not in `wrangler.jsonc`, so a deploy keeps it (`keep_vars`) |
 | One review at a time per plugin; feedback by email; after approval the owner chooses when to publish. A change to metadata, assets or skills is a new ZIP and a new review. Tool changes on the server need no ZIP: OpenAI rescans daily, or on request. Changing the server URL needs support. One MCP server per plugin, and it must be in the first ZIP. | submission | — |
 
 ## The ZIP
@@ -48,17 +48,22 @@ compatibility fallback" beside the newer root `plugin.json`
 | Requirement | Source | Valise |
 |---|---|---|
 | `name` (kebab-case, at most 64), `version`, `description`, `author.name`. | submission | Yes |
-| `interface`: `displayName` and `shortDescription` (at most 30 each), `category`, `capabilities` (`[]` if none), `composerIcon`, `logo`. Optional `longDescription` (4,000), `developerName` (80), `defaultPrompt`, `brandColor`. | submission | **No `interface`** |
-| `websiteURL`, `supportURL`, `privacyPolicyURL`, `termsOfServiceURL`, all HTTPS, "required for MCP review". | submission | Missing; no terms page exists |
-| Icons: PNG, JPEG, WebP or SVG, square, at least 48 px, raster at most 4,096 px, at most 5 MiB, paths starting `./`, conventionally in `./assets/`. | submission | None |
-| The MCP file is `.mcp.json` at the plugin root. | submission ("save this as `.mcp.json`"); error `mcp_servers_missing` | Valise's is `.codex.mcp.json`, because `.mcp.json` is Claude Code's; whether the portal follows `mcpServers` to another name is unconfirmed |
-| "public submission rejects nonempty server headers". | submission | **Rejected**: `.codex.mcp.json` sends `X-Valise-Plugin` |
-| "Plugin ZIP packages containing app references (`apps` / `.app.json`) or lifecycle hooks cannot currently be submitted." | submission | **Rejected**: `hooks/hooks.json` |
+| `interface`: `displayName` and `shortDescription` (at most 30 each), `category`, `capabilities` (`[]` if none), `composerIcon`, `logo`. Optional `longDescription` (4,000), `developerName` (80), `defaultPrompt`, `brandColor`. | Yes, in `clients/valise/.codex-plugin/plugin.json` |
+| `websiteURL`, `supportURL`, `privacyPolicyURL`, `termsOfServiceURL`, all HTTPS, "required for MCP review". | Set to https://getvalise.dev, the GitHub issues page, https://getvalise.dev/privacy and https://getvalise.dev/terms; the last two answered 404 on 2026-11-29 |
+| Icons: PNG, JPEG, WebP or SVG, square, at least 48 px, raster at most 4,096 px, at most 5 MiB, paths starting `./`, conventionally in `./assets/`. | `./assets/icon.png`, 512 px PNG, used for both |
+| The MCP file is `.mcp.json` at the plugin root. | submission ("save this as `.mcp.json`"); error `mcp_servers_missing` | Valise's is `.codex.mcp.json`, because `.mcp.json` is Claude Code's; the package writes `.mcp.json` from it |
+| "public submission rejects nonempty server headers". | submission | `.codex.mcp.json` sends `X-Valise-Plugin`; the package drops it |
+| "Plugin ZIP packages containing app references (`apps` / `.app.json`) or lifecycle hooks cannot currently be submitted." | submission | The package leaves out `hooks/` and `scripts/` |
 | No local (stdio) server unless the organization is approved; no `clientSecret`; no secrets anywhere in the ZIP. | [submission-errors](https://developers.openai.com/plugins/deploy/submission-errors) | Remote only, no secrets |
 
 So the directory ZIP is not `clients/valise` as it stands: it carries no hooks
-and no headers, names its server in `.mcp.json`, and adds `interface` and the
-icons.
+and no headers and names its server in `.mcp.json`.
+`npm run package:openai-plugin` builds it from `clients/valise`: the Codex
+manifest with `mcpServers` set to `./.mcp.json`, that file without headers, the
+README, the LICENSE and the icon. It refuses a manifest the checks above would
+refuse, writes `release/valise-openai-plugin-<version>.zip`, and prints its
+SHA-256; the zip is reproducible (`scripts/zip.mjs`). The 0.12.1 package was 5
+files, 19,421 bytes, on 2026-11-29.
 
 ## MCP server
 
@@ -68,7 +73,7 @@ icons.
 | Redirect `https://chatgpt.com/connector_platform_oauth_redirect` when the server returns `iss` in every authorization response (RFC 9207), otherwise `https://chatgpt.com/connector/oauth/{callback_id}`. | same | Metadata advertises `authorization_response_iss_parameter_supported: true` |
 | CIMD preferred (client IDs `https://chatgpt.com/oauth/client.json` and `…/{callback_id}/client.json`, auth `none` or `private_key_jwt`); DCR "still supported when a `registration_endpoint` is present". | same | Both advertised; production `mcp_calls` already shows the CIMD client |
 | ChatGPT sends `resource=`; tokens should carry it as audience and the server should reject a wrong one. | same | One resource, `https://app.valise.run/mcp` |
-| "Set `readOnlyHint`, `destructiveHint`, and `openWorldHint` to the appropriate explicit boolean values" in each tool's `annotations`. `destructiveHint: false` only "for additive writes without destructive or irreversible effects"; `openWorldHint: true` for public or open-ended entities. A missing one blocks submission (`annotations_required`). | plugin-guidelines; submission-errors | **No tool declares annotations** |
+| "Set `readOnlyHint`, `destructiveHint`, and `openWorldHint` to the appropriate explicit boolean values" in each tool's `annotations`. `destructiveHint: false` only "for additive writes without destructive or irreversible effects"; `openWorldHint: true` for public or open-ended entities. A missing one blocks submission (`annotations_required`). | plugin-guidelines; submission-errors | Yes, ADR-0003 amendment of 2026-11-29: `openWorldHint` is true for `save_source`, `upload_asset` and `update_asset` (it publishes pages), `destructiveHint` true for six tools that replace or remove |
 | `openai/fileParams` on a tool that takes files; other `openai/*` keys and CSP apply only to UI widgets. | [apps-sdk/reference](https://developers.openai.com/apps-sdk/reference) | `upload_asset` declares it (ADR-0003, 2026-11-25); no widgets |
 | Gather only the data the request needs; "Do not request or reconstruct full conversation histories or collect broad context 'just in case'"; responses hold only data relevant to the request. Plugins "must not manipulate how the model selects or uses other plugins or their tools". | plugin-guidelines | Risk, see below |
 
@@ -118,9 +123,11 @@ and Codex", which conflicts.
 2. Publish the privacy policy with the four required contents
    (`todo:tdo_0f44f7bd-4bb3-4760-a311-2722eb39145e`), a terms of service page,
    and a support URL.
-3. Paste the domain-verification token where app.valise.run serves it.
+3. Set the domain-verification token as the `OPENAI_APPS_CHALLENGE` variable
+   of the `valise` Worker in the Cloudflare dashboard, then check
+   `https://app.valise.run/.well-known/openai-apps-challenge`.
 4. Create the demo account: password sign-in, no MFA, sample skills,
    memories, to-dos and sources.
 5. Write the five positive and three negative test cases, record the
-   walkthrough video, upload the ZIP, complete the attestations, submit, and
+   walkthrough video, upload the ZIP from `npm run package:openai-plugin`, complete the attestations, submit, and
    publish after approval.

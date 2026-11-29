@@ -92,6 +92,9 @@ const DAY = 86_400;
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
+/** Where OpenAI's plugin directory looks for the domain verification token. */
+const OPENAI_APPS_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
+
 const ASSET_TRANSFER = /^\/(uploads|downloads)\/(ast_[0-9a-f-]{36})$/;
 
 const consoleRequestHandler = createRequestHandler(
@@ -135,6 +138,22 @@ export default {
       return request.method === "GET" || request.method === "HEAD"
         ? servePage(env, url)
         : new Response(null, { status: 405, headers: { allow: "GET" } });
+    }
+
+    // OpenAI's plugin directory proves the MCP host by fetching a token the
+    // portal shows, as plain text. The owner sets it as the dashboard var
+    // OPENAI_APPS_CHALLENGE; it is not in wrangler.jsonc, so a deploy keeps
+    // it (`keep_vars`), and unset it answers 404.
+    // docs/operations/openai-plugin-directory.md.
+    if (url.pathname === OPENAI_APPS_CHALLENGE_PATH) {
+      const token = (
+        env as { OPENAI_APPS_CHALLENGE?: string }
+      ).OPENAI_APPS_CHALLENGE?.trim();
+      return token
+        ? new Response(token, {
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          })
+        : new Response("not found", { status: 404 });
     }
 
     if (url.pathname === HOOK_CONFIG_PATH) {

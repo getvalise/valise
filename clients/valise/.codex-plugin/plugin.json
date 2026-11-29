@@ -1,10 +1,30 @@
 {
   "name": "valise",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "The Valise connector for Codex: skills, memories, and to-dos over MCP, with hooks that nudge capture and recall.",
   "author": {
-    "name": "getvalise"
+    "name": "getvalise",
+    "url": "https://getvalise.dev"
   },
+  "homepage": "https://getvalise.dev",
+  "repository": "https://github.com/getvalise/valise",
   "license": "Apache-2.0",
-  "mcpServers": "./.codex.mcp.json"
+  "keywords": ["mcp", "skills", "memory", "todos", "agents"],
+  "mcpServers": "./.codex.mcp.json",
+  "interface": {
+    "displayName": "Valise",
+    "shortDescription": "Skills, memories and to-dos",
+    "longDescription": "Valise is one MCP endpoint that carries your skills, memories and to-dos between agents. Publish a skill once and every connected client can load it; save what a session learned and the next one, in any client, can search it; claim a to-do with a lease so two sessions never take the same work.",
+    "developerName": "getvalise",
+    "category": "Productivity",
+    "capabilities": [],
+    "brandColor": "#482971",
+    "defaultPrompt": "What do I have ready in Valise?",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "websiteURL": "https://getvalise.dev",
+    "supportURL": "https://github.com/getvalise/valise/issues",
+    "privacyPolicyURL": "https://getvalise.dev/privacy",
+    "termsOfServiceURL": "https://getvalise.dev/terms"
+  }
 }

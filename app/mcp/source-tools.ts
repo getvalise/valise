@@ -11,6 +11,7 @@ import {
   sourceIdOf,
   sourceRef,
 } from "~/concepts/sources";
+import { toolHints } from "~/mcp/annotations";
 import {
   listSourcesInput,
   listSourcesOutput,
@@ -31,6 +32,7 @@ export function registerSourceTools(server: McpServer, store: TenantStore) {
     "list_sources",
     {
       title: "Page through Valise sources",
+      annotations: toolHints("list_sources"),
       description:
         "Enumerate saved sources (bookmarks, documents, images, references), newest saved first, by project, kind, tags (all must match), archived (default false), or saved_since (inclusive) and saved_before (exclusive), Unix seconds. Returns compact rows with url and authors, never notes or page text; fetch an id for the whole source. Follow next_cursor with the same filters until null for a complete listing. To find sources about a topic or by an author, use search instead.",
       inputSchema: listSourcesInput,
@@ -51,6 +53,7 @@ export function registerSourceTools(server: McpServer, store: TenantStore) {
     "save_source",
     {
       title: "Save a Valise source",
+      annotations: toolHints("save_source"),
       description:
         "Keep a bookmark, a document, an image, or a reference as a durable knowledge source that any client can find with search type source: a URL, your notes on it, and uploaded files by asset id. Valise fetches a page at most once, only without a saved article and only where robots.txt allows, so write what matters in notes. To change a source, pass its id and the revision you last read; a stale revision is refused, never overwritten. Saving a bookmark again at the same URL without an id adds a revision to the one already saved, or changes nothing if nothing differs; images already linked are not kept twice. With check: true and a url it saves nothing and lists your sources already saved at that URL, with any archived page, and your most used projects and tags. Save when the person asks, or on your own only when the conversation has discussed a page at length and search shows it is not saved yet. A claim or lesson is save_memory instead.",
       inputSchema: saveSourceInput,
