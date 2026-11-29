@@ -893,3 +893,25 @@ counts as unavailable, so a check or nightly run stops before admission
 with "Cloudflare retired <model> on 2026-11-20" and sends nothing, and the
 Review page shows the same line. A 5028 from a model retired later is
 recorded as `model-retired`, not `provider-unavailable`.
+
+## Amendment, 2026-11-29: the review is retired, and supersede at write time
+
+ADR-0025 retires the nightly review this record's amendments of 2026-10-24 to
+2026-11-23 built: candidate ranking, review groups and questions, automatic
+summaries, lesson lines, the weekly reflection and principle cards. They stop
+sending model calls in code now; their code and tables are removed later by a
+by-hand migration. The 65 `rollup` memories written by `valise:memory-upkeep`
+leave search and the brief and stay readable by id.
+
+It reverses one rejection in the original decision. An agent's `supersedes`
+link, asserted when it saves or edits a correction, takes effect at once: the
+older memory leaves search and the brief, stays readable by id, and removing
+the link republishes it. An agent's inference never supersedes a memory the
+owner stated. The other rules of this record stand: links are rows with
+provenance, removal is remembered, contradictions are never resolved by
+picking a winner.
+
+It adds the core memory, an ordinary memory of type `core`, one per project
+and one global, capped at 3,000 and 2,000 characters and edited by agents only
+with span patches. The per-project rollup this record left to the capture
+skill is replaced by it.

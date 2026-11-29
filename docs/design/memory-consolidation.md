@@ -1,5 +1,15 @@
 # Memory consolidation journeys
 
+Retired 2026-11-29 by [ADR-0025](../adr/0025-memory-core-and-write-time-discipline.md).
+The nightly review these journeys describe, J-0 to J-E, stopped sending model
+calls; its code and tables are removed later. In its 12 working nights it
+added 65 rollups and retired nothing, and its 16 questions went unanswered.
+Memory is now a capped core per project read by every session, discipline at
+write time, and promotion of recurring memories into AGENTS.md and skills.
+This file stays as the record of what was built and why it was retired; the
+offline lesson-line study of 2026-11-08 below is the one real-data result and
+still informs promotion.
+
 Memory review (ADR-0012, amendments of 2026-10-24 to 2026-10-30) can draft a
 merged memory, a summary or a conflict link from memories an agent saved. This
 file says how a person who is not the owner and not an engineer uses it. Each
