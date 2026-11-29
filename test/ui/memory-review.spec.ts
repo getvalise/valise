@@ -484,7 +484,7 @@ test.describe("evidence-backed human review", () => {
     if (baseURL) await removeReviewFixtures(baseURL);
   });
 
-  test("the Review section carries the waiting-question count on every Memories page", async ({
+  test("the Review section draws no waiting-question count on any Memories page", async ({
     page,
     baseURL,
   }) => {
@@ -509,10 +509,9 @@ test.describe("evidence-backed human review", () => {
         .getByRole("navigation", { name: "Memories sections" })
         .getByRole("link", { name: "Review", exact: true });
       await expect(link).toBeVisible();
-      await expect(link).toHaveAccessibleDescription(
-        expected === 1 ? "1 question waiting" : `${expected} questions waiting`,
-      );
-      await expect(link.locator(".subnav-count")).toHaveText(String(expected));
+      // The nightly review was retired on 2026-11-29; its leftover questions
+      // no longer draw a count, though Review still lists them.
+      await expect(link.locator(".subnav-count")).toHaveCount(0);
       expect(
         await page.evaluate(
           "document.documentElement.scrollWidth <= innerWidth",
@@ -1206,8 +1205,9 @@ test.describe("evidence-backed human review", () => {
     );
     await signIn(page, review);
     const status = page.getByRole("region", { name: "Review status" });
+    // Retired 2026-11-29: the status says so and names no next run.
     await expect(status).toContainText(
-      "Nightly upkeep is on with OpenRouter · Claude Haiku 5.5",
+      "Nightly upkeep was retired on 29 Nov 2026; nothing runs at night",
     );
     await expect(status).toContainText(
       "Last run, 4 Nov, 02:00 UTC: compared 31 memories, added 6 summaries, left 1 question for you, wrote 120 lesson lines. Nothing else is waiting.",
@@ -1216,7 +1216,7 @@ test.describe("evidence-backed human review", () => {
     await expect(status).toContainText(
       /Lesson lines: \d+ of \d+ memor(y|ies) read, \d+ with a lesson that carries beyond its project\./,
     );
-    await expect(status).toContainText("Next run: 1 Jan, 02:00 UTC.");
+    await expect(status).not.toContainText("Next run");
     await expect(
       status.getByRole("switch", { name: "Tidy my memories every night" }),
     ).toHaveAttribute("aria-checked", "true");

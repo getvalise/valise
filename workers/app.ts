@@ -18,8 +18,8 @@ import {
 } from "~/concepts/builtin-skills";
 import { nightlyDriftHygiene } from "~/concepts/drift";
 import { HOOK_FILE_PATH, serveHookFile } from "~/concepts/hook-manifest";
+import { superviseJob } from "~/concepts/job-health";
 import { cleanupLibrary } from "~/concepts/library";
-import { overnightMemoryReview } from "~/concepts/memory-review";
 import { checkAllUpstream } from "~/concepts/skills-upstream";
 import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import { meterJob } from "~/concepts/spend";
@@ -32,6 +32,7 @@ import {
   assetVectorCandidates,
   maintainAssetVectors,
 } from "~/search/asset-vectors";
+import { sweepUnpublishedMemories } from "~/search/memory";
 import { search } from "~/search/query";
 import { reindex, SEARCH_CONCEPTS } from "~/search/reindex";
 import {
@@ -80,6 +81,11 @@ export { TodoCoordinator } from "~/do/todo-coordinator";
  * the real projection code rather than against SQL pasted into a CLI. They
  * answer on loopback only, so a deployed Worker never exposes them.
  */
+
+/** Expected gaps between ok runs, for job health's staleness. */
+const MINUTE = 60;
+const HOUR = 3_600;
+const DAY = 86_400;
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
@@ -203,13 +209,34 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
+    // Every job reports its outcome through `superviseJob`, so one that stops
+    // shows in get_brief and the console header, not only in the logs.
+    const job = <T>(
+      name: string,
+      run: (env: Env) => Promise<T>,
+      expectEverySeconds?: number,
+    ) =>
+      superviseJob(env, name, (env) => meterJob(env, name, run), {
+        expectEverySeconds,
+      });
     // The backup cron is named by a var, so a self-host can stagger it.
     // Every other cron also checks for a failed or stale backup; the minute
     // cron does so once an hour. ADR-0019.
     const backupCheck = () =>
       ctx.waitUntil(
-        meterJob(env, "backup_check", (env) =>
-          checkBackups(env, Date.now()),
+        superviseJob(
+          env,
+          "backup",
+          (env) =>
+            meterJob(env, "backup_check", (env) =>
+              checkBackups(env, Date.now()),
+            ),
+          {
+            failed: (report) =>
+              report.incident
+                ? `no complete snapshot (${report.incident}); the workbench has the run`
+                : null,
+          },
         ).then((report) => {
           if (report.incident)
             console.log(JSON.stringify({ event: "backup_check", ...report }));
@@ -236,24 +263,23 @@ export default {
       // ADR-0024.
       if (minute === 5) {
         ctx.waitUntil(
-          meterJob(env, "otel_export", (env) =>
-            exportMcpSpans(env, controller.scheduledTime - 3_600_000),
+          job(
+            "otel_export",
+            (env) => exportMcpSpans(env, controller.scheduledTime - 3_600_000),
+            HOUR,
           ).then((report) => {
             console.log(JSON.stringify({ event: "otel_export", ...report }));
           }),
         );
       }
-      ctx.waitUntil(meterJob(env, "asset_processing", maintainAssetProcessing));
-      // Nightly memory upkeep: one pass per due account a minute, until the
-      // queue or today's limit is used, then due again at 02:00 UTC. ADR-0012.
+      ctx.waitUntil(job("asset_processing", maintainAssetProcessing, MINUTE));
+      // The nightly memory review (ADR-0012) no longer runs: its saved model
+      // was retired on 2026-11-20 and its twelve working nights added only
+      // rollups. `overnightMemoryReview` stays until its removal to-do; the
+      // scheduler sends it no work and it sends no model calls. Owner
+      // decision of 2026-11-29, ADR-0012 amendment.
       ctx.waitUntil(
-        meterJob(env, "memory_review", overnightMemoryReview).then((report) => {
-          if (report.users)
-            console.log(JSON.stringify({ event: "memory_review", ...report }));
-        }),
-      );
-      ctx.waitUntil(
-        meterJob(env, "source_enrichment", maintainSourceEnrichment).then(
+        job("source_enrichment", maintainSourceEnrichment, MINUTE).then(
           (report) => {
             if (report.attempted)
               console.log(
@@ -263,32 +289,33 @@ export default {
         ),
       );
       ctx.waitUntil(
-        meterJob(env, "builtin_sweep", sweepBuiltinSkills).then((report) => {
+        job("builtin_sweep", sweepBuiltinSkills, MINUTE).then((report) => {
           console.log(JSON.stringify({ event: "builtin_sweep", report }));
         }),
       );
       ctx.waitUntil(
-        meterJob(env, "asset_vectors", maintainAssetVectors).then((report) => {
+        job("asset_vectors", maintainAssetVectors, MINUTE).then((report) => {
           console.log(
             JSON.stringify({ event: "asset_vector_drain", ...report }),
           );
         }),
       );
       ctx.waitUntil(
-        meterJob(env, "source_vectors", maintainSourceVectors).then(
-          (report) => {
-            console.log(
-              JSON.stringify({ event: "source_vector_drain", ...report }),
-            );
-          },
-        ),
+        job("source_vectors", maintainSourceVectors, MINUTE).then((report) => {
+          console.log(
+            JSON.stringify({ event: "source_vector_drain", ...report }),
+          );
+        }),
       );
       ctx.waitUntil(
-        meterJob(env, "vectors", (env) =>
-          maintainVectors(
-            env,
-            Math.floor(controller.scheduledTime / 60_000) % 5 === 0,
-          ),
+        job(
+          "vectors",
+          (env) =>
+            maintainVectors(
+              env,
+              Math.floor(controller.scheduledTime / 60_000) % 5 === 0,
+            ),
+          MINUTE,
         ).then((report) => {
           console.log(JSON.stringify({ event: "vector_drain", ...report }));
         }),
@@ -297,7 +324,7 @@ export default {
     }
     backupCheck();
     ctx.waitUntil(
-      meterJob(env, "trim", trimActivity).then((removed) => {
+      job("trim", trimActivity, DAY).then((removed) => {
         console.log(
           `trim: ${removed.calls} calls, ${removed.authEvents} auth events, ${removed.sessions} sessions, ${removed.embeddingUsage} embedding usage days, ${removed.hookRuns} hook runs`,
         );
@@ -306,31 +333,43 @@ export default {
     // Abandoned uploads, expired assets, and bytes no row names. Each step
     // retries on the next night if it fails. ADR-0015.
     ctx.waitUntil(
-      meterJob(env, "library_cleanup", cleanupLibrary).then((report) => {
+      job("library_cleanup", cleanupLibrary, DAY).then((report) => {
         console.log(JSON.stringify({ event: "library_cleanup", ...report }));
       }),
     );
     // A removed member's telemetry under otel/; the rest expires through
     // the bucket's 90-day lifecycle rule. ADR-0024.
     ctx.waitUntil(
-      meterJob(env, "otel_retention", purgeRemovedMembers).then((report) => {
+      job("otel_retention", purgeRemovedMembers, DAY).then((report) => {
         if (report.members || report.errors.length)
           console.log(JSON.stringify({ event: "otel_retention", ...report }));
       }),
     );
     // Project and tag spellings folded into the most-used one, each merge
-    // logged with undo; fuzzier pairs only as rare questions.
-    // docs/design/drift-hygiene.md.
+    // logged with undo; fuzzier pairs only as rare questions. Each account's
+    // run reports to job_health itself. docs/design/drift-hygiene.md.
     ctx.waitUntil(
-      meterJob(env, "drift_hygiene", nightlyDriftHygiene).then((report) => {
+      job("drift_hygiene", nightlyDriftHygiene, DAY).then((report) => {
         console.log(JSON.stringify({ event: "drift_hygiene", ...report }));
       }),
+    );
+    // The retired nightly review's rollups leave the search index, a bounded
+    // batch a night until none remain. Owner decision of 2026-11-29.
+    ctx.waitUntil(
+      job("memory_search_sweep", sweepUnpublishedMemories, DAY).then(
+        (removed) => {
+          if (removed)
+            console.log(
+              JSON.stringify({ event: "memory_search_sweep", removed }),
+            );
+        },
+      ),
     );
     // One tarball per GitHub repository and one download per skills.sh
     // skill, so the dialog and the list read a column, not the network.
     // Skills set to auto-update get the new version here.
     ctx.waitUntil(
-      meterJob(env, "upstream", checkAllUpstream).then(
+      job("upstream", checkAllUpstream, DAY).then(
         ({ errors, applied, held }) => {
           for (const error of errors) console.log(`upstream: ${error}`);
           if (applied.length)

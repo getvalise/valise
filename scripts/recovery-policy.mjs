@@ -80,6 +80,8 @@ export const OMITTED = [
   // most the day's cross-machine cap counts; decisions they caused are in
   // hook_runnable_decisions, which is backed up.
   "hook_runs",
+  // Unattended jobs' last outcomes; the next run of each writes its row again.
+  "job_health",
   "builtin_skill_sync",
   "builtin_skill_sweep",
   "vector_pending",

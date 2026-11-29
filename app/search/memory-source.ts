@@ -9,6 +9,25 @@ export function supersededMemorySql(alias: string): string {
       AND successor.deleted_at IS NULL)`;
 }
 
+/** The agent name the retired nightly memory review wrote under. ADR-0012. */
+export const UPKEEP_AGENT = "valise:memory-upkeep";
+
+/**
+ * A `rollup` the nightly review wrote by itself. Twelve nights added 65 of
+ * them, stale and near-duplicate, so they leave the search ranking and the
+ * brief but stay readable by id. A rollup a person asked for or accepted is
+ * not demoted. Owner decision of 2026-11-29, ADR-0012 amendment.
+ */
+export function demotedMemorySql(alias: string): string {
+  return `(${alias}.source_agent = '${UPKEEP_AGENT}'
+    AND EXISTS (SELECT 1 FROM json_each(${alias}.tags_json) WHERE value = 'rollup'))`;
+}
+
+/** Live but kept out of search: superseded or demoted. Fetch still reads it. */
+export function unpublishedMemorySql(alias: string): string {
+  return `(${supersededMemorySql(alias)} OR ${demotedMemorySql(alias)})`;
+}
+
 export const memoryAffectedSql = `m.memory_id = ? OR m.memory_id IN (
   SELECT to_memory_id FROM memory_links WHERE from_memory_id = ? AND kind = 'supersedes')`;
 

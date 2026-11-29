@@ -824,6 +824,17 @@ export const getBriefOutput = z.looseObject({
   project: z.string().nullable(),
   note: z.string(),
   window: z.looseObject({ since: z.number(), until: z.number() }),
+  stopped_jobs: z.array(
+    z.looseObject({
+      job: z.string(),
+      label: z.string(),
+      scope: z.enum(["system", "account"]),
+      state: z.enum(["failed", "stale"]),
+      since: z.number().nullable(),
+      failures: z.number(),
+      error: z.string().nullable(),
+    }),
+  ),
   projects: z.looseObject({
     limit: z.number(),
     has_more: z.boolean(),

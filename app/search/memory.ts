@@ -1,7 +1,8 @@
 import {
+  demotedMemorySql,
   memoryAffectedSql,
   memorySourceSql,
-  supersededMemorySql,
+  unpublishedMemorySql,
 } from "~/search/memory-source";
 import {
   type VectorAdmissionEnv,
@@ -11,7 +12,10 @@ import {
 import { projectionStatement } from "~/search/write";
 
 /** Only live, confirmed replacements from a live successor unpublish a claim. */
-export { supersededMemorySql } from "~/search/memory-source";
+export {
+  supersededMemorySql,
+  unpublishedMemorySql,
+} from "~/search/memory-source";
 
 /**
  * Refresh this memory and its direct predecessors from authoritative rows
@@ -26,7 +30,7 @@ export function memoryProjectionStatements(
   env: VectorAdmissionEnv,
 ): D1PreparedStatement[] {
   const affected = memoryAffectedSql;
-  const published = `m.deleted_at IS NULL AND NOT ${supersededMemorySql("m")}`;
+  const published = `m.deleted_at IS NULL AND NOT ${unpublishedMemorySql("m")}`;
   return [
     projectionStatement(
       db,
@@ -43,4 +47,28 @@ export function memoryProjectionStatements(
     vectorSnapshotStatement(db, id),
     ...vectorAdmissionStatements(db, id, env),
   ];
+}
+
+/**
+ * Drop the search rows of memories that became unpublished without a write
+ * of their own: the retired nightly review's rollups, demoted on 2026-11-29.
+ * Each goes through its projection statements, so its vector moves to history
+ * as an archive would move it. Bounded per call, and a no-op once none remain;
+ * the nightly cron runs it. A DELETE in a migration would have stopped the
+ * deploy for a person (ADR-0008), and this is derived data the code rebuilds.
+ */
+export async function sweepUnpublishedMemories(
+  env: { DB: D1Database } & VectorAdmissionEnv,
+  limit = 100,
+): Promise<number> {
+  const { results } =
+    await env.DB.prepare(`SELECT m.memory_id FROM search_docs d
+      JOIN memories m ON m.memory_id = d.concept_id AND m.user_id = d.user_id
+     WHERE d.concept = 'memory' AND ${demotedMemorySql("m")}
+     ORDER BY m.memory_id LIMIT ?`)
+      .bind(limit)
+      .all<{ memory_id: string }>();
+  for (const { memory_id } of results)
+    await env.DB.batch(memoryProjectionStatements(env.DB, memory_id, env));
+  return results.length;
 }

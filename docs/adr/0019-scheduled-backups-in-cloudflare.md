@@ -113,6 +113,42 @@ crons. The admin workbench shows the last complete snapshot and the latest
 run's state on every tab. Both tables are operational state and are not
 restored.
 
+## Amendment, 2026-11-29: every unattended job says when it stops
+
+The nightly memory review stopped on 2026-11-20 and said so only on its own
+page, for nine nights. Owner, 2026-11-29: any unattended job that stops shows
+in `get_brief` and in the console header.
+
+Every job the crons start reports its outcome to `job_health`, one row per job
+and account (`user_id` '' for a system-wide job), through `superviseJob` or
+`reportJob` in `app/concepts/job-health.ts`. A thrown error is a failure; a
+job that returns normally can still report a stop through `failed(result)`.
+The backup reports through `checkBackups`: an incident, failed or stale, is a
+failed `backup` run, and the next check without one clears it. A job is shown
+while its last run failed, or while its last ok run is older than twice its
+expected gap plus an hour; an ok run rewrites its row at most hourly, so the
+minute jobs cost a write an hour each. A system job is shown to the owner and
+admins, an account's job to that account. The table is operational state and
+backups omit it. The nightly drift hygiene
+(`todo:tdo_1d6b4ee1-03aa-44a1-af81-9f2fb199134c`) reports through the same
+function.
+
+The console header, as an interaction contract. The job: notice that an
+unattended job stopped without opening its page. Default view: nothing while
+every job is well. Populated: one line per stopped job above the page's
+heading on every console page, ruled and coloured with the `destructive`
+role, at most ten, newest first, each the same sentence the brief prints
+(label, failed or not succeeded since, consecutive runs, the error cut to
+160 characters). Primary action: a system job's line links admins to the
+workbench, where the backup line and the runs are. Failure state: a failed
+read of `job_health` draws nothing and logs, rather than failing the page.
+Loading budget: one read of `job_health` by its key in the root loader.
+Evidence boundary: the line is the last reported outcome, not proof the job
+is running now; a job that has never reported has no line, and if every cron
+stops, nothing reports, as the paragraph below says of the backup alert.
+`test/ui/job-alerts.spec.ts` walks it at 1280 and 390 pixels with a failed
+backup, a stale drain, an account's long error and another account's job.
+
 ## Consequences
 
 Every installation deployed from `main` backs itself up daily with no host,

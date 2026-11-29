@@ -8,18 +8,22 @@ import {
 } from "react-router";
 import { THEME_SCRIPT } from "~/components/app-sidebar";
 import { PANE_WIDTH_SCRIPT } from "~/components/modal";
-import { consoleIdentity } from "~/console/context.server";
+import { consoleIdentity, consoleJobAlerts } from "~/console/context.server";
 import type { Route } from "./+types/root";
 
 /**
- * Who is signed in, for every page's shell. One query per request, so the
- * strap can name the person and offer the owner's pages without each route
- * asking again. ADR-0016.
+ * Who is signed in, for every page's shell, and which unattended jobs have
+ * stopped. So the strap can name the person and offer the owner's pages
+ * without each route asking again. ADR-0016; job alerts, ADR-0019.
  */
 export async function loader({ context, request }: Route.LoaderArgs) {
   const cookie = request.headers.get("Cookie") ?? "";
+  const identity = await consoleIdentity(context, request);
   return {
-    identity: await consoleIdentity(context, request),
+    identity,
+    // Stopped unattended jobs, said on every page's header. One read of a
+    // small table by its key; nothing for a signed-out page.
+    jobAlerts: await consoleJobAlerts(context, identity),
     // Pinned open by the sidebar's own cookie; collapsed to icons otherwise.
     sidebarOpen: /(?:^|;\s*)sidebar_state=true/.test(cookie),
   };

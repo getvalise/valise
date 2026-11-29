@@ -149,12 +149,6 @@ function runText(run: UpkeepRun): string {
   return `Last run, ${utc(run.startedAt)} UTC: ${what}. ${ended}`;
 }
 
-function nextRunText(at: number, now: number): string {
-  return at <= now + 120
-    ? "The next run starts within a few minutes."
-    : `Next run: ${utc(at)} UTC.`;
-}
-
 /** J-0's one switch: model reviews, nightly runs and applying summaries, bound to the displayed model. */
 function UpkeepSwitch({
   on,
@@ -294,11 +288,9 @@ export function MemoryReview({
         <section aria-label="Review status" className="grid gap-3 *:m-0">
           <p>
             <strong>
-              {upkeepOn
-                ? `Nightly upkeep is on with ${model}`
-                : settings.overnight
-                  ? `Nightly drafts are on with ${model}`
-                  : `Checks by hand with ${model}`}
+              {settings.overnight
+                ? "Nightly upkeep was retired on 29 Nov 2026; nothing runs at night"
+                : `Checks by hand with ${model}`}
             </strong>{" "}
             · {counts.proposal} question{counts.proposal === 1 ? "" : "s"} for
             you
@@ -310,11 +302,6 @@ export function MemoryReview({
               {plural(upkeep.lessons.memories, "memory", "memories")} read,{" "}
               {upkeep.lessons.withLesson} with a lesson that carries beyond its
               project.
-            </p>
-          ) : null}
-          {settings.overnight && upkeep.nextRunAt !== null ? (
-            <p className="muted small">
-              {nextRunText(upkeep.nextRunAt, upkeep.now)}
             </p>
           ) : null}
           {settings.overnight && !settings.autoApply ? (

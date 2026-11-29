@@ -65,6 +65,7 @@ const empty: BriefRows = {
   blocked: page([]),
   completed: page([]),
   cores: { project: null, global: null },
+  jobs: [],
 };
 
 function core(project: string | null, text: string) {
@@ -284,6 +285,48 @@ describe("renderStartupBrief", () => {
     expect(text).toContain(
       "Completed (up to 5; more omitted, use list_todos):",
     );
+  });
+
+  it("says a stopped job first, even when nothing else is there to brief", () => {
+    const text = renderStartupBrief(
+      selectBrief(
+        {
+          ...empty,
+          jobs: [
+            {
+              job: "backup",
+              label: "Daily backup",
+              scope: "system",
+              state: "failed",
+              since: Date.UTC(2026, 10, 29, 3, 23) / 1000,
+              failures: 2,
+              error: "R2 refused the write",
+            },
+            {
+              job: "trim",
+              label: "Nightly log trim",
+              scope: "system",
+              state: "stale",
+              since: Date.UTC(2026, 10, 26, 4, 0) / 1000,
+              failures: 0,
+              error: null,
+            },
+          ],
+        },
+        window,
+      ),
+    );
+    const lines = text.split("\n");
+    expect(lines[0]).toBe(
+      "Stopped unattended jobs (tell the user; the console header shows the same):",
+    );
+    expect(lines[1]).toBe(
+      "- Daily backup failed 2 runs in a row, last at 2026-11-29 03:23 UTC: R2 refused the write",
+    );
+    expect(lines[2]).toBe(
+      "- Nightly log trim has not succeeded since 2026-11-26 04:00 UTC.",
+    );
+    expect(renderStartupBrief(selectBrief(empty, window))).toBe("");
   });
 
   it("stays within the hook budget and says what it left out", () => {

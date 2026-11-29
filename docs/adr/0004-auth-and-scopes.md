@@ -272,7 +272,20 @@ claude.ai and ChatGPT connectors expect OAuth with PKCE and dynamic client regis
 ## Consequences
 
 Gained: every target client connects today; a leaked read-only token cannot write; provenance comes from auth context rather than caller-supplied strings. Given up: running our own authorization server means owning token lifecycle bugs; the DCR allowlist needs a line added whenever a new client family appears. Inherited: scope granularity is per-concept, not per-item; finer sharing (public skills, per-project tokens) is a future ADR.
-
+- 2026-11-29, recall hits reach the call log. The memory plan counted 0
+  results in 248 `PostToolUseFailure` searches. Production `mcp_calls`
+  for the 30 days to 2026-11-29 14:01 UTC hold 251 such calls, all `ok`:
+  210 replies of 231 or 232 bytes, the empty `{"results":[]}`, and 41 of
+  900 to 1,546 bytes that carried recall hits. The hook works; the log did
+  not see it. `observeCall` fills `search_result_ids_json` from the reply's
+  `results`, which the hook shape always leaves empty, so 41 deliveries
+  read as none, in the logs tab and in any count of what agents were
+  shown. The reply now also names the injected ids in `recalled`, and
+  `app/mcp/observe.ts` records them as delivered. `results` stays empty,
+  because the hits reach the model as hook context, not as search results,
+  and Claude Code ignores keys it does not know. The hook entry stays.
+  `test/mcp/recall.worker.test.ts`;
+  `todo:tdo_3d65d18c-34b1-4c42-a0c6-d6dfed7ff8b1`.
 - 2026-11-24, list tools. `list_memories` uses `memories:read`, as
   `list_subjects` does. `list_sources` uses `sources:read`, the first MCP tool
   on that scope; before it only `GET /library/export` read with it. Neither

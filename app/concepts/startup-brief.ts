@@ -1,5 +1,6 @@
-import { supersededMemorySql } from "~/search/memory-source";
+import { unpublishedMemorySql } from "~/search/memory-source";
 import { type CoreMemory, readCores } from "./core-memory";
+import { type JobAlert, jobAlerts, jobAlertText } from "./job-health";
 import { queryTodos } from "./todo-query";
 
 export const BRIEF_PROJECTS = 3;
@@ -38,6 +39,8 @@ export type BriefRows = {
   completed: TodoPage;
   /** The asked-for project's core memory and the global one. ADR-0025. */
   cores: { project: CoreMemory | null; global: CoreMemory | null };
+  /** Unattended jobs that stopped: the account's, and the system's for the owner. */
+  jobs: JobAlert[];
 };
 
 export type BriefWindow = {
@@ -73,7 +76,7 @@ export async function loadBriefRows(
 ): Promise<BriefRows> {
   const { now, since, project } = window;
   const todoProject = project ?? undefined;
-  const [projects, memories, ready, claimed, blocked, completed, cores] =
+  const [projects, memories, ready, claimed, blocked, completed, cores, jobs] =
     await Promise.all([
       db
         .prepare(`WITH activity AS (
@@ -92,8 +95,12 @@ export async function loadBriefRows(
         SELECT recent.*, (
           SELECT m.memory_id FROM memories m
            WHERE m.user_id = ?1 AND m.project = recent.project AND m.deleted_at IS NULL
-             AND NOT ${supersededMemorySql("m")}
+             AND NOT ${unpublishedMemorySql("m")}
+             -- A person-requested overview: capture-this writes the facet
+             -- (ADR-0009). A plain 'rollup' topic tag, or the retired nightly
+             -- review's rollups, never become a project's overview.
              AND EXISTS (SELECT 1 FROM json_each(m.tags_json) WHERE value = 'rollup')
+             AND EXISTS (SELECT 1 FROM json_each(m.tags_json) WHERE value LIKE 'covers_up_to:%')
            ORDER BY m.updated_at DESC, m.memory_id LIMIT 1
         ) AS rollup_id FROM recent
       )
@@ -108,7 +115,7 @@ export async function loadBriefRows(
                   FROM memories m
                  WHERE user_id = ?1 AND deleted_at IS NULL AND updated_at >= ?2 AND updated_at <= ?3
                    AND (?4 IS NULL OR project = ?4)
-                   AND NOT ${supersededMemorySql("m")}
+                   AND NOT ${unpublishedMemorySql("m")}
                  ORDER BY updated_at DESC, memory_id LIMIT ?5`)
         .bind(userId, since, now, project, BRIEF_MEMORIES + 1)
         .all<MemoryRow>(),
@@ -146,6 +153,7 @@ export async function loadBriefRows(
         { sampleBy: "completion" },
       ),
       readCores(db, userId, project),
+      jobAlerts(db, userId, { now }),
     ]);
   // Facets only for the bounded selected projects, never every rollup. They
   // ride on the projects read, so the brief waits on no second round trip.
@@ -168,6 +176,7 @@ export async function loadBriefRows(
     blocked,
     completed,
     cores,
+    jobs,
   };
 }
 
@@ -217,6 +226,11 @@ export function selectBrief(rows: BriefRows, window: BriefWindow) {
     // Whole, never cut: what every session in the project starts from.
     core: rows.cores,
     note: "Bounded orientation, not a complete store or lease authority. Fetch ids before acting; list_todos paginates stored states, list_ready selects work to claim. Blocked includes stored blocked tasks and pending work waiting on manual reasons or unfinished dependencies; state and blocked_on are unchanged. State mirrors the coordinator asynchronously.",
+    // First, because a stopped job is the one thing here nobody else will say.
+    stopped_jobs: rows.jobs.map((job) => ({
+      ...job,
+      error: job.error === null ? null : cut(job.error),
+    })),
     projects: {
       limit: BRIEF_PROJECTS,
       has_more: rows.projects.length > BRIEF_PROJECTS,
@@ -366,6 +380,7 @@ export function renderStartupBrief(brief: ProjectBrief): string {
   // a project nothing is filed under still falls back to the unscoped brief,
   // which carries it.
   if (
+    !brief.stopped_jobs.length &&
     !brief.projects.items.length &&
     !brief.changed_memories.items.length &&
     !brief.core.project &&
@@ -375,7 +390,15 @@ export function renderStartupBrief(brief: ProjectBrief): string {
     )
   )
     return "";
+  // Stopped jobs lead, ahead of the cores, so the length cut never reaches
+  // them: nothing else in the session will say a job stopped. ADR-0019.
   const lines = [
+    ...(brief.stopped_jobs.length
+      ? [
+          "Stopped unattended jobs (tell the user; the console header shows the same):",
+          ...brief.stopped_jobs.map((job) => `- ${jobAlertText(job)}`),
+        ]
+      : []),
     ...coreLines(brief.core.project),
     ...coreLines(brief.core.global),
     "Recent work, for orientation only; fetch before relying on any of it.",

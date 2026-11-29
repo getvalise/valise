@@ -176,6 +176,7 @@ async function hookSearch(error: string, sessionId?: string) {
     (result.value.result.content as { text: string }[])[0].text,
   ) as {
     results: unknown[];
+    recalled?: string[];
     hookSpecificOutput?: { hookEventName: string; additionalContext: string };
   };
 }
@@ -219,6 +220,16 @@ describe("search as the failed-command hook", () => {
     expect(answer.hookSpecificOutput?.additionalContext).toMatch(
       /^This command failed\. Valise holds notes that share most of this error's words\. Fetch the one that fits before trying something else:\n- skill:\S+ When a pull request is not mergeable$/,
     );
+    // The injected ids are named, and the call log records them as delivered;
+    // before 2026-11-29 it read the empty `results` as 0 hits. ADR-0004.
+    expect(answer.recalled).toEqual([expect.stringMatching(/^skill:/)]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const logged = await db
+      .prepare(
+        "SELECT search_result_ids_json AS ids FROM mcp_calls WHERE tool = 'search' ORDER BY at DESC LIMIT 1",
+      )
+      .first<{ ids: string }>();
+    expect(JSON.parse(logged!.ids)).toEqual(answer.recalled);
   });
 
   it("says nothing below the bar, and follows the owner's hook config", async () => {

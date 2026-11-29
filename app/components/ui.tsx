@@ -9,6 +9,7 @@ import {
   SidebarTrigger,
 } from "~/components/ui/sidebar";
 import { identityLabel } from "~/concepts/identity-label";
+import { type JobAlert, jobAlertText } from "~/concepts/job-health";
 import type { ConsoleIdentity } from "~/console/context.server";
 import { cn } from "~/lib/utils";
 
@@ -96,6 +97,7 @@ export function ApplicationShell({
             measure === "reading" && "mx-auto w-full max-w-[68ch]",
           )}
         >
+          <JobAlerts />
           <PageHeader actions={actions} lede={lede} title={title}>
             {sections}
           </PageHeader>
@@ -105,6 +107,38 @@ export function ApplicationShell({
         </section>
       </SidebarInset>
     </SidebarProvider>
+  );
+}
+
+/**
+ * Unattended jobs that stopped, one line each, above every page's heading,
+ * so a stopped backup or embedding drain is seen where the person already
+ * looks. Nothing is drawn while every job is well. A system job links admins
+ * to the workbench, where its runs and logs are. ADR-0019, 2026-11-29.
+ */
+export function JobAlerts() {
+  const root = useRouteLoaderData("root") as
+    | { jobAlerts?: JobAlert[]; identity?: ConsoleIdentity | null }
+    | undefined;
+  const alerts = root?.jobAlerts ?? [];
+  if (!alerts.length) return null;
+  return (
+    <section
+      aria-label="Stopped jobs"
+      className="job-alerts grid gap-1 border-destructive border-l-2 pl-3 text-destructive text-sm *:m-0"
+    >
+      {alerts.map((alert) => (
+        <p key={`${alert.scope}:${alert.job}`}>
+          {jobAlertText(alert)}
+          {alert.scope === "system" && root?.identity?.admin ? (
+            <>
+              {" "}
+              <Link to="/workbench">Workbench</Link>
+            </>
+          ) : null}
+        </p>
+      ))}
+    </section>
   );
 }
 

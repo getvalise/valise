@@ -1,18 +1,16 @@
 import type { ConsoleActor } from "~/console/context.server";
 
 /**
- * The waiting-question count beside Review in the Memories sections. A
- * failed read draws no count rather than failing the page it decorates.
+ * The waiting-question count beside Review in the Memories sections. The
+ * nightly review that left those questions was retired on 2026-11-29, so its
+ * leftover questions no longer claim the person's attention: no count is
+ * drawn. Review still lists them until the old machinery is removed.
+ * ADR-0012, amendment of 2026-11-29.
  */
 export async function waitingQuestions(
-  store: Pick<ConsoleActor["store"], "review">,
+  _store: Pick<ConsoleActor["store"], "review">,
 ): Promise<number | null> {
-  try {
-    return await store.review.waiting();
-  } catch (error) {
-    console.error("memory review: waiting count unavailable", error);
-    return null;
-  }
+  return null;
 }
 
 /**

@@ -915,3 +915,33 @@ It adds the core memory, an ordinary memory of type `core`, one per project
 and one global, capped at 3,000 and 2,000 characters and edited by agents only
 with span patches. The per-project rollup this record left to the capture
 skill is replaced by it.
+
+## Amendment, 2026-11-29: the nightly review stops
+
+The owner approved the memory plan's path 0 on 2026-11-29
+(`todo:tdo_b71951f1-04a6-4700-8196-e84d8466c29c`) and rejected repairing
+this review. Its saved model was retired on 2026-11-20; in its twelve
+working nights it added 65 `rollup` memories, confirmed no supersession,
+left 16 questions unanswered and wrote no lesson line.
+
+- The minute cron in `workers/app.ts` no longer calls
+  `overnightMemoryReview`, so nothing the scheduler runs sends a review,
+  lesson or reflection model call, whatever an account's saved setting
+  says. The function, its tables and the Review page stay until
+  `todo:tdo_8b319d1b-6e62-423d-ad92-1ec208d0b3c0` removes them. The page
+  says "Nightly upkeep was retired on 29 Nov 2026; nothing runs at night"
+  and names no next run. A check started by hand still runs.
+- The waiting-question count beside Review is no longer drawn
+  (`waitingQuestions` returns null); the 16 questions stay listed on the
+  page and leave with the machinery.
+- The review's rollups, `source_agent = 'valise:memory-upkeep'` with the tag
+  `rollup` (`demotedMemorySql` in `app/search/memory-source.ts`), leave the
+  search index and the brief the way a superseded memory does
+  (`unpublishedMemorySql`): the projection, `reindex` and the brief skip
+  them, and `fetch` still reads them by id. Nothing is deleted. Rows already
+  indexed are dropped by `sweepUnpublishedMemories` on the nightly cron, a
+  hundred a night through each memory's projection statements, so its vector
+  moves to history as an archive's would. A `DELETE` in a migration would
+  have stopped the deploy for a person (ADR-0008) over data the code
+  rebuilds. A rollup a person accepted from Review (`source_agent` the
+  console) stays published.

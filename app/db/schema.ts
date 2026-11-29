@@ -1858,6 +1858,33 @@ export const hookRuns = sqliteTable(
   ],
 );
 
+/**
+ * The last outcome of each unattended job, so a job that stops is said out
+ * loud in `get_brief` and the console header rather than only on its own
+ * page. One row per job and account; `user_id` is '' for a system-wide job,
+ * which only admins see. `failures` counts consecutive failed runs and resets
+ * on an ok one. A job that reports `expect_every` is also stale when no ok
+ * arrives for twice that long. Written by `reportJob` in
+ * `app/concepts/job-health.ts`. Owner decision of 2026-11-29.
+ */
+export const jobHealth = sqliteTable(
+  "job_health",
+  {
+    userId: text("user_id").notNull(),
+    job: text("job").notNull(),
+    /** Unix seconds. */
+    lastOkAt: integer("last_ok_at"),
+    lastFailedAt: integer("last_failed_at"),
+    /** The last failure's message, at most 500 characters. */
+    lastError: text("last_error"),
+    failures: integer("failures").notNull().default(0),
+    /** Seconds between expected ok runs; null never goes stale. */
+    expectEvery: integer("expect_every"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.job] })],
+);
+
 // --- Observability ----------------------------------------------------------
 
 // Both tables below keep time in milliseconds, unlike every other timestamp in

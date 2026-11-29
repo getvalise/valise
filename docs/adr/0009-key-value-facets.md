@@ -125,6 +125,17 @@ point at the `tags` argument for exact filtering.
   is the decision that reopens this. The MCP tools take `project` as an
   argument and never parse `@`.
 
+- 2026-11-29, an overview is a requested rollup. The brief named the newest
+  `rollup` per project, and the retired nightly review (ADR-0012) had
+  written 65 of them, so a token-cost summary stood as Valise's overview.
+  A project's overview is now a memory tagged `rollup` that also carries
+  `covers_up_to:`, which capture-this writes only when the user asks, and
+  that the review's agent `valise:memory-upkeep` did not write. A plain
+  `rollup` topic tag no longer qualifies: production's other `rollup`
+  memory is an eval dead-end note. On 2026-11-29 no live memory carried
+  `covers_up_to:`, so the brief names no overview until one is asked for.
+  `test/mcp/startup-brief.worker.test.ts`.
+
 ## Consequences
 
 Gained: an open facet system with no migration, no new write path, and no new
