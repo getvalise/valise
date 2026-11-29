@@ -376,7 +376,7 @@ export async function createServer(
     {
       title: "Get bounded Valise orientation",
       description:
-        "Orient a new session without hooks or guessed search keywords: recent projects and rollup IDs, ready work, active claims, blockers, recent completions and changed memories. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. related_library, when present, is one saved page or file that may bear on the current work: use it only if it changes the answer, citing it; otherwise ignore it. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
+        "Orient a new session without hooks or guessed search keywords: recent projects and rollup IDs, ready work, active claims, blockers, recent completions and changed memories. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
       inputSchema: getBriefInput,
       outputSchema: getBriefOutput,
     },
@@ -414,23 +414,16 @@ export async function createServer(
             : scoped,
         );
       }
-      // About what the session is most likely to work on: its claim, else
-      // the next ready to-do. Absent unless something clears the bar. The
-      // related lookup (a reranked search, most of this call's time) needs
-      // only the focus, so subjects and the unknown-project hint run beside
-      // it rather than before it.
-      const focus = scoped.claimed.items[0] ?? scoped.ready.items[0];
-      const [oriented, subjects, related] = await Promise.all([
+      // No related_library here: its reranked search was most of this call's
+      // time and agents never followed it (ADR-0003, 2026-11-29). A to-do
+      // fetch still offers one.
+      const [oriented, subjects] = await Promise.all([
         input.project && scoped.projects.items.length === 0
           ? unknownProject(input.project, input.since, scoped)
           : scoped,
         store.subjects.brief(input.project ?? null),
-        focus ? store.library.related(focus.title) : null,
       ]);
-      const brief = { ...oriented, subjects };
-      return textResult(
-        related ? { ...brief, related_library: related } : brief,
-      );
+      return textResult({ ...oriented, subjects });
     },
   );
 
