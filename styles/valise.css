@@ -2557,6 +2557,18 @@
     padding-top: calc(var(--space-unit) * 3);
   }
 
+  /* A published page's link wraps rather than widening the pane. ADR-0026. */
+  .library-page .library-page-line {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .library-page .library-page-url {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 0.85em;
+  }
+
   .library-upload .library-upload-results {
     padding-left: calc(var(--space-unit) * 5);
     overflow-wrap: anywhere;

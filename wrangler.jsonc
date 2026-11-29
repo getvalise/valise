@@ -24,7 +24,12 @@
     // The daily backup: which cron starts it, and how many complete snapshots
     // retention keeps. ADR-0019.
     "VALISE_BACKUP_CRON": "23 3 * * *",
-    "VALISE_BACKUP_KEEP": "30"
+    "VALISE_BACKUP_KEEP": "30",
+    // Published pages answer on their own host, a second custom domain on
+    // this Worker, so a public page's reputation stays off the app's. It
+    // applies only to requests for APP_ORIGIN; local dev and tests serve
+    // pages on their own origin. ADR-0026.
+    "PAGES_ORIGIN": "https://pages.valise.run"
   },
   "workers_dev": true,
   // Wrangler loads only the secrets named here from `.dev.vars`, so Google
@@ -136,7 +141,9 @@
       "MCP_RESOURCE_URL": "https://staging.app.valise.run/mcp",
       "SKILLS_REGISTRY_URL": "https://skills.sh",
       "VALISE_VECTOR_NAMESPACE": "valise-preview-v1",
-      "VALISE_RERANK": "hybrid"
+      "VALISE_RERANK": "hybrid",
+      // Previews serve pages on their own origin. ADR-0026.
+      "PAGES_ORIGIN": ""
     },
     "d1_databases": [
       {

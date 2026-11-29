@@ -62,6 +62,16 @@ import {
   useSignals,
 } from "~/concepts/library-use";
 import type { Provenance } from "~/concepts/memories";
+import {
+  issuePageView,
+  type Page,
+  type PageEnv,
+  type PageVisibility,
+  pageLink,
+  readPage,
+  readPagesFor,
+  setPage,
+} from "~/concepts/pages";
 import { relatedLibraryItem } from "~/concepts/related-library";
 import type { Fetcher } from "~/concepts/source-fetch";
 import { rankedSearch } from "./search.server";
@@ -148,6 +158,20 @@ export function libraryStore(
       importSources(db, userId, sources),
     /** Deletes a file unless a source, to-do or memory still refers to it. */
     deleteAsset: (assetId: string) => deleteAsset(data, userId, assetId),
+    /** The page published from an asset, ADR-0026. */
+    page: (assetId: string) => readPage(db, userId, assetId),
+    /** Pages for a page of list rows, one query. */
+    pagesFor: (assetIds: string[]) => readPagesFor(db, userId, assetIds),
+    setPage: (assetId: string, visibility: PageVisibility | "off") =>
+      setPage(data as PageEnv, userId, assetId, visibility),
+    /** The public link, or the console route that opens a private page. */
+    pageLink: (page: Page, appOrigin: string) =>
+      pageLink(data as PageEnv, page, appOrigin),
+    /** A signed view of one of this tenant's pages. */
+    pageView: async (page: Page, appOrigin: string) =>
+      page.userId === userId
+        ? issuePageView(data as PageEnv, page, appOrigin)
+        : null,
     issueDownload: async (asset: Asset, origin: string) =>
       (await owned(asset)) ? issueAssetDownload(data, asset, origin) : null,
     readObject: async (asset: Asset) =>

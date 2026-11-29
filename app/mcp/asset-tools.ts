@@ -119,11 +119,11 @@ export function registerAssetTools(
     {
       title: "Update a Valise file's details",
       description:
-        "Change a stored file's title, description, project, tags, or expiry, or group it: folder moves it into another file's folder and folder_name renames its folder. Send only the fields you are changing. The file's bytes never change; a new version is a new upload. fetch lists a file's folder and the files in it.",
+        "Change a stored file's title, description, project, tags, or expiry, or group it: folder moves it into another file's folder and folder_name renames its folder. page publishes an HTML file as a page, private or public, or takes it down; the result's page.url is the link to give the user. Send only the fields you are changing. The file's bytes never change; a new version is a new upload. fetch lists a file's folder and the files in it.",
       inputSchema: updateAssetInput,
       outputSchema: updateAssetOutput,
     },
-    async ({ id, folder, folder_name, ...patch }) => {
+    async ({ id, folder, folder_name, page, ...patch }) => {
       const assetId = assetIdOf(id);
       if (assetId === null) return toolError(`${id} is not an asset id.`);
       try {
@@ -150,6 +150,12 @@ export function registerAssetTools(
             destination = into.folderId;
           }
         }
+        if (page !== undefined && current.contentType !== "text/html")
+          return toolError(
+            `Only an HTML file can be a page; ${id} is ${current.contentType}. Nothing was changed.`,
+          );
+        if (page !== undefined && !origin)
+          return toolError("This server has no origin to publish pages on.");
         const metadata =
           patch.title !== undefined ||
           patch.description !== undefined ||
@@ -172,9 +178,17 @@ export function registerAssetTools(
           const own = await library.folderOf(assetId);
           if (own) await library.renameFolder(own.folderId, folder_name);
         }
+        if (page !== undefined) {
+          const outcome = await library.setPage(assetId, page);
+          if (!outcome.ok)
+            return toolError(`No ready HTML asset exists for ${id}.`);
+        }
         return textResult({
           ...assetOutput(asset),
           folder: await folderSummary(library, assetId),
+          ...(current.contentType === "text/html" && origin
+            ? { page: await pageSummary(library, assetId, origin) }
+            : {}),
         });
       } catch (error) {
         if (error instanceof AssetRefused) return toolError(error.message);
@@ -331,9 +345,10 @@ export async function folderSummary(
 export async function fetchAsset(
   library: Pick<
     LibraryStore,
-    "asset" | "extraction" | "folderOf" | "folderFiles"
+    "asset" | "extraction" | "folderOf" | "folderFiles" | "page" | "pageLink"
   >,
   id: string,
+  origin?: string,
 ) {
   const assetId = assetIdOf(id);
   if (assetId === null) return null;
@@ -356,6 +371,9 @@ export async function fetchAsset(
       source_session: asset.sourceSession,
       coverage: ASSET_COVERAGE,
       folder: await folderSummary(library, asset.assetId),
+      ...(asset.contentType === "text/html" && origin
+        ? { page: await pageSummary(library, asset.assetId, origin) }
+        : {}),
       extracted_content_indexed: extracted !== null,
       extraction: extracted
         ? {
@@ -371,6 +389,16 @@ export async function fetchAsset(
         "Call get_asset_download for a short-lived URL, or read uri as an MCP resource.",
     },
   };
+}
+
+/** An HTML file's page as tools report it, ADR-0026. */
+export async function pageSummary(
+  library: Pick<LibraryStore, "page" | "pageLink">,
+  assetId: string,
+  origin: string,
+) {
+  const page = await library.page(assetId);
+  return page ? library.pageLink(page, origin) : null;
 }
 
 /** Appends the coverage statement as its own text block. */

@@ -21,6 +21,7 @@ import { HOOK_FILE_PATH, serveHookFile } from "~/concepts/hook-manifest";
 import { superviseJob } from "~/concepts/job-health";
 import { cleanupLibrary } from "~/concepts/library";
 import { nightlyPromotion, runPromotion } from "~/concepts/memory-promotion";
+import { isPagePath, pageHostRole, servePage } from "~/concepts/pages";
 import { checkAllUpstream } from "~/concepts/skills-upstream";
 import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import { meterJob } from "~/concepts/spend";
@@ -120,6 +121,19 @@ export default {
 
     if (url.pathname === "/health") {
       return json({ ok: true });
+    }
+
+    // Published pages, ADR-0026. A separate pages host answers nothing else,
+    // and the app host serves page paths only when there is no such host.
+    const pageRole = pageHostRole(env, url);
+    if (
+      pageRole === "pages" ||
+      (pageRole === "both" && isPagePath(url.pathname))
+    ) {
+      if (!isPagePath(url.pathname)) return json({ error: "not found" }, 404);
+      return request.method === "GET" || request.method === "HEAD"
+        ? servePage(env, url)
+        : new Response(null, { status: 405, headers: { allow: "GET" } });
     }
 
     if (url.pathname === HOOK_CONFIG_PATH) {

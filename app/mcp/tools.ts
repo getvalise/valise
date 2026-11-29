@@ -856,6 +856,7 @@ export async function createServer(
         id,
         { full: full === true, cursor, limit },
         provenance,
+        caller.origin,
       );
       if (document === null)
         return toolError(`No active item exists for ${id}.`);
@@ -1444,6 +1445,7 @@ async function fetchDocument(
   id: string,
   page: ThreadPage = { full: false },
   viewer: Viewer | null = null,
+  origin?: string,
 ): Promise<FetchedDocument | { error: string } | null> {
   const [concept, conceptId] = id.split(":");
   switch (concept) {
@@ -1454,7 +1456,7 @@ async function fetchDocument(
     case "todo":
       return fetchTodo(store, id, conceptId, page, viewer);
     case "asset":
-      return fetchAsset(store.library, id);
+      return fetchAsset(store.library, id, origin);
     case "source":
       return fetchSource(store.sources, id);
     case "transcript":
