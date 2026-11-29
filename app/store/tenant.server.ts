@@ -7,6 +7,13 @@ import {
 } from "~/concepts/attachments";
 import { readCores } from "~/concepts/core-memory";
 import {
+  type BoardColumn,
+  type Placement,
+  placeOnBoard,
+  readBoardConfig,
+  saveBoardConfig,
+} from "~/concepts/board";
+import {
   answerQuestion,
   openQuestionCount,
   readTidy,
@@ -46,6 +53,7 @@ import {
   readStartupBrief,
   type StartupBriefInput,
 } from "~/concepts/startup-brief";
+import { listBoardTodos } from "~/concepts/todos";
 import { resolveBearerToken } from "~/concepts/tokens";
 import { accountAdmitted } from "~/concepts/users";
 import { readVocabulary } from "~/concepts/vocabulary";
@@ -119,6 +127,18 @@ export async function requireBrowserStore(
         read: () => readOnboarding(data.DB, controlDatabase(env), route.userId),
         dismiss: (dismissed: boolean) =>
           setOnboardingDismissed(controlDatabase(env), route.userId, dismissed),
+      }),
+      // The board's columns and card order are a person's view of their
+      // to-dos; agents read the Today tag through readTodayTag.
+      board: Object.freeze({
+        config: (project: string | null) =>
+          readBoardConfig(data.DB, route.userId, project),
+        saveConfig: (project: string, columns: BoardColumn[] | null) =>
+          saveBoardConfig(data.DB, route.userId, project, columns),
+        cards: (filters: ListFilters, doneSince: number, limit: number) =>
+          listBoardTodos(data.DB, route.userId, filters, doneSince, limit),
+        place: (id: string, placement: Placement) =>
+          placeOnBoard(data.DB, route.userId, id, placement),
       }),
       // Human assertion authority is not part of an MCP store.
       personMemoryLinks: Object.freeze({

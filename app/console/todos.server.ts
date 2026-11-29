@@ -25,6 +25,7 @@ import { parseTodoRelationForm } from "~/console/todo-relations.server";
 import { ADDING } from "~/features/todos/urls";
 import { fileSize, MAX_OBJECT_BYTES, ObjectRefused } from "~/r2/objects";
 import type { Route } from "../routes/+types/todos";
+import { moveOnBoard, readBoard, saveColumns } from "./board.server";
 
 /** The MCP write's own limit on a body, `createTodoInput`. */
 const MAX_BODY = 16 * 1024;
@@ -48,18 +49,21 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const opened =
     params.get("open") ?? editTarget(params.get("edit") ?? undefined);
   // Independent reads go out together; a D1 round trip is the unit of cost.
-  const [counts, vocabulary, facets, projects, onboarding] = await Promise.all([
-    todosStore.count(filters),
-    actor.store.vocabulary(),
-    actor.store.facets("todo"),
-    todosStore.projects(filters),
-    actor.store.onboarding.read(),
-  ]);
-  const window = infiniteWindow(counts.total, filters.page);
+  // The board reads its own cards, in board order, and no list window.
+  const [counts, vocabulary, facets, projects, onboarding, board] =
+    await Promise.all([
+      todosStore.count(filters),
+      actor.store.vocabulary(),
+      actor.store.facets("todo"),
+      todosStore.projects(filters),
+      actor.store.onboarding.read(),
+      filters.view === "board" ? readBoard(actor.store, filters) : null,
+    ]);
+  const window = infiniteWindow(board ? 0 : counts.total, filters.page);
   filters.page = window.page > 1 ? window.page : undefined;
-  const todos = await todosStore.list(filters, window);
+  const todos = board ? [] : await todosStore.list(filters, window);
   const detail =
-    opened && !todos.some((todo) => todo.id === opened)
+    opened?.startsWith("todo:") && !todos.some((todo) => todo.id === opened)
       ? await todosStore.get(opened.slice("todo:".length))
       : null;
   const ids = [...todos, ...(detail ? [detail] : [])].map((todo) =>
@@ -102,6 +106,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     relations: relations.get(todo.id.slice(5)) ?? emptyTodoRelations(),
   });
   return {
+    board,
     onboarding,
     doneCount: counts.done,
     blockedCount: counts.blocked,
@@ -145,6 +150,25 @@ export async function action({ context, request }: Route.ActionArgs) {
   }
   const form = await request.formData();
   const intent = form.get("intent");
+
+  if (intent === "board-move" || intent === "board-move-menu") {
+    const filters = filtersFromRequest(request);
+    const moved = await moveOnBoard(actor.store, form, filters);
+    if (!moved.ok)
+      return data(
+        { boardError: moved.error, id: String(form.get("id") ?? "") },
+        { status: moved.status },
+      );
+    return afterSave(form, backTo(request));
+  }
+
+  if (intent === "board-columns") {
+    const filters = filtersFromRequest(request);
+    const reply = await saveColumns(actor.store, form, filters);
+    if (reply.columnsSaved && form.get("via") !== "fetcher")
+      return redirect(listHref("/todos", filters));
+    return data(reply, { status: reply.columnsError ? 400 : 200 });
+  }
 
   if (intent === "relation") {
     const change = parseTodoRelationForm(form);
@@ -234,7 +258,10 @@ export async function action({ context, request }: Route.ActionArgs) {
     const parsed =
       body.trim().length > MAX_BODY
         ? { error: `Keep the description under ${MAX_BODY / 1024} KB.` }
-        : parseQuickAdd(text, filters.project);
+        : parseQuickAdd(
+            columnText(text, form.get("column_tag")),
+            filters.project,
+          );
     if ("error" in parsed) {
       return data({ error: parsed.error, text, body }, { status: 400 });
     }
@@ -244,10 +271,12 @@ export async function action({ context, request }: Route.ActionArgs) {
       ...parsed,
       body: body.trim(),
     });
-    // The add row stays open for the next one, with scripting off as well.
+    // The add row stays open for the next one, with scripting off as well;
+    // a board column's add control likewise.
+    const adding = String(form.get("board_add") ?? "") || ADDING;
     return form.get("via") === "fetcher"
       ? { created: { id: todo.id, title: todo.title } }
-      : redirect(listHref("/todos", filters, { edit: ADDING }));
+      : redirect(listHref("/todos", filters, { edit: adding }));
   }
 
   if (intent === "comment") {
@@ -300,6 +329,16 @@ export async function action({ context, request }: Route.ActionArgs) {
     );
   }
   return afterSave(form, backTo(request));
+}
+
+/**
+ * A to-do added at the foot of a board column carries that column's tag, as
+ * if it had been typed after the title. The catch-all column has none.
+ */
+function columnText(text: string, tag: ReturnType<FormData["get"]>): string {
+  const value = String(tag ?? "").trim();
+  if (!value || /\s/.test(value)) return text;
+  return value.includes(":") ? `${text} ${value}` : `${text} #${value}`;
 }
 
 function applyContentIntent(

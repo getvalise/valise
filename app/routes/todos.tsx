@@ -1,4 +1,4 @@
-import { useFetchers, useSearchParams } from "react-router";
+import { useActionData, useFetchers, useSearchParams } from "react-router";
 import { editTarget } from "~/components/editable";
 import { InfiniteList, useLiveList } from "~/components/infinite-list";
 import { OnboardingChecklist } from "~/components/onboarding-checklist";
@@ -6,6 +6,12 @@ import { TodoMentions } from "~/components/todo-mention";
 import { AccountGreeting, ApplicationShell, Empty } from "~/components/ui";
 import { listHref } from "~/concepts/list-filters";
 import { action, loader } from "~/console/todos.server";
+import { TodoBoard } from "~/features/todos/board";
+import {
+  BoardColumnsEditor,
+  type ColumnsAnswer,
+  EDIT_COLUMNS,
+} from "~/features/todos/board-columns";
 import { TodoCard } from "~/features/todos/card";
 import { Composer, useNewTodo } from "~/features/todos/composer";
 import { TodoListControls } from "~/features/todos/list-controls";
@@ -16,6 +22,11 @@ export { shouldRevalidate } from "~/features/todos/urls";
 export { action, loader };
 
 export default function Todos({ loaderData }: Route.ComponentProps) {
+  if (loaderData.board) return <BoardPage loaderData={loaderData} />;
+  return <TodoList loaderData={loaderData} />;
+}
+
+function TodoList({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
   const { filters } = loaderData;
   const live = useLiveList(
     loaderData.todos,
@@ -128,6 +139,70 @@ export default function Todos({ loaderData }: Route.ComponentProps) {
             todo={loaderData.detail}
             relationOptions={loaderData.todos}
             vocabulary={{ ...loaderData.vocabulary, facets: loaderData.facets }}
+          />
+        ) : null}
+      </ApplicationShell>
+    </TodoMentions.Provider>
+  );
+}
+
+/**
+ * The same to-dos as a board (docs/design/board.md): the list's toolbar with
+ * its filters, the columns, the opened card's pane, and the column editor.
+ */
+function BoardPage({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
+  const { filters, detail } = loaderData;
+  const board = loaderData.board as NonNullable<typeof loaderData.board>;
+  const [params] = useSearchParams();
+  const editing = params.get("edit") ?? undefined;
+  const opened = params.get("open") ?? undefined;
+  const answer = useActionData<ColumnsAnswer & { boardError?: string }>();
+  const vocabulary = { ...loaderData.vocabulary, facets: loaderData.facets };
+  // j and k in the pane walk the board's own order, column by column.
+  const order = board.cards.map((card) => card.id);
+  const at = detail ? order.indexOf(detail.id) : -1;
+  return (
+    <TodoMentions.Provider value={loaderData.mentions}>
+      <ApplicationShell
+        lede={
+          <>
+            <AccountGreeting /> A column is a tag on each to-do; moving a card
+            changes the tag, and dropping it on Done completes it.
+          </>
+        }
+        title="To-dos"
+      >
+        <TodoListControls data={loaderData} />
+        <TodoBoard
+          editing={editing}
+          error={answer?.boardError}
+          filters={filters}
+          opened={opened ?? editTarget(editing) ?? undefined}
+          view={board}
+        />
+        {detail &&
+        (opened === detail.id || editTarget(editing) === detail.id) ? (
+          <TodoCard
+            detailOnly
+            editing={editing}
+            filters={filters}
+            neighbors={{
+              previous: at > 0 ? order[at - 1] : undefined,
+              next: at >= 0 ? order[at + 1] : undefined,
+            }}
+            now={loaderData.now}
+            opened
+            relationOptions={loaderData.todos}
+            todo={detail}
+            vocabulary={vocabulary}
+          />
+        ) : null}
+        {editing === EDIT_COLUMNS ? (
+          <BoardColumnsEditor
+            answer={answer}
+            columns={board.columns}
+            filters={filters}
+            source={board.source}
           />
         ) : null}
       </ApplicationShell>

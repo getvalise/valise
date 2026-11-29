@@ -28,6 +28,12 @@ export type ListFilters = {
    * `fetched` and `in-results`, from the call log. Absent is newest update.
    */
   sort?: string;
+  /**
+   * The to-dos page as a board, `?view=board` (docs/design/board.md). Every
+   * link out of the board carries it, so opening a card or posting a move
+   * lands back on the board.
+   */
+  view?: "board";
 };
 
 export function filtersFromRequest(request: Request): ListFilters {
@@ -41,6 +47,7 @@ export function filtersFromRequest(request: Request): ListFilters {
     blocked: params.get("state") === "blocked" || undefined,
     showDeleted: params.get("deleted") === "show" || undefined,
     sort: optionalParam(params.get("sort")),
+    view: params.get("view") === "board" ? "board" : undefined,
   };
   const tags: string[] = [];
   for (const raw of params.getAll("tag")) {
@@ -75,6 +82,7 @@ export function listHref(
 ): string {
   const params = new URLSearchParams();
   const merged: Record<string, string | undefined> = {
+    view: filters.view,
     q: filters.query,
     type: filters.type,
     project: filters.project,

@@ -384,6 +384,67 @@ export async function listTodos(
   return results.map(consoleTodo);
 }
 
+/**
+ * The board's cards: open to-dos in manual order, then done ones completed
+ * since `doneSince`, newest first, at most `limit`. A card's rank is the one
+ * a person gave it on the board or, never moved, its creation time, so a new
+ * capture lands last. `inScope` counts every card the filters match, so the
+ * board can say how many past `limit` it left out; `olderDone` counts the
+ * done ones before the window. docs/design/board.md.
+ */
+export async function listBoardTodos(
+  db: D1Database,
+  userId: string,
+  filters: ListFilters,
+  doneSince: number,
+  limit: number,
+): Promise<{
+  cards: (ConsoleTodo & { rank: number })[];
+  inScope: number;
+  olderDone: number;
+}> {
+  const window = `AND (state <> 'done' OR COALESCE(completed_at, updated_at) >= ?)`;
+  const [listed, counted] = await db.batch<
+    TodoRow & { board_rank: number } & { in_scope: number; older_done: number }
+  >([
+    todoListStatement(
+      db,
+      `SELECT todo_id, title, body, project, tags_json, refs_json, state,
+              lease_holder, holder_session, lease_expires_at, fencing_token,
+              blocked_on, source_agent, source_client, source_session,
+              source_session_name, created_at, updated_at, completed_at,
+              COALESCE((SELECT o.rank FROM todo_board_order o
+                         WHERE o.user_id = todos.user_id
+                           AND o.todo_id = todos.todo_id), created_at)
+                AS board_rank`,
+      `${window}
+       ORDER BY state = 'done',
+                CASE WHEN state = 'done'
+                     THEN -COALESCE(completed_at, updated_at)
+                     ELSE board_rank END,
+                created_at, todo_id
+       LIMIT ?`,
+    ).bind(userId, ...todoListParams(filters), doneSince, limit),
+    todoListStatement(
+      db,
+      `SELECT COALESCE(SUM(state <> 'done'
+                OR COALESCE(completed_at, updated_at) >= ?), 0) AS in_scope,
+              COALESCE(SUM(state = 'done'
+                AND COALESCE(completed_at, updated_at) < ?), 0) AS older_done`,
+      "",
+    ).bind(doneSince, doneSince, userId, ...todoListParams(filters)),
+  ]);
+  const totals = counted.results[0];
+  return {
+    cards: listed.results.map((row) => ({
+      ...consoleTodo(row),
+      rank: row.board_rank,
+    })),
+    inScope: totals?.in_scope ?? 0,
+    olderDone: totals?.older_done ?? 0,
+  };
+}
+
 export async function countTodos(
   db: D1Database,
   userId: string,

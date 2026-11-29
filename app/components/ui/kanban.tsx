@@ -1,9 +1,32 @@
-"use client";
-
+/**
+ * Kanban from Kibo UI (https://www.kibo-ui.com/components/kanban, registry
+ * item `https://www.kibo-ui.com/r/kanban.json`), on dnd-kit. The to-do board
+ * (`app/features/todos/board.tsx`, docs/design/board.md) is its one user.
+ * Changes from upstream, most of them MeOS's (dumkydewilde/tools PR #114):
+ * - No shadcn Card or ScrollArea: a column scrolls in a plain overflow box,
+ *   and the board's own CSS draws columns and cards from the tokens.
+ * - `KanbanCards` and `KanbanCard` render the element named by `as`, so a
+ *   column is a list of cards (`ul` > `li`).
+ * - Drag over builds new item objects instead of mutating `item.column`.
+ * - Sensors need 6px of movement (mouse) or a 250ms press (touch) before a
+ *   drag starts, so a click opens a card and a touch screen still scrolls.
+ * - The keyboard sensor moves between sortable items, starts on Space only
+ *   (Enter follows the card's link), and starts only from the card's handle:
+ *   `useKanbanHandle()` gives a child the ref and description to spread.
+ * - `KanbanCard` takes `disabled`, for cards that must stay where they are.
+ * - `KanbanBoard` passes other attributes through and marks itself
+ *   `is-over` while a card is over it or over one of its cards.
+ * - Escape clears the active card and calls `onDragCancel`, so the caller
+ *   can undo the column change drag over made; a drop on a column with no
+ *   card under it does not move the card to the end of the data.
+ * - Announcements name columns, not their ids, and the overlay copy is
+ *   hidden from assistive technology.
+ */
 import type {
   Announcements,
   DndContextProps,
   DragEndEvent,
+  DraggableAttributes,
   DragOverEvent,
   DragStartEvent,
 } from "@dnd-kit/core";
@@ -14,14 +37,21 @@ import {
   KeyboardSensor,
   MouseSensor,
   TouchSensor,
+  useDndContext,
   useDroppable,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { arrayMove, SortableContext, useSortable } from "@dnd-kit/sortable";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   createContext,
+  type ElementType,
   type HTMLAttributes,
   type ReactNode,
   useContext,
@@ -29,13 +59,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import tunnel from "tunnel-rat";
-import { Card } from "~/components/ui/card";
-import { ScrollArea, ScrollBar } from "~/components/ui/scroll-area";
 import { cn } from "~/lib/utils";
 
 const t = tunnel();
 
-export type { DragEndEvent } from "@dnd-kit/core";
+export type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 
 type KanbanItemProps = {
   id: string;
@@ -63,34 +91,60 @@ const KanbanContext = createContext<KanbanContextProps>({
   activeCardId: null,
 });
 
-export type KanbanBoardProps = {
+type KanbanHandle = {
+  ref: (element: HTMLElement | null) => void;
+  attributes: Pick<
+    DraggableAttributes,
+    "aria-describedby" | "aria-roledescription"
+  >;
+};
+
+const HandleContext = createContext<KanbanHandle>({
+  ref: () => {},
+  attributes: {} as KanbanHandle["attributes"],
+});
+
+/**
+ * What a card's handle spreads: the activator ref, so the keyboard picks the
+ * card up only from there, and the description of how to.
+ */
+export const useKanbanHandle = () => useContext(HandleContext);
+
+export type KanbanBoardProps = Omit<HTMLAttributes<HTMLDivElement>, "id"> & {
   id: string;
   children: ReactNode;
   className?: string;
 };
 
-export const KanbanBoard = ({ id, children, className }: KanbanBoardProps) => {
-  const { isOver, setNodeRef } = useDroppable({
-    id,
-  });
-
+export const KanbanBoard = ({
+  id,
+  children,
+  className,
+  ...props
+}: KanbanBoardProps) => {
+  const { setNodeRef } = useDroppable({ id });
+  // Over the column or any card in it: dnd-kit's own isOver is only the former.
+  const { over } = useDndContext();
+  const { data } = useContext(KanbanContext);
+  const overColumn = over
+    ? (data.find((item) => item.id === over.id)?.column ?? over.id)
+    : null;
   return (
-    <div
-      className={cn(
-        "flex size-full min-h-40 flex-col divide-y overflow-hidden rounded-md border bg-secondary text-xs shadow-sm ring-2 transition-all",
-        isOver ? "ring-primary" : "ring-transparent",
-        className
-      )}
+    <section
+      className={cn(className, overColumn === id && "is-over")}
       ref={setNodeRef}
+      {...props}
     >
       {children}
-    </div>
+    </section>
   );
 };
 
 export type KanbanCardProps<T extends KanbanItemProps = KanbanItemProps> = T & {
   children?: ReactNode;
   className?: string;
+  disabled?: boolean;
+  as?: ElementType;
 };
 
 export const KanbanCard = <T extends KanbanItemProps = KanbanItemProps>({
@@ -98,48 +152,50 @@ export const KanbanCard = <T extends KanbanItemProps = KanbanItemProps>({
   name,
   children,
   className,
+  disabled,
+  as: Element = "div",
 }: KanbanCardProps<T>) => {
   const {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transition,
     transform,
     isDragging,
-  } = useSortable({
-    id,
-  });
+  } = useSortable({ id, disabled });
   const { activeCardId } = useContext(KanbanContext) as KanbanContextProps;
-
   const style = {
     transition,
     transform: CSS.Transform.toString(transform),
   };
-
+  const body = children ?? <p>{name}</p>;
   return (
     <>
-      <div style={style} {...listeners} {...attributes} ref={setNodeRef}>
-        <Card
-          className={cn(
-            "cursor-grab gap-4 rounded-md p-3 shadow-sm",
-            isDragging && "pointer-events-none cursor-grabbing opacity-30",
-            className
-          )}
+      <Element
+        className={cn(className, isDragging && "is-dragging")}
+        data-card-id={id}
+        ref={setNodeRef}
+        style={style}
+        {...listeners}
+      >
+        <HandleContext.Provider
+          value={{
+            ref: setActivatorNodeRef,
+            attributes: {
+              "aria-describedby": attributes["aria-describedby"],
+              "aria-roledescription": attributes["aria-roledescription"],
+            },
+          }}
         >
-          {children ?? <p className="m-0 font-medium text-sm">{name}</p>}
-        </Card>
-      </div>
+          {body}
+        </HandleContext.Provider>
+      </Element>
       {activeCardId === id && (
         <t.In>
-          <Card
-            className={cn(
-              "cursor-grab gap-4 rounded-md p-3 shadow-sm ring-2 ring-primary",
-              isDragging && "cursor-grabbing",
-              className
-            )}
-          >
-            {children ?? <p className="m-0 font-medium text-sm">{name}</p>}
-          </Card>
+          <div aria-hidden="true" className={cn(className, "is-overlay")}>
+            {body}
+          </div>
         </t.In>
       )}
     </>
@@ -147,40 +203,33 @@ export const KanbanCard = <T extends KanbanItemProps = KanbanItemProps>({
 };
 
 export type KanbanCardsProps<T extends KanbanItemProps = KanbanItemProps> =
-  Omit<HTMLAttributes<HTMLDivElement>, "children" | "id"> & {
+  Omit<HTMLAttributes<HTMLElement>, "children" | "id"> & {
     children: (item: T) => ReactNode;
     id: string;
+    as?: ElementType;
   };
 
 export const KanbanCards = <T extends KanbanItemProps = KanbanItemProps>({
   children,
   className,
+  as: Element = "div",
   ...props
 }: KanbanCardsProps<T>) => {
   const { data } = useContext(KanbanContext) as KanbanContextProps<T>;
   const filteredData = data.filter((item) => item.column === props.id);
   const items = filteredData.map((item) => item.id);
-
   return (
-    <ScrollArea className="overflow-hidden">
-      <SortableContext items={items}>
-        <div
-          className={cn("flex flex-grow flex-col gap-2 p-2", className)}
-          {...props}
-        >
-          {filteredData.map(children)}
-        </div>
-      </SortableContext>
-      <ScrollBar orientation="vertical" />
-    </ScrollArea>
+    <SortableContext items={items}>
+      <Element className={className} {...props} id={undefined}>
+        {filteredData.map(children)}
+      </Element>
+    </SortableContext>
   );
 };
 
 export type KanbanHeaderProps = HTMLAttributes<HTMLDivElement>;
 
-export const KanbanHeader = ({ className, ...props }: KanbanHeaderProps) => (
-  <div className={cn("m-0 p-2 font-semibold text-sm", className)} {...props} />
-);
+export const KanbanHeader = (props: KanbanHeaderProps) => <div {...props} />;
 
 export type KanbanProviderProps<
   T extends KanbanItemProps = KanbanItemProps,
@@ -194,6 +243,7 @@ export type KanbanProviderProps<
   onDragStart?: (event: DragStartEvent) => void;
   onDragEnd?: (event: DragEndEvent) => void;
   onDragOver?: (event: DragOverEvent) => void;
+  onDragCancel?: () => void;
 };
 
 export const KanbanProvider = <
@@ -204,6 +254,7 @@ export const KanbanProvider = <
   onDragStart,
   onDragEnd,
   onDragOver,
+  onDragCancel,
   className,
   columns,
   data,
@@ -213,14 +264,30 @@ export const KanbanProvider = <
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
 
   const sensors = useSensors(
-    useSensor(MouseSensor),
-    useSensor(TouchSensor),
-    useSensor(KeyboardSensor)
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 5 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: {
+        start: ["Space"],
+        cancel: ["Escape"],
+        end: ["Space", "Enter"],
+      },
+    }),
   );
 
+  const columnName = (id: unknown) =>
+    columns.find((column) => column.id === id)?.name;
+  const nameOf = (id: unknown) => data.find((item) => item.id === id)?.name;
+  const columnOf = (id: unknown) => {
+    const item = data.find((one) => one.id === id);
+    return item ? item.column : columns.find((one) => one.id === id)?.id;
+  };
+
   const handleDragStart = (event: DragStartEvent) => {
-    const card = data.find((item) => item.id === event.active.id);
-    if (card) {
+    if (data.some((item) => item.id === event.active.id)) {
       setActiveCardId(event.active.id as string);
     }
     onDragStart?.(event);
@@ -228,101 +295,83 @@ export const KanbanProvider = <
 
   const handleDragOver = (event: DragOverEvent) => {
     const { active, over } = event;
-
-    if (!over) {
-      return;
-    }
-
+    if (!over) return;
     const activeItem = data.find((item) => item.id === active.id);
+    if (!activeItem) return;
     const overItem = data.find((item) => item.id === over.id);
-
-    if (!activeItem) {
-      return;
-    }
-
-    const activeColumn = activeItem.column;
     const overColumn =
-      overItem?.column ||
-      columns.find((col) => col.id === over.id)?.id ||
+      overItem?.column ??
+      columns.find((col) => col.id === over.id)?.id ??
       columns[0]?.id;
-
-    if (activeColumn !== overColumn) {
-      let newData = [...data];
-      const activeIndex = newData.findIndex((item) => item.id === active.id);
-      const overIndex = newData.findIndex((item) => item.id === over.id);
-
-      newData[activeIndex].column = overColumn;
-      newData = arrayMove(newData, activeIndex, overIndex);
-
-      onDataChange?.(newData);
+    if (activeItem.column !== overColumn) {
+      const activeIndex = data.findIndex((item) => item.id === active.id);
+      const overIndex = data.findIndex((item) => item.id === over.id);
+      const moved = data.map((item, index) =>
+        index === activeIndex ? { ...item, column: overColumn } : item,
+      );
+      // Over an empty column there is no card to land beside; stay put in
+      // the array, which already groups by column.
+      onDataChange?.(
+        overIndex === -1 ? moved : arrayMove(moved, activeIndex, overIndex),
+      );
     }
-
     onDragOver?.(event);
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveCardId(null);
-
     onDragEnd?.(event);
-
     const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = data.findIndex((item) => item.id === active.id);
+    const newIndex = data.findIndex((item) => item.id === over.id);
+    if (newIndex === -1) return;
+    onDataChange?.(arrayMove(data, oldIndex, newIndex));
+  };
 
-    if (!over || active.id === over.id) {
-      return;
-    }
-
-    let newData = [...data];
-
-    const oldIndex = newData.findIndex((item) => item.id === active.id);
-    const newIndex = newData.findIndex((item) => item.id === over.id);
-
-    newData = arrayMove(newData, oldIndex, newIndex);
-
-    onDataChange?.(newData);
+  const handleDragCancel = () => {
+    setActiveCardId(null);
+    onDragCancel?.();
   };
 
   const announcements: Announcements = {
     onDragStart({ active }) {
-      const { name, column } = data.find((item) => item.id === active.id) ?? {};
-
-      return `Picked up the card "${name}" from the "${column}" column`;
+      return `Picked up "${nameOf(active.id)}" in ${columnName(columnOf(active.id))}. Arrow keys move it, Space drops it, Escape puts it back.`;
     },
     onDragOver({ active, over }) {
-      const { name } = data.find((item) => item.id === active.id) ?? {};
-      const newColumn = columns.find((column) => column.id === over?.id)?.name;
-
-      return `Dragged the card "${name}" over the "${newColumn}" column`;
+      return over
+        ? `"${nameOf(active.id)}" is over ${columnName(columnOf(over.id))}.`
+        : `"${nameOf(active.id)}" is not over a column.`;
     },
     onDragEnd({ active, over }) {
-      const { name } = data.find((item) => item.id === active.id) ?? {};
-      const newColumn = columns.find((column) => column.id === over?.id)?.name;
-
-      return `Dropped the card "${name}" into the "${newColumn}" column`;
+      return over
+        ? `Dropped "${nameOf(active.id)}" in ${columnName(columnOf(over.id))}.`
+        : `"${nameOf(active.id)}" was put back.`;
     },
     onDragCancel({ active }) {
-      const { name } = data.find((item) => item.id === active.id) ?? {};
-
-      return `Cancelled dragging the card "${name}"`;
+      return `Put "${nameOf(active.id)}" back where it was.`;
     },
   };
 
   return (
     <KanbanContext.Provider value={{ columns, data, activeCardId }}>
       <DndContext
-        accessibility={{ announcements }}
+        accessibility={{
+          announcements,
+          screenReaderInstructions: {
+            draggable:
+              "Press Space to pick the card up. Arrow keys move it, Space drops it, Escape puts it back. Enter opens it.",
+          },
+        }}
         collisionDetection={closestCenter}
+        onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
         onDragOver={handleDragOver}
         onDragStart={handleDragStart}
         sensors={sensors}
         {...props}
       >
-        <div
-          className={cn(
-            "grid size-full auto-cols-fr grid-flow-col gap-4",
-            className
-          )}
-        >
+        <div className={className}>
           {columns.map((column) => children(column))}
         </div>
         {typeof window !== "undefined" &&
@@ -330,7 +379,11 @@ export const KanbanProvider = <
             <DragOverlay>
               <t.Out />
             </DragOverlay>,
-            document.body
+            (
+              document as unknown as {
+                body: Parameters<typeof createPortal>[1];
+              }
+            ).body,
           )}
       </DndContext>
     </KanbanContext.Provider>
