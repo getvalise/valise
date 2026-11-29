@@ -379,3 +379,20 @@ sandbox; the owner's reading is the control.
     --untracked-files=no` before and after the run, as decided. It cannot
     tell a hook's change from one the session made while the hook ran. That
     is an open question in `docs/adr/README.md`.
+- 2026-11-29, the CLI's part. To-do
+  todo:tdo_72864b6d-e094-48ad-9f03-611b369a34fb.
+  - `valise login` names `hooks:exec`; the sign-in stays in
+    `~/.config/valise/cli.json`. Shipped with the runner (#24).
+  - `valise hooks run <event>` is not built, as the amendment above decided.
+    `valise hooks token` is the CLI's whole part, and the runner calls it
+    when no `VALISE_TOKEN` is set and `valise` is on PATH (or `VALISE_CLI`
+    names it). The runner's tests now drive the real CLI that way: a sync
+    with its token, a refresh of an expiring token kept in `cli.json`, a run
+    reported under the CLI's device name, and a sign-in from before
+    `hooks:exec` that fetches nothing and logs that `valise login` is needed.
+  - `VALISE_TOKEN` is minted on Connections like any bearer, ticking
+    `hooks:exec`, plus `transcripts:write` once the transcript entry exists.
+    The manifest and run endpoints already accept such a bearer.
+    Connections now says that an OAuth client holds what it asked for, and
+    that a connector asking only for `search:read` gets every scope except
+    `hooks:exec` and `telemetry:write`.
