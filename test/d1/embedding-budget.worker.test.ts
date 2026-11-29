@@ -161,7 +161,7 @@ describe("daily budget in the memory drain", () => {
   const delivery = (budget?: number) => ({
     DB: db,
     AI: env.AI,
-    VECTOR_INDEX: { upsert, deleteByIds },
+    VECTOR_INDEX: { upsert, deleteByIds, getByIds: async () => [] },
     VALISE_VECTOR_NAMESPACE: namespace,
     ...(budget ? { VALISE_EMBEDDING_DAILY_BYTES: String(budget) } : {}),
   });

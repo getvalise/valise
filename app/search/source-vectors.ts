@@ -11,6 +11,12 @@ import { capBody, type ProjectionRow } from "~/search/project";
 import type { SearchFilters } from "~/search/query";
 import type { VectorDeliveryEnv } from "~/search/vector-outbox";
 import {
+  type ExpectedVector,
+  storedVectors,
+  VECTOR_VERIFY_LIMIT,
+  vectorInPlace,
+} from "~/search/vector-presence";
+import {
   queryVector,
   reserveQueryEmbedding,
   tenantVectorNamespace,
@@ -190,9 +196,15 @@ type VectorJob = {
   stamp: string;
   attempts: number;
   epoch: number;
+  /** 1 once a mutation was acknowledged in this epoch: due means verify. */
+  delivered: number;
 };
 
-/** Four bounded passages a minute in fair tenant turns, token-fenced retries. */
+/**
+ * Four bounded passages a minute in fair tenant turns, token-fenced retries,
+ * and up to twenty delivered passages a minute checked against Vectorize
+ * without an embedding.
+ */
 export async function maintainSourceVectors(env: VectorDeliveryEnv) {
   if (!env.VALISE_VECTOR_NAMESPACE || !env.AI || !env.VECTOR_INDEX)
     return { configured: false, delivered: 0, failed: 0 };
@@ -251,21 +263,28 @@ export async function maintainSourceVectors(env: VectorDeliveryEnv) {
       tenants.map(async ({ userId }) => {
         const { results } =
           await env.DB.prepare(`SELECT namespace, user_id AS userId,
-    enrichment_id AS enrichmentId, source_id AS sourceId, chunk, stamp, attempts, epoch
+    enrichment_id AS enrichmentId, source_id AS sourceId, chunk, stamp, attempts, epoch,
+    mutation_id IS NOT NULL AS delivered
     FROM source_vector_pending WHERE namespace = ? AND user_id = ? AND next_attempt_at <= unixepoch()
-      AND lease_until <= unixepoch() ORDER BY next_attempt_at, enrichment_id, chunk LIMIT 4`)
-            .bind(namespace, userId)
+      AND lease_until <= unixepoch() ORDER BY next_attempt_at, enrichment_id, chunk LIMIT ?`)
+            .bind(namespace, userId, VECTOR_VERIFY_LIMIT)
             .all<VectorJob>();
         return results;
       }),
     );
-    const jobs: VectorJob[] = [];
-    for (let round = 0; round < 4 && jobs.length < 4; round++) {
-      for (const page of pages) {
-        if (page[round]) jobs.push(page[round]);
-        if (jobs.length === 4) break;
+    const roundRobin = (wanted: (job: VectorJob) => boolean, limit: number) => {
+      const picked: VectorJob[] = [];
+      const queues = pages.map((page) => page.filter(wanted));
+      for (let round = 0; picked.length < limit; round++) {
+        if (queues.every((queue) => round >= queue.length)) break;
+        for (const queue of queues) {
+          if (queue[round]) picked.push(queue[round]);
+          if (picked.length === limit) break;
+        }
       }
-    }
+      return picked;
+    };
+    const jobs = roundRobin((job) => !job.delivered, 4);
     await env.DB.prepare(
       "UPDATE asset_drain_state SET after_user_id = ? WHERE namespace = ? AND lease_token = ?",
     )
@@ -275,6 +294,13 @@ export async function maintainSourceVectors(env: VectorDeliveryEnv) {
         drainToken,
       )
       .run();
+    const verification = await verifySourceVectors(
+      env,
+      namespace,
+      roundRobin((job) => Boolean(job.delivered), VECTOR_VERIFY_LIMIT),
+    );
+    // A missing vector is repaired this minute when a turn is free.
+    jobs.push(...verification.requeued.slice(0, 4 - jobs.length));
     let delivered = 0;
     let failed = 0;
     let budgetDeferred = 0;
@@ -417,7 +443,15 @@ export async function maintainSourceVectors(env: VectorDeliveryEnv) {
         failed++;
       }
     }
-    return { configured: true, delivered, failed, budgetDeferred };
+    return {
+      configured: true,
+      delivered,
+      failed,
+      budgetDeferred,
+      verified: verification.verified,
+      requeued: verification.requeued.length,
+      verifyFailed: verification.failed,
+    };
   } finally {
     await env.DB.prepare(
       "UPDATE asset_drain_state SET lease_token = NULL, lease_until = 0 WHERE namespace = ? AND lease_token = ?",
@@ -425,6 +459,98 @@ export async function maintainSourceVectors(env: VectorDeliveryEnv) {
       .bind(namespace, drainToken)
       .run();
   }
+}
+
+/**
+ * The daily reconciliation of delivered passages, without bge-m3. A passage
+ * whose enrichment is current and whose vector sits in the owner's partition
+ * with its metadata waits another day; one whose enrichment is no longer
+ * current and whose vector is gone does too. Anything else drops its
+ * acknowledgement and goes back to delivery, which embeds or deletes it.
+ * Both writes are fenced on the epoch read with the page, so an archive or a
+ * new enrichment in between wins. A Vectorize failure changes nothing; the
+ * rows stay due and are checked again next minute.
+ */
+async function verifySourceVectors(
+  env: VectorDeliveryEnv,
+  namespace: string,
+  rows: VectorJob[],
+): Promise<{ verified: number; requeued: VectorJob[]; failed: number }> {
+  const base = env.VALISE_VECTOR_NAMESPACE;
+  if (!rows.length || !base || !env.VECTOR_INDEX)
+    return { verified: 0, requeued: [], failed: 0 };
+  const { results: live } = await env.DB.prepare(
+    `SELECT c.enrichmentId, c.userId FROM (${CURRENT}
+      AND e.enrichment_id IN (SELECT value FROM json_each(?))) c`,
+  )
+    .bind(JSON.stringify([...new Set(rows.map((row) => row.enrichmentId))]))
+    .all<{ enrichmentId: string; userId: string }>();
+  const current = new Set(
+    live.map((row) => `${row.userId} ${row.enrichmentId}`),
+  );
+  let stored: Map<string, VectorizeVector>;
+  try {
+    stored = await storedVectors(
+      env.VECTOR_INDEX,
+      rows.map((row) => row.stamp),
+      5000,
+    );
+  } catch {
+    return { verified: 0, requeued: [], failed: rows.length };
+  }
+  const partitions = new Map<string, string>();
+  for (const row of rows)
+    if (!partitions.has(row.userId))
+      partitions.set(
+        row.userId,
+        `s:${await tenantVectorNamespace(base, row.userId)}`,
+      );
+  const inPlace: VectorJob[] = [];
+  const requeued: VectorJob[] = [];
+  for (const row of rows) {
+    const expected: ExpectedVector = current.has(
+      `${row.userId} ${row.enrichmentId}`,
+    )
+      ? {
+          id: row.stamp,
+          namespace: partitions.get(row.userId) ?? "",
+          metadata: {
+            docKey: `source:${row.sourceId}`,
+            enrichmentId: row.enrichmentId,
+            chunk: row.chunk,
+            stamp: row.stamp,
+          },
+        }
+      : null;
+    (vectorInPlace(stored, row.stamp, expected) ? inPlace : requeued).push(row);
+  }
+  const keys = (list: VectorJob[]) =>
+    JSON.stringify(list.map((row) => [row.enrichmentId, row.chunk, row.epoch]));
+  const fenced = `namespace = ? AND mutation_id IS NOT NULL AND lease_until <= unixepoch()
+    AND (enrichment_id, chunk, epoch) IN
+      (SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?))`;
+  const [kept, reopened] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE source_vector_pending SET next_attempt_at = unixepoch() + 86400,
+        attempts = 0, error_code = NULL WHERE ${fenced}`,
+    ).bind(namespace, keys(inPlace)),
+    env.DB.prepare(
+      `UPDATE source_vector_pending SET mutation_id = NULL, next_attempt_at = 0 WHERE ${fenced}
+      RETURNING enrichment_id AS enrichmentId, chunk`,
+    ).bind(namespace, keys(requeued)),
+  ]);
+  const reopenedKeys = new Set(
+    (reopened.results as { enrichmentId: string; chunk: number }[]).map(
+      (row) => `${row.enrichmentId} ${row.chunk}`,
+    ),
+  );
+  return {
+    verified: kept.meta.changes,
+    requeued: requeued
+      .filter((row) => reopenedKeys.has(`${row.enrichmentId} ${row.chunk}`))
+      .map((row) => ({ ...row, delivered: 0 })),
+    failed: 0,
+  };
 }
 
 function repairUncertainMutation(db: D1Database, job: VectorJob) {

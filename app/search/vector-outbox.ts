@@ -9,6 +9,12 @@ import {
 import { memoryAffectedSql, memorySourceSql } from "~/search/memory-source";
 import { type ProjectionRow, projectMemory } from "~/search/project";
 import {
+  type ExpectedVector,
+  storedVectors,
+  VECTOR_VERIFY_LIMIT,
+  vectorInPlace,
+} from "~/search/vector-presence";
+import {
   memoryVectorStamp,
   queryVector,
   tenantVectorNamespace,
@@ -22,8 +28,8 @@ export type VectorDeliveryEnv = EmbeddingBudgetEnv & {
   // Wrangler 4.151 generates the legacy VectorizeIndex type even for V2.
   // Validate the V2 acknowledgement at the runtime boundary below.
   VECTOR_INDEX?:
-    | Pick<Vectorize, "upsert" | "deleteByIds">
-    | Pick<VectorizeIndex, "upsert" | "deleteByIds">;
+    | Pick<Vectorize, "upsert" | "deleteByIds" | "getByIds">
+    | Pick<VectorizeIndex, "upsert" | "deleteByIds" | "getByIds">;
   VALISE_VECTOR_NAMESPACE?: string;
 };
 
@@ -377,34 +383,163 @@ async function fairVectorPage(
         true,
       )),
     );
-  // At most 20 x 20 references, with only 20 of them allowed to claim/provider work.
+  // At most 20 x 20 references, with only 20 of them allowed to claim/provider
+  // work and 20 settled ones checked against Vectorize without inference.
   const pages = await Promise.all(
     tenants.map(async (userId) => {
       const { results } = await db
-        .prepare(`SELECT namespace, memory_id, generation
+        .prepare(`SELECT namespace, memory_id, generation, target, epoch,
+        completed_epoch = epoch AS settled
       FROM vector_pending WHERE namespace = ? AND user_id = ?
         AND next_attempt_at <= ? AND lease_until <= ?
       ORDER BY next_attempt_at, memory_id, generation LIMIT ?`)
         .bind(namespace, userId, now, now, VECTOR_DRAIN_LIMIT)
-        .all<Pick<Job, "namespace" | "memory_id" | "generation">>();
+        .all<PageRow>();
       return results;
     }),
   );
-  const results: Pick<Job, "namespace" | "memory_id" | "generation">[] = [];
-  for (
-    let round = 0;
-    round < VECTOR_DRAIN_LIMIT && results.length < VECTOR_DRAIN_LIMIT;
-    round++
-  ) {
-    for (const page of pages) {
-      if (page[round]) results.push(page[round]);
-      if (results.length === VECTOR_DRAIN_LIMIT) break;
+  const roundRobin = (settled: boolean, limit: number) => {
+    const picked: PageRow[] = [];
+    const queues = pages.map((page) =>
+      page.filter((row) => Boolean(row.settled) === settled),
+    );
+    for (let round = 0; picked.length < limit; round++) {
+      if (queues.every((queue) => round >= queue.length)) break;
+      for (const queue of queues) {
+        if (queue[round]) picked.push(queue[round]);
+        if (picked.length === limit) break;
+      }
     }
-  }
+    return picked;
+  };
   return {
-    results,
+    results: roundRobin(false, VECTOR_DRAIN_LIMIT),
+    verify: roundRobin(true, VECTOR_VERIFY_LIMIT),
     tenantsVisited: tenants.length,
     after: tenants.at(-1) ?? after,
+  };
+}
+
+type PageRow = Pick<
+  Job,
+  "namespace" | "memory_id" | "generation" | "target" | "epoch"
+> & { settled: number };
+
+/**
+ * The daily reconciliation of settled heads, history and tombstones, without
+ * bge-m3 (`vector-presence.ts`). A head or history vector in its partition
+ * with its metadata, or a tombstone whose vector is gone, waits another day.
+ * Anything else, including a row whose snapshot no longer parses, reopens
+ * for delivery. Both writes are fenced on the epoch read with the page, so a
+ * concurrent edit or archive wins. A Vectorize failure changes nothing.
+ */
+async function verifyMemoryVectors(
+  env: VectorDeliveryEnv,
+  namespace: string,
+  rows: PageRow[],
+): Promise<{ verified: number; requeued: PageRow[]; failed: number }> {
+  if (!rows.length || !env.VECTOR_INDEX)
+    return { verified: 0, requeued: [], failed: 0 };
+  const { results: snapshots } = await env.DB.prepare(
+    `SELECT v.memory_id, v.generation, v.projection_json, m.user_id
+    FROM vector_snapshots v JOIN memories m USING (memory_id)
+    WHERE (v.memory_id, v.generation) IN
+      (SELECT value ->> '$[0]', value ->> '$[1]' FROM json_each(?))`,
+  )
+    .bind(JSON.stringify(rows.map((row) => [row.memory_id, row.generation])))
+    .all<{
+      memory_id: string;
+      generation: number;
+      projection_json: string;
+      user_id: string;
+    }>();
+  const expected = new Map<PageRow, ExpectedVector | undefined>();
+  for (const row of rows) {
+    const snapshot = snapshots.find(
+      (s) => s.memory_id === row.memory_id && s.generation === row.generation,
+    );
+    if (!snapshot) {
+      expected.set(row, undefined);
+      continue;
+    }
+    try {
+      const projection = parseProjection(
+        snapshot.projection_json,
+        snapshot.user_id,
+      );
+      const stamp = await memoryVectorStamp(namespace, {
+        projection,
+        generation: row.generation,
+      });
+      const tenant = await tenantVectorNamespace(namespace, snapshot.user_id);
+      expected.set(
+        row,
+        row.target === "delete"
+          ? { id: stamp, namespace: "", metadata: {} }
+          : {
+              id: stamp,
+              namespace: row.target === "head" ? tenant : `h:${tenant}`,
+              metadata: {
+                docKey: projection.docKey,
+                stamp,
+                ...(projection.project
+                  ? { project: await vectorProjectKey(projection.project) }
+                  : {}),
+              },
+            },
+      );
+    } catch {
+      expected.set(row, undefined);
+    }
+  }
+  const ids = [...expected.values()].flatMap((vector) =>
+    vector ? [vector.id] : [],
+  );
+  let stored: Map<string, VectorizeVector>;
+  try {
+    stored = await storedVectors(env.VECTOR_INDEX, ids, PROVIDER_TIMEOUT_MS);
+  } catch {
+    return { verified: 0, requeued: [], failed: rows.length };
+  }
+  const inPlace: PageRow[] = [];
+  const requeued: PageRow[] = [];
+  for (const row of rows) {
+    const vector = expected.get(row);
+    const ok =
+      vector !== undefined &&
+      vector !== null &&
+      vectorInPlace(stored, vector.id, row.target === "delete" ? null : vector);
+    (ok ? inPlace : requeued).push(row);
+  }
+  const keys = (list: PageRow[]) =>
+    JSON.stringify(
+      list.map((row) => [row.memory_id, row.generation, row.epoch]),
+    );
+  const now = Math.floor(Date.now() / 1000);
+  const fenced = `namespace = ? AND completed_epoch = epoch AND lease_until <= ?
+    AND (memory_id, generation, epoch) IN
+      (SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?))`;
+  const [kept, reopened] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE vector_pending SET next_attempt_at = ?, attempts = 0, error_code = NULL
+      WHERE ${fenced}`,
+    ).bind(now + 86400, namespace, now, keys(inPlace)),
+    env.DB.prepare(
+      `UPDATE vector_pending SET completed_epoch = 0, next_attempt_at = 0,
+        queued_at = unixepoch() WHERE ${fenced} RETURNING memory_id, generation`,
+    ).bind(namespace, now, keys(requeued)),
+  ]);
+  const reopenedKeys = new Set(
+    (reopened.results as { memory_id: string; generation: number }[]).map(
+      (row) => `${row.memory_id} ${row.generation}`,
+    ),
+  );
+  return {
+    verified: kept.meta.changes,
+    requeued: requeued
+      .filter((row) => reopenedKeys.has(`${row.memory_id} ${row.generation}`))
+      .map((row) => ({ ...row, settled: 0 })),
+    failed: 0,
   };
 }
 
@@ -464,7 +599,7 @@ export async function drainVectors(
     };
   try {
     const ownerHintsBackfilled = await backfillVectorOwners(env.DB, namespace);
-    const { results, tenantsVisited, after } = await fairVectorPage(
+    const { results, verify, tenantsVisited, after } = await fairVectorPage(
       env.DB,
       namespace,
       reservation.after_user_id,
@@ -483,6 +618,11 @@ export async function drainVectors(
         attemptedFailed: 0,
         drainLeased: true,
       };
+    const verification = await verifyMemoryVectors(env, namespace, verify);
+    // A missing or stray vector is repaired this pass when a turn is free.
+    results.push(
+      ...verification.requeued.slice(0, VECTOR_DRAIN_LIMIT - results.length),
+    );
     let delivered = 0;
     let failed = 0;
     let budgetDeferred = 0;
@@ -685,6 +825,9 @@ export async function drainVectors(
       delivered,
       attemptedFailed: failed,
       budgetDeferred,
+      verified: verification.verified,
+      requeued: verification.requeued.length,
+      verifyFailed: verification.failed,
       ...(reportStatus ? await vectorStatus(env.DB, namespace) : {}),
     };
   } finally {

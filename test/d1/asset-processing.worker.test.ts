@@ -72,6 +72,7 @@ const embedding = Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0));
 const vectors = new Map<string, VectorizeVector>();
 const upsert = vi.fn<Vectorize["upsert"]>();
 const deleteByIds = vi.fn<Vectorize["deleteByIds"]>();
+const getByIds = vi.fn<Vectorize["getByIds"]>();
 const query = vi.fn<Vectorize["query"]>();
 const bindings = {
   DB: db,
@@ -79,7 +80,7 @@ const bindings = {
   TOKEN_PEPPER: "test",
   AI: env.AI,
   VALISE_VECTOR_NAMESPACE: "asset-test",
-  VECTOR_INDEX: { upsert, deleteByIds, query },
+  VECTOR_INDEX: { upsert, deleteByIds, getByIds, query },
   TYPESAFE_API_KEY: "test",
 };
 const suggestions = {
@@ -158,6 +159,11 @@ beforeEach(() => {
     for (const row of rows) vectors.set(row.id, row);
     return { mutationId: crypto.randomUUID() };
   });
+  getByIds
+    .mockReset()
+    .mockImplementation(async (ids) =>
+      ids.flatMap((id) => (vectors.has(id) ? [vectors.get(id)!] : [])),
+    );
   deleteByIds.mockReset().mockImplementation(async (ids) => {
     for (const id of ids) vectors.delete(id);
     return { mutationId: crypto.randomUUID() };
@@ -1404,6 +1410,66 @@ describe("shared semantic candidate and delivery architecture", () => {
     await maintainAssetVectors(bindings);
     expect(vectors.size).toBe(0);
   });
+  it("reconciles delivered chunks against Vectorize and embeds only what is missing or stale", async () => {
+    const asset = await upload();
+    await processAsset(bindings, "local", asset.assetId);
+    await maintainAssetVectors(bindings);
+    const delivered = [...vectors.keys()];
+    expect(delivered).toHaveLength(2);
+    const embeds = () =>
+      vi
+        .mocked(env.AI.run)
+        .mock.calls.filter(([model]) => model === "@cf/baai/bge-m3").length;
+    const due = () =>
+      db.prepare("UPDATE asset_vector_pending SET next_attempt_at = 0").run();
+    vi.mocked(env.AI.run).mockClear();
+    upsert.mockClear();
+    await due();
+    // Unchanged: checked, not embedded, back tomorrow.
+    expect(await maintainAssetVectors(bindings)).toMatchObject({
+      delivered: 0,
+      verified: 2,
+      requeued: 0,
+    });
+    expect(embeds()).toBe(0);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(
+      await db
+        .prepare(`SELECT COUNT(*) AS n FROM asset_vector_pending
+          WHERE mutation_id IS NOT NULL AND next_attempt_at > unixepoch() + 86000`)
+        .first(),
+    ).toEqual({ n: 2 });
+    // Missing, and present with stale metadata: both re-embedded this minute.
+    const [missing, stale] = delivered;
+    vectors.delete(missing);
+    const kept = vectors.get(stale);
+    if (!kept) throw new Error("no vector");
+    vectors.set(stale, {
+      ...kept,
+      metadata: { ...kept.metadata, docKey: "asset:other" },
+    });
+    await due();
+    expect(await maintainAssetVectors(bindings)).toMatchObject({
+      delivered: 2,
+      verified: 0,
+      requeued: 2,
+    });
+    expect(embeds()).toBe(2);
+    expect(vectors.get(stale)?.metadata).toEqual(kept.metadata);
+    expect(vectors.has(missing)).toBe(true);
+    // Expired since delivery, with no ledger write: deleted without an embedding.
+    await db
+      .prepare("UPDATE assets SET expires_at = 1 WHERE asset_id = ?")
+      .bind(asset.assetId)
+      .run();
+    await due();
+    expect(await maintainAssetVectors(bindings)).toMatchObject({
+      delivered: 2,
+      requeued: 2,
+    });
+    expect(vectors.size).toBe(0);
+    expect(embeds()).toBe(2);
+  });
   it("records retryable vector failure without failing extracted search", async () => {
     const asset = await upload();
     await processAsset(bindings, "local", asset.assetId);
@@ -1418,8 +1484,12 @@ describe("shared semantic candidate and delivery architecture", () => {
         "UPDATE asset_vector_pending SET next_attempt_at = 0, lease_until = 0",
       )
       .run();
+    // The failed chunk is delivered; the delivered one is checked, not embedded.
+    vi.mocked(env.AI.run).mockClear();
     expect(await maintainAssetVectors(bindings)).toMatchObject({
-      delivered: 2,
+      delivered: 1,
+      verified: 1,
     });
+    expect(env.AI.run).toHaveBeenCalledTimes(1);
   });
 });
