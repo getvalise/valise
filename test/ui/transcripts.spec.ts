@@ -104,10 +104,15 @@ test("transcripts read as prompts with folded tools, numbers, tags and subjects"
   await expect(page.locator(".item-row").first()).toContainText(
     "Synthetic session 3",
   );
-  await expect(page.locator(".item-list")).not.toContainText(
-    "Synthetic session 1 ",
+  // The range is a UTC day, and the list groups by the browser's local day,
+  // so in the hours where the two differ the sessions span two day lists.
+  // What matters is that no list holds the excluded sessions.
+  await expect(
+    page.locator(".item-list", { hasText: "Synthetic session 1 " }),
+  ).toHaveCount(0);
+  await expect(page.locator(".item-list", { hasText: "hedgerow" })).toHaveCount(
+    0,
   );
-  await expect(page.locator(".item-list")).not.toContainText("hedgerow");
   await expect(page.locator('[data-facet="date"]')).toContainText(/\d+ \w{3}/);
 
   // A tag on a row narrows the list to the sessions that reached it.

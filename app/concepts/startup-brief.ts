@@ -2,6 +2,7 @@ import { unpublishedMemorySql } from "~/search/memory-source";
 import { readTodayTag } from "./board";
 import { type CoreMemory, readCores } from "./core-memory";
 import { awaitingApproval } from "./hook-runnables";
+import { briefHookRunLines } from "./hook-runs";
 import { type JobAlert, jobAlerts, jobAlertText } from "./job-health";
 import { RECENT_PASSKEY_SECONDS, recentPasskeys } from "./passkeys";
 import { queryTodos } from "./todo-query";
@@ -354,18 +355,22 @@ export function renderWorktreeClaims(
 }
 
 /**
- * What only the owner can act on for runnable hooks (ADR-0023): entries
- * awaiting approval, and passkeys added in the last 7 days, so a passkey an
- * agent added does not go unnoticed. "" when there is neither.
+ * Runnable hooks (ADR-0023): entries awaiting approval, passkeys added in
+ * the last 7 days (so one an agent added does not go unnoticed), then what
+ * the hooks produced, what failed and what was suspended in the last day,
+ * this project's when there is one. "" when there is none of it.
  */
 export async function renderHookAttention(
   db: D1Database,
   userId: string,
   now: number,
+  project: string | null = null,
 ): Promise<string> {
-  const [names, passkeys] = await Promise.all([
+  const [names, passkeys, runs] = await Promise.all([
     awaitingApproval(db, userId, now),
     recentPasskeys(db, userId, now - RECENT_PASSKEY_SECONDS),
+    // What the hooks did since the last day (amendment of 2026-11-30).
+    briefHookRunLines(db, userId, project, now - BRIEF_WINDOW_SECONDS),
   ]);
   const lines: string[] = [];
   if (names.length) {
@@ -378,6 +383,7 @@ export async function renderHookAttention(
       `Passkey "${cut(passkey.name)}" added ${new Date(passkey.createdAt * 1000).toISOString().slice(0, 10)}; tell the user, and if they did not add it they remove it on the console's Account page.`,
     );
   }
+  lines.push(...runs);
   return lines.join("\n");
 }
 
@@ -400,7 +406,12 @@ export async function readStartupBrief(
       )
     : "";
   if (input.claimedOnly) return claims;
-  const attention = await renderHookAttention(db, userId, seconds);
+  const attention = await renderHookAttention(
+    db,
+    userId,
+    seconds,
+    input.project ?? null,
+  );
   let brief = input.project
     ? renderStartupBrief(
         await readProjectBrief(db, userId, { project: input.project }, seconds),

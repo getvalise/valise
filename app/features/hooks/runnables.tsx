@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Form, Link } from "react-router";
 import { ApproveWithPasskey } from "~/components/passkey";
 import { Card, Empty, Pill } from "~/components/ui";
@@ -422,6 +423,7 @@ export function RunnableReviewView({
   heading,
   expiredNote,
   notice,
+  runs,
 }: {
   review: RunnableReview;
   hasPasskey: boolean;
@@ -430,6 +432,8 @@ export function RunnableReviewView({
   heading: string;
   expiredNote: string | null;
   notice: string | null;
+  /** The entry's runs, between the decision and the history. */
+  runs?: ReactNode;
 }) {
   const subject = review.subject;
   return (
@@ -464,6 +468,7 @@ export function RunnableReviewView({
         </>
       ) : null}
       <Decision hasPasskey={hasPasskey} review={review} />
+      {runs}
       <History agentName={agentName} review={review} />
     </div>
   );

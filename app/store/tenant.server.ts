@@ -23,6 +23,7 @@ import {
 import { listFacets } from "~/concepts/facets";
 import { readRunnableReview } from "~/concepts/hook-review";
 import { decideRunnable, suspendedRunnables } from "~/concepts/hook-runnables";
+import { readEntryRuns } from "~/concepts/hook-runs";
 import type { ListFilters } from "~/concepts/list-filters";
 import {
   archiveMemory,
@@ -162,6 +163,8 @@ export async function requireBrowserStore(
       runnableReview: Object.freeze({
         read: (name: string) => readRunnableReview(data, route.userId, name),
         suspended: () => suspendedRunnables(data.DB, route.userId),
+        runs: (runnableId: string) =>
+          readEntryRuns(data.DB, route.userId, runnableId),
         reject: (versionHash: string) =>
           decideRunnable(data.DB, route.userId, versionHash, "rejected"),
         revoke: (versionHash: string) =>
