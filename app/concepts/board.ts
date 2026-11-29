@@ -233,14 +233,31 @@ export async function readBoardConfig(
 }
 
 /**
- * The tag a person's Today column maps to, from their default board, for the
- * queue's "today first" (`todo:tdo_022b471e-6dd8-4f76-afa2-0b564aa2f9fc`).
+ * The tag a person's Today column maps to, for the queue's "today first"
+ * (`todo:tdo_022b471e-6dd8-4f76-afa2-0b564aa2f9fc`): the project's board when
+ * one is named and has its own columns, else their default board.
  */
 export async function readTodayTag(
   db: D1Database,
   userId: string,
+  project: string | null = null,
 ): Promise<string | null> {
-  return todayTag((await readBoardConfig(db, userId, null)).columns);
+  return todayTag((await readBoardConfig(db, userId, project)).columns);
+}
+
+/**
+ * ORDER BY terms that put a to-do carrying the Today column's tag first, in
+ * its board order (the rank a move wrote, else its creation time, as the
+ * board shows it), and leave every other to-do to the terms that follow.
+ * `tag` is the bound parameter holding the lower-cased tag, NULL when the
+ * board has no Today column; `table` names the `todos` row. Tags compare
+ * without case, as the board places cards.
+ */
+export function todayFirstSql(tag: string, table = "todos"): string {
+  const today = `(${tag} IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(${table}.tags_json) WHERE type = 'text' AND lower(value) = ${tag}))`;
+  return `CASE WHEN ${today} THEN 0 ELSE 1 END,
+    CASE WHEN ${today} THEN COALESCE((SELECT o.rank FROM todo_board_order o
+      WHERE o.user_id = ${table}.user_id AND o.todo_id = ${table}.todo_id), ${table}.created_at) END`;
 }
 
 /** Saves a board's columns, or with null removes them so the fallback shows. */

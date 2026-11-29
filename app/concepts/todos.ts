@@ -2,6 +2,7 @@ import type { TodoCoordinator } from "~/do/todo-coordinator";
 import { uuid7 } from "~/lib/uuid7";
 import { docKey, projectTodo } from "~/search/project";
 import { projectionStatement } from "~/search/write";
+import { readTodayTag, todayFirstSql } from "./board";
 import { foldSpellings } from "./drift";
 import { everyTagSql, type ListFilters, tagsParam } from "./list-filters";
 import type { Provenance } from "./memories";
@@ -58,7 +59,8 @@ export async function createTodo(
 }
 
 /**
- * Pending, unblocked to-dos, newest first. `includeBlocked` adds blocked ones
+ * Pending, unblocked to-dos: those in the board's Today column first, in
+ * board order, then the rest newest first. `includeBlocked` adds blocked ones
  * with their blockers, so an agent can judge which have cleared and reopen
  * those by claiming them (ADR-0002).
  */
@@ -69,26 +71,26 @@ export async function listReady(
   limit = 50,
   includeBlocked = false,
 ): Promise<ReadyTodo[]> {
+  const today = await readTodayTag(db, userId, project ?? null);
   const { results } = await db
     .prepare(
       `SELECT todo_id, title, project, tags_json, refs_json, blocked_on,
               updated_at
          FROM todos
-        WHERE user_id = ?
+        WHERE user_id = ?1
           AND ((state = 'pending' AND blocked_on IS NULL)
-               OR (? AND state = 'blocked'))
-          AND (? IS NULL OR project = ?)
-          AND (? OR ${todoDependenciesReadySql()})
-        ORDER BY updated_at DESC
-        LIMIT ?`,
+               OR (?2 AND state = 'blocked'))
+          AND (?3 IS NULL OR project = ?3)
+          AND (?2 OR ${todoDependenciesReadySql()})
+        ORDER BY ${todayFirstSql("?5")}, updated_at DESC
+        LIMIT ?4`,
     )
     .bind(
       userId,
       includeBlocked ? 1 : 0,
       project ?? null,
-      project ?? null,
-      includeBlocked ? 1 : 0,
       limit,
+      today?.toLowerCase() ?? null,
     )
     .all<{
       todo_id: string;
