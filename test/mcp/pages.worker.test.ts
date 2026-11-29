@@ -144,8 +144,12 @@ function pageOf(result: Result): PageOut {
 
 const bare = (id: string) => id.replace(/^asset:/, "");
 
-async function openPrivately(assetId: string, userId = "local") {
-  const url = `${ORIGIN}/library/page/${assetId}`;
+async function openPrivately(
+  assetId: string,
+  userId = "local",
+  origin = ORIGIN,
+) {
+  const url = `${origin}/library/page/${assetId}`;
   const cookie = await createSessionCookie(
     { DB: env.DB, SESSION_SECRET: "local-test-session-secret" },
     new Request(url),
@@ -209,7 +213,10 @@ describe("update_asset page", () => {
   it("keeps the link across private and public, and makes a new one after off", async () => {
     const id = await upload("room.html", "text/html", HTML);
     const first = pageOf(await publish(id, "public"));
-    expect(first?.url).toMatch(/^http:\/\/localhost\/p\/[\w-]{22}\/$/);
+    // MCP names APP_ORIGIN as its origin, so its links use the pages host.
+    expect(first?.url).toMatch(
+      /^https:\/\/pages\.valise\.run\/p\/[\w-]{22}\/$/,
+    );
     expect((await SELF.fetch(first?.url ?? "")).status).toBe(200);
 
     await publish(id, "private");
@@ -371,6 +378,24 @@ describe("the pages host", () => {
     expect(pageHostRole(pageEnv, new URL("http://localhost/p/x/"))).toBe(
       "both",
     );
+  });
+
+  it("sends the app host's private view to the pages host, where it opens", async () => {
+    // The production shape: a console request on APP_ORIGIN. The console's
+    // store must carry PAGES_ORIGIN, or the view lands on the app host,
+    // which refuses page paths (the 404 seen on production, 2026-11-29).
+    expect(env.APP_ORIGIN).toBe(hosts.APP_ORIGIN);
+    const id = await upload("room.html", "text/html", HTML);
+    await publish(id, "private");
+    const redirect = await openPrivately(bare(id), "local", hosts.APP_ORIGIN);
+    expect(redirect.status).toBe(303);
+    const location = redirect.headers.get("location") ?? "";
+    expect(location).toMatch(
+      /^https:\/\/pages\.valise\.run\/v\/pg_[0-9a-f-]{36}\/\d+\/[\w-]{43}\/$/,
+    );
+    const response = await SELF.fetch(location);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(HTML);
   });
 
   it("answers only page paths and health on the configured pages host", async () => {
