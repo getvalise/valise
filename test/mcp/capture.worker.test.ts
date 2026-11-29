@@ -229,12 +229,27 @@ describe("POST /capture", () => {
   });
 
   it("is held by the deployed binding after 20 saves a minute", async () => {
-    const { token } = await mint();
-    const statuses: number[] = [];
-    // An empty body answers 400 after admission, so no source is written.
-    for (let at = 0; at < 21; at++)
-      statuses.push((await capture("", token)).status);
-    expect(statuses.slice(0, 20).every((status) => status === 400)).toBe(true);
-    expect(statuses[20]).toBe(429);
+    // The local limiter counts in fixed windows on the wall clock,
+    // floor(now / 60 s), and starts every count again at a boundary. A burst
+    // that crosses one admits a 21st save: the Workers Build's two vCPUs did
+    // on 2026-11-29 (build 01c76e02). Such a burst proves nothing either way,
+    // so it runs again on a fresh token, the limiter's key. Date.now() before
+    // the first save and after the last bounds every limiter call.
+    const minute = () => Math.floor(Date.now() / 60_000);
+    for (let attempt = 1; ; attempt++) {
+      const { token } = await mint();
+      const statuses: number[] = [];
+      const started = minute();
+      // An empty body answers 400 after admission, so no source is written.
+      for (let at = 0; at < 21; at++)
+        statuses.push((await capture("", token)).status);
+      if (minute() !== started && attempt < 2) continue;
+      expect(minute()).toBe(started);
+      expect(statuses.slice(0, 20).every((status) => status === 400)).toBe(
+        true,
+      );
+      expect(statuses[20]).toBe(429);
+      return;
+    }
   });
 });
