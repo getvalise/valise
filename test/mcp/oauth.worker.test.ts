@@ -398,6 +398,7 @@ describe("OAuth provider", () => {
     const whole = await connectLoopback("search:read openid", [
       ...WHOLE_CASE_SCOPES,
     ]);
+    expect(WHOLE_CASE_SCOPES).not.toContain("telemetry:write");
     expect(whole.page).toContain(
       "One approval covers the whole case. This client will not ask again:",
     );

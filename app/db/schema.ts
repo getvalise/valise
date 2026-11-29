@@ -1952,6 +1952,19 @@ export const mcpCalls = sqliteTable(
     rerankJson: text("rerank_json"),
     /** First ten delivered search ids, not retrieval or reranking candidates. */
     searchResultIdsJson: text("search_result_ids_json"),
+    /**
+     * The call as an OTel MCP server span: W3C trace and span ids in hex,
+     * the caller's span from `params._meta.traceparent` or the HTTP
+     * `traceparent` header, the JSON-RPC id and the `mcp-protocol-version`
+     * header. The hourly export in `app/otel/export.ts` reads them; nothing
+     * else does. Null on rows written before the columns existed.
+     * ADR-0024.
+     */
+    traceId: text("trace_id"),
+    spanId: text("span_id"),
+    parentSpanId: text("parent_span_id"),
+    jsonrpcId: text("jsonrpc_id"),
+    protocolVersion: text("protocol_version"),
   },
   (table) => [
     index("mcp_calls_at").on(table.at),

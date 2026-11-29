@@ -2,6 +2,7 @@
 
 Date: 2026-11-05
 Status: accepted
+Amended: 2026-11-29 by ADR-0024, `telemetry:write` and the session-id join.
 
 ## Context
 
@@ -294,6 +295,12 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   import of 4,758 sessions also outlasted its access token. Each request now
   asks for a live token, and concurrent requests share one refresh because
   the server rotates the refresh token.
+
+- 2026-11-29, telemetry. `login` also asks for `telemetry:write`, and the CLI
+  gains `otel-headers` and `otel-env`, for Claude Code's OTel export to
+  `/mcp/otlp` (ADR-0024). A transcript and its OTel signals share Claude
+  Code's session id: `transcripts.session_id` equals `session.id` on the
+  signals, which is why prompts stay out of OTel.
 
 ## Console interaction contract
 

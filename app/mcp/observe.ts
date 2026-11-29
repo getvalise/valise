@@ -3,6 +3,7 @@ import {
   type McpTransport,
   recordMcpCall,
 } from "~/concepts/activity";
+import { spanContext } from "~/otel/mcp-span";
 
 /**
  * One row per MCP request, from the one place every transport passes through.
@@ -47,6 +48,14 @@ export type ObservedCall = {
   sessionName: string | null;
   host: string | null;
   plugin: string | null;
+  /**
+   * What the OTel span needs beyond the row: the JSON-RPC id, the
+   * `mcp-protocol-version` header, and the caller's W3C `traceparent` from
+   * `params._meta` or the HTTP header. ADR-0024.
+   */
+  jsonrpcId?: string | null;
+  protocolVersion?: string | null;
+  traceparent?: string | null;
 };
 
 export function observeCall(
@@ -67,8 +76,14 @@ export function observeCall(
         rerank,
         searchResultIds,
       } = await classify(response.status, inspected, call.streamProbe);
+      const trace = spanContext(call.traceparent);
       await recordMcpCall(env, {
         at: call.startedAt,
+        traceId: trace.traceId,
+        spanId: trace.spanId,
+        parentSpanId: trace.parentSpanId,
+        jsonrpcId: call.jsonrpcId ?? null,
+        protocolVersion: call.protocolVersion ?? null,
         transport: call.transport,
         userId: call.userId,
         principal: call.principal,

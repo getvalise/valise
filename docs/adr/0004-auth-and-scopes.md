@@ -2,7 +2,7 @@
 
 Date: 2026-10-12
 Status: accepted
-Amended: 2026-10-20 by ADR-0015, planning asset/source scopes and linked-asset authorization requirements; implementation remains pending. Amended 2026-10-21 by ADR-0016, multi-user accounts and invites. Amended 2026-10-25, Chrome extension OAuth. Amended 2026-11-01, the extension's opt-in `todos:write`. Amended 2026-11-03, recall on a failed command under `search:read`, and the brief for a working directory. Amended 2026-11-24 by ADR-0023, `hooks:exec` and passkey approval.
+Amended: 2026-10-20 by ADR-0015, planning asset/source scopes and linked-asset authorization requirements; implementation remains pending. Amended 2026-10-21 by ADR-0016, multi-user accounts and invites. Amended 2026-10-25, Chrome extension OAuth. Amended 2026-11-01, the extension's opt-in `todos:write`. Amended 2026-11-03, recall on a failed command under `search:read`, and the brief for a working directory. Amended 2026-11-24 by ADR-0023, `hooks:exec` and passkey approval. Amended 2026-11-29 by ADR-0024, `telemetry:write`.
 
 ## Context
 
@@ -258,6 +258,16 @@ claude.ai and ChatGPT connectors expect OAuth with PKCE and dynamic client regis
   or OAuth route reaches it. The 2026-11-04 line "`Stop` is unchanged and
   local" still holds for the Stop hook itself, which reads only its cache;
   the detached runs it starts post their reports.
+
+- 2026-11-29, telemetry. ADR-0024 adds `telemetry:write`, stored in
+  `bearer_token_grants`, which opens `POST /mcp/otlp/v1/{traces,logs,metrics}`
+  and nothing else. It joins `hooks:exec` in `NAMED_ONLY_SCOPES`
+  (`app/auth/scopes.ts`): the whole-case grant of V1-7 leaves it out, so a
+  connector that asks for `search:read` cannot write files into R2, and a
+  client holds it only by naming it. The consent page still says "One
+  approval covers the whole case" for that grant. `valise login` names it; a
+  console-minted bearer holds it when minted with it. A CLI sign-in made
+  before 2026-11-29 lacks it and gets 403 until `valise login` runs again.
 
 ## Consequences
 

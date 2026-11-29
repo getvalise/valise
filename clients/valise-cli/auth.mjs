@@ -7,9 +7,10 @@ import { readConfig, writeConfig } from "./config.mjs";
  * One OAuth sign-in per machine, the way an MCP client does it: register a
  * public client with a loopback redirect, send the person to the consent
  * page, catch the code on 127.0.0.1, exchange it with PKCE. The grant asks
- * for `search:read transcripts:write transcripts:read` and the consent page
- * grants exactly that (ADR-0022), so the refresh token on this machine can
- * send and read transcripts and nothing else.
+ * for `search:read transcripts:write transcripts:read telemetry:write` and
+ * the consent page grants exactly that (ADR-0022), so the refresh token on
+ * this machine can send and read transcripts, send OpenTelemetry (ADR-0024),
+ * and nothing else.
  */
 
 /**
@@ -23,7 +24,8 @@ export class SignInNeeded extends Error {
   }
 }
 
-export const CLI_SCOPES = "search:read transcripts:write transcripts:read";
+export const CLI_SCOPES =
+  "search:read transcripts:write transcripts:read telemetry:write";
 const CLIENT_NAME = "Valise CLI";
 
 export async function login({ origin, openBrowser = open } = {}) {

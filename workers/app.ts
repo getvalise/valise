@@ -25,6 +25,8 @@ import { meterJob } from "~/concepts/spend";
 import { consoleContext } from "~/console/context.server";
 import type { SearchConcept } from "~/db/schema";
 import { createSessionCookie, handleAuthorization } from "~/lib/auth.server";
+import { exportMcpSpans } from "~/otel/export";
+import { purgeRemovedMembers } from "~/otel/retention";
 import {
   assetVectorCandidates,
   maintainAssetVectors,
@@ -227,8 +229,19 @@ export default {
       return;
     }
     if (controller.cron === "* * * * *") {
-      if (new Date(controller.scheduledTime).getUTCMinutes() === 30)
-        backupCheck();
+      const minute = new Date(controller.scheduledTime).getUTCMinutes();
+      if (minute === 30) backupCheck();
+      // The previous UTC hour's MCP spans, as one OTLP file per member.
+      // ADR-0024.
+      if (minute === 5) {
+        ctx.waitUntil(
+          meterJob(env, "otel_export", (env) =>
+            exportMcpSpans(env, controller.scheduledTime - 3_600_000),
+          ).then((report) => {
+            console.log(JSON.stringify({ event: "otel_export", ...report }));
+          }),
+        );
+      }
       ctx.waitUntil(meterJob(env, "asset_processing", maintainAssetProcessing));
       // Nightly memory upkeep: one pass per due account a minute, until the
       // queue or today's limit is used, then due again at 02:00 UTC. ADR-0012.
@@ -296,6 +309,14 @@ export default {
         console.log(JSON.stringify({ event: "library_cleanup", ...report }));
       }),
     );
+    // A removed member's telemetry under otel/; the rest expires through
+    // the bucket's 90-day lifecycle rule. ADR-0024.
+    ctx.waitUntil(
+      meterJob(env, "otel_retention", purgeRemovedMembers).then((report) => {
+        if (report.members || report.errors.length)
+          console.log(JSON.stringify({ event: "otel_retention", ...report }));
+      }),
+    );
     // One tarball per GitHub repository and one download per skills.sh
     // skill, so the dialog and the list read a column, not the network.
     // Skills set to auto-update get the new version here.
@@ -319,6 +340,12 @@ async function devRoute(
   env: Env,
 ): Promise<Response> {
   switch (url.pathname) {
+    case "/__dev/otel-export": {
+      // The hourly span export for the hour holding `?at=` (Unix ms), so a
+      // local run can be read without waiting for minute 5.
+      const at = Number(url.searchParams.get("at") ?? Date.now());
+      return json(await exportMcpSpans(env, at));
+    }
     case "/__dev/seed":
       return json(await seed(env));
 

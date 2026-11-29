@@ -21,9 +21,11 @@ keeps working after the checkout or worktree is gone. Rerun it, then
 
 `valise login` registers an OAuth client with a loopback redirect, opens the
 consent page, catches the code on 127.0.0.1 and exchanges it with PKCE. It
-asks for `search:read transcripts:write transcripts:read`, and the consent
-page grants exactly that, so the refresh token on this machine can send and
-read transcripts and nothing else. Revoke it on Connections; the CLI then
+asks for `search:read transcripts:write transcripts:read telemetry:write`,
+and the consent page grants exactly that, so the refresh token on this
+machine can send and read transcripts, send OpenTelemetry, and nothing else.
+A sign-in made before `telemetry:write` existed is refused at `/mcp/otlp`
+with 403; `valise login` again. Revoke it on Connections; the CLI then
 asks you to sign in again.
 
 The sign-in is kept in `~/.config/valise/cli.json` (or `$XDG_CONFIG_HOME`,
@@ -124,3 +126,16 @@ Codex sessions go under this machine's device name. claude.ai and ChatGPT
 conversations go under `claude.ai` and `chatgpt.com`, so a later export from
 any machine adds to the same sessions. Only the branch you last saw is
 kept. A pasted file goes as a system turn named after the file.
+
+## OpenTelemetry
+
+`valise otel-env` prints the Claude Code settings that send this machine's
+OTel metrics and events to Valise at `/mcp/otlp`, as OTLP/HTTP JSON. Put the
+`env` block and `otelHeadersHelper` in `~/.claude/settings.json`; Claude Code
+runs `valise otel-headers` at startup and every 29 minutes for a fresh
+`Authorization` header. Prompts, assistant text and tool details stay
+redacted unless you set `OTEL_LOG_USER_PROMPTS` and its siblings yourself;
+the owner's decision is to leave them off, because a transcript and the
+signals share Claude Code's `session.id` (ADR-0024). Traces need
+`CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` and `OTEL_TRACES_EXPORTER=otlp`, so
+MCP calls carry the trace into Valise.

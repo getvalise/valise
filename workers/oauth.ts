@@ -15,6 +15,7 @@ import {
   isHooksPath,
 } from "./hooks";
 import { mcpHandler } from "./mcp";
+import { handleOtlp, OTLP_PREFIX } from "./otlp";
 import { handleTranscripts, TRANSCRIPTS_PATH } from "./transcripts";
 
 export { MCP_SCOPES, type McpScope } from "~/auth/scopes";
@@ -38,6 +39,7 @@ export function isOAuthProviderPath(pathname: string, env: OAuthEnv): boolean {
     pathname === new URL(env.MCP_RESOURCE_URL).pathname ||
     pathname === TRANSCRIPTS_PATH ||
     isHooksPath(pathname) ||
+    pathname.startsWith(`${OTLP_PREFIX}/`) ||
     pathname === "/authorize" ||
     pathname === "/token" ||
     pathname === "/register" ||
@@ -78,6 +80,7 @@ export function oauthOptions(
       TRANSCRIPTS_PATH,
       HOOKS_MANIFEST_PATH,
       HOOKS_RUNS_PATH,
+      OTLP_PREFIX,
     ],
     apiHandler: {
       fetch(request: Request, env: OAuthEnv, ctx: ExecutionContext) {
@@ -85,6 +88,8 @@ export function oauthOptions(
         if (pathname === TRANSCRIPTS_PATH)
           return handleTranscripts(request, env, ctx);
         if (isHooksPath(pathname)) return handleHooks(request, env, ctx);
+        if (pathname.startsWith(`${OTLP_PREFIX}/`))
+          return handleOtlp(request, env, ctx);
         return mcpHandler.fetch(request, env, ctx);
       },
     },
