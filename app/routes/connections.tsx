@@ -92,7 +92,7 @@ export default function Connections({ loaderData }: Route.ComponentProps) {
   };
   return (
     <ApplicationShell
-      lede="An OAuth client approved at the consent screen holds every scope. A bearer token holds only what you tick, which is how a script gets read-only access."
+      lede="An OAuth client holds what it asked for at the consent screen; a connector that asks only for search:read holds every scope except hooks:exec and telemetry:write. A bearer token holds only what you tick: read-only access for a script, or hooks:exec for a cloud VM's VALISE_TOKEN."
       title="Connections"
     >
       <Card className="editor connect">

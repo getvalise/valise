@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
@@ -72,6 +73,7 @@ async function fakeValise() {
     corrupt: false,
     reports: [] as Record<string, unknown>[],
     manifestCalls: 0,
+    refreshes: [] as Record<string, string>[],
   };
   const blobs = new Map<string, string>();
   const server = http.createServer((req, res) => {
@@ -114,6 +116,24 @@ async function fakeValise() {
       if (body === undefined) return json(404, {});
       res.writeHead(200);
       return res.end(body);
+    }
+    if (url.pathname === "/token" && req.method === "POST") {
+      // The OAuth refresh the Valise CLI makes for an expiring access token.
+      let raw = "";
+      req.on("data", (chunk) => {
+        raw += chunk;
+      });
+      req.on("end", () => {
+        state.refreshes.push(Object.fromEntries(new URLSearchParams(raw)));
+        json(200, {
+          access_token: "t",
+          refresh_token: "r2",
+          token_type: "bearer",
+          expires_in: 3600,
+          scope: "search:read transcripts:write transcripts:read hooks:exec",
+        });
+      });
+      return;
     }
     if (url.pathname === "/mcp/hooks/runs" && req.method === "POST") {
       let raw = "";
@@ -297,6 +317,122 @@ describe("sync", () => {
     await sync();
     valise.state.manifestStatus = 503;
     await sync();
+    expect(manifest().entries).toHaveLength(1);
+  });
+});
+
+describe("credentials", () => {
+  // ADR-0023, "Credentials on each kind of machine": without VALISE_TOKEN the
+  // runner asks the real Valise CLI on PATH for a token, so OAuth refresh
+  // lives in the CLI alone.
+  const CLI = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
+  const ALL = "search:read transcripts:write transcripts:read hooks:exec";
+
+  /** A signed-in CLI home and a PATH whose `valise` is the real CLI. */
+  function signedIn(auth: Record<string, unknown>) {
+    const home = path.join(cache, "..", "cli");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      path.join(home, "cli.json"),
+      JSON.stringify({
+        origin: valise.origin,
+        device: "laptop",
+        auth: {
+          client_id: "c",
+          refresh_token: "r",
+          access_token: "t",
+          expires_at: Date.now() + 3_600_000,
+          scope: ALL,
+          ...auth,
+        },
+      }),
+    );
+    const bin = path.join(cache, "..", "bin");
+    mkdirSync(bin, { recursive: true });
+    if (!existsSync(path.join(bin, "valise")))
+      symlinkSync(CLI, path.join(bin, "valise"));
+    return {
+      VALISE_TOKEN: undefined,
+      VALISE_ORIGIN: undefined,
+      VALISE_CLI: undefined,
+      VALISE_HOME: home,
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    };
+  }
+  const cliJson = () =>
+    JSON.parse(readFileSync(path.join(cache, "..", "cli", "cli.json"), "utf8"));
+
+  test("without VALISE_TOKEN, syncs with the token of the valise CLI on PATH", async () => {
+    valise.state.entries = [handoff()];
+    await node(RUNNER, ["sync"], "", signedIn({}));
+    expect(valise.state.manifestCalls).toBe(1);
+    expect(manifest()).toMatchObject({ origin: valise.origin });
+    expect(manifest().entries).toHaveLength(1);
+    expect(valise.state.refreshes).toEqual([]);
+  });
+
+  test("the CLI refreshes an expiring token first and keeps the new one", async () => {
+    valise.state.entries = [handoff()];
+    await node(
+      RUNNER,
+      ["sync"],
+      "",
+      signedIn({ access_token: "stale", expires_at: Date.now() }),
+    );
+    expect(valise.state.refreshes).toEqual([
+      expect.objectContaining({
+        grant_type: "refresh_token",
+        refresh_token: "r",
+      }),
+    ]);
+    expect(manifest().entries).toHaveLength(1);
+    expect(cliJson().auth).toMatchObject({
+      access_token: "t",
+      refresh_token: "r2",
+    });
+  });
+
+  test("a run reports under the CLI's device name", async () => {
+    valise.state.entries = [handoff()];
+    const cliEnv = signedIn({});
+    await node(RUNNER, ["sync"], "", cliEnv);
+    const result = await node(
+      RUNNER,
+      ["run", "handoff", VERSION, payloadFile({ cwd: repo, session_id: "s1" })],
+      "",
+      cliEnv,
+    );
+    expect(result.code).toBe(0);
+    expect(valise.state.reports).toEqual([
+      expect.objectContaining({
+        name: "handoff",
+        machine: "laptop",
+        outcome: "ok",
+      }),
+    ]);
+  });
+
+  test("a sign-in from before hooks:exec fetches nothing and says to log in again", async () => {
+    valise.state.entries = [handoff()];
+    await node(
+      RUNNER,
+      ["sync"],
+      "",
+      signedIn({ scope: "search:read transcripts:write transcripts:read" }),
+    );
+    expect(valise.state.manifestCalls).toBe(0);
+    expect(existsSync(path.join(cache, "manifest.json"))).toBe(false);
+    expect(runsLog()).toContain("valise login");
+  });
+
+  test("VALISE_TOKEN comes first, so a cloud VM needs no CLI", async () => {
+    valise.state.entries = [handoff()];
+    await node(RUNNER, ["sync"], "", {
+      ...signedIn({ access_token: "not-this-one" }),
+      VALISE_TOKEN: "t",
+      VALISE_ORIGIN: valise.origin,
+    });
+    expect(valise.state.manifestCalls).toBe(1);
     expect(manifest().entries).toHaveLength(1);
   });
 });
