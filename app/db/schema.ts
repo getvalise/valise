@@ -2468,6 +2468,11 @@ export const transcripts = sqliteTable(
     ),
     index("transcripts_user").on(table.userId, table.updatedAt),
     index("transcripts_project").on(table.project),
+    // Only sessions not yet moved to R2, so the minute move job reads its
+    // backlog, not the table, and nothing once the move is done.
+    index("transcripts_unmoved")
+      .on(table.updatedAt)
+      .where(sql`${table.logVersion} IS NULL`),
   ],
 );
 

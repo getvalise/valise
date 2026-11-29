@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9b3a9353-8623-4b08-9d51-5733018a83bb",
+  "id": "fa2ad4bd-9c68-4396-9958-0e982a543a8c",
   "prevId": "89c5fada-2ba0-4f37-9a17-b87d429ac33f",
   "tables": {
     "asset_drain_state": {
@@ -7976,6 +7976,14 @@
             "project"
           ],
           "isUnique": false
+        },
+        "transcripts_unmoved": {
+          "name": "transcripts_unmoved",
+          "columns": [
+            "updated_at"
+          ],
+          "isUnique": false,
+          "where": "\"transcripts\".\"log_version\" IS NULL"
         }
       },
       "foreignKeys": {},

@@ -514,4 +514,34 @@ describe("turns in R2", () => {
         ?.turnCount,
     ).toBe(4);
   });
+
+  it("finds sessions to move through the unmoved index, never the whole table", async () => {
+    const statements: string[] = [];
+    const db = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "prepare")
+          return (sql: string) => {
+            statements.push(sql);
+            return target.prepare(sql);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await moveTranscriptsToR2({ DB: db, BUNDLES: env.BUNDLES });
+    const reads = statements.filter((sql) =>
+      sql.includes("log_version IS NULL"),
+    );
+    expect(reads).toHaveLength(2);
+    for (const sql of reads) {
+      const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...(sql.includes("LIMIT ?") ? [20] : []))
+        .all<{ detail: string }>();
+      const details = results.map((row) => row.detail);
+      expect(
+        details.filter((d) => /\bSCAN transcripts\b(?! USING)/.test(d)),
+      ).toEqual([]);
+      expect(details.some((d) => d.includes("transcripts_unmoved"))).toBe(true);
+    }
+  });
 });
