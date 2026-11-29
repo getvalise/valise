@@ -177,14 +177,31 @@ describe("the brief's lines", () => {
     expect(all[1]).toContain("the other repo's handoff");
   });
 
-  it("cuts a long result and leaves out results older than the window", async () => {
-    const handoffText = `# Handoff\n\n${"Next: finish the approval page. ".repeat(40)}`;
-    await report("handoff", handoff.versionHash, { result: handoffText });
-    const [, line] = await briefHookRunLines(env.DB, USER, "valise", since());
-    const shown = line.slice("- handoff: ".length, line.lastIndexOf(" ("));
+  it("shows the newest result whole with its lines, cuts the others, and keeps to the window", async () => {
+    const upload = await approved("upload");
+    const longText = `uploaded ${"many turns, ".repeat(60)}`;
+    await report("upload", upload.versionHash, { ago: 600, result: longText });
+    const handoffNote = `> Written by haiku\n\n# Handoff\n\n${"Next: finish the approval page.\n".repeat(40)}`;
+    await report("handoff", handoff.versionHash, {
+      ago: 60,
+      result: handoffNote,
+    });
+    const lines = await briefHookRunLines(env.DB, USER, "valise", since());
+    expect(lines[1]).toMatch(
+      /^- handoff \(\d\d:\d\d UTC, session 1a2b3c4d, on dumky-mbp\):$/,
+    );
+    expect(lines.slice(2, 5)).toEqual([
+      "  > Written by haiku",
+      "",
+      "  # Handoff",
+    ]);
+    expect(
+      lines.filter((line) => line === "  Next: finish the approval page."),
+    ).toHaveLength(40);
+    const older = lines.find((line) => line.startsWith("- upload: ")) ?? "";
+    const shown = older.slice("- upload: ".length, older.lastIndexOf(" ("));
     expect(shown.length).toBe(BRIEF_RESULT_CHARS);
     expect(shown.endsWith("…")).toBe(true);
-    expect(shown).not.toContain("\n");
     await env.DB.prepare(
       "UPDATE hook_runs SET started_at = started_at - 2 * 86400",
     ).run();

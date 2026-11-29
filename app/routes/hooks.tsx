@@ -29,6 +29,10 @@ import {
   reviewHref,
 } from "~/features/hooks/runnables";
 import { RunsView } from "~/features/hooks/runs";
+import {
+  STANDARD_HANDOFF,
+  STANDARD_HANDOFF_NAME,
+} from "~/hooks/standard/entries";
 import { nowSeconds } from "~/r2/objects";
 import type { Route } from "./+types/hooks";
 
@@ -146,6 +150,15 @@ export async function action({ context, request }: Route.ActionArgs) {
   const actor = await requireConsoleActor(context, request);
   const form = await request.formData();
   const intent = form.get("intent");
+  if (intent === "propose-standard-handoff") {
+    // Proposing only: nothing runs until the owner approves it with a
+    // passkey on the review this redirects to (ADR-0023, 2026-11-30).
+    const proposed =
+      await actor.store.hooks.runnables.propose(STANDARD_HANDOFF);
+    if ("error" in proposed)
+      return data({ error: proposed.error }, { status: 400 });
+    return redirect(reviewHref(STANDARD_HANDOFF_NAME));
+  }
   if (intent === "reject" || intent === "revoke") {
     // Approving is not here: it needs a passkey, through /passkeys.
     const name = String(form.get("runnable") ?? "");
@@ -207,7 +220,12 @@ export default function Hooks({ loaderData }: Route.ComponentProps) {
     >
       {refused ? <p role="alert">{refused.error}</p> : null}
 
-      <RunnableList rows={runnables} />
+      <RunnableList
+        offerHandoff={
+          !runnables.some((row) => row.name === STANDARD_HANDOFF_NAME)
+        }
+        rows={runnables}
+      />
 
       {"error" in read ? (
         <Empty>
