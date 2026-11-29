@@ -162,6 +162,9 @@ export async function installReviewFixtures(baseURL) {
             source_session: "synthetic-memory-inbox",
             created_at: 1,
             updated_at: 1,
+            // Dated 1970 for stable snapshots; marked used so they stay in
+            // search past the ninety-day line (ADR-0025).
+            last_used_at: 9999999999,
           }),
         );
       const snapshots = await Promise.all(
@@ -234,6 +237,7 @@ export async function installReviewFixtures(baseURL) {
             source_session: null,
             created_at: 3,
             updated_at: 3,
+            last_used_at: 9999999999,
           }),
         );
       if (name === "subject")
