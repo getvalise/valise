@@ -3,6 +3,13 @@ import { docKey } from "~/search/project";
 import { type HitProvenance, readProvenance } from "~/search/provenance";
 import { search } from "~/search/query";
 import { vectorSnapshotStatement } from "~/search/vector-outbox";
+import {
+  CORE_TYPE,
+  CoreMemoryError,
+  checkCoreWrite,
+  coreUniqueError,
+  isCoreType,
+} from "./core-memory";
 import { foldSpellings } from "./drift";
 import { everyTagSql, type ListFilters, tagsParam } from "./list-filters";
 import {
@@ -85,6 +92,13 @@ export async function saveMemory(
   const tagsJson = JSON.stringify(input.tags);
   const project = input.project ?? null;
   const title = input.title ?? "";
+  const type = isCoreType(input.type) ? CORE_TYPE : input.type;
+  if (type === CORE_TYPE)
+    await checkCoreWrite(env.DB, provenance.userId, {
+      memoryId: null,
+      body: input.body,
+      project,
+    });
   const links = await memoryLinkStatements(
     env.DB,
     id,
@@ -102,7 +116,7 @@ export async function saveMemory(
     ).bind(
       id,
       provenance.userId,
-      input.type,
+      type,
       title || null,
       input.body,
       tagsJson,
@@ -124,6 +138,8 @@ export async function saveMemory(
     ),
     ...memoryProjectionStatements(env.DB, id, env),
   ]).catch((error: unknown) => {
+    const duplicate = type === CORE_TYPE && coreUniqueError(error, project);
+    if (duplicate) throw duplicate;
     if (
       error instanceof Error &&
       error.message.includes(
@@ -139,7 +155,7 @@ export async function saveMemory(
 
   return {
     id: docKey("memory", id),
-    type: input.type,
+    type,
     title,
     body: input.body,
     tags: input.tags,
@@ -435,18 +451,48 @@ export async function getMemory(
  * row and its search projection together. Snapshots and revision numbers are
  * selected inside the transaction so concurrent editors cannot snapshot stale
  * content or reuse a revision number. Only supplied fields are written.
+ *
+ * A write that leaves the memory a core (ADR-0025) is checked against the cap
+ * and the one-core-per-project rule first. With `expectedBody`, the edit
+ * applies only while the body is still that text when the batch runs, and is
+ * refused otherwise: a patch computed from a body someone has since changed
+ * must not overwrite the change.
  */
 export async function editMemory(
   env: { DB: D1Database; VALISE_VECTOR_NAMESPACE?: string },
   id: string,
-  edit: Partial<MemoryEdit>,
+  requested: Partial<MemoryEdit>,
   provenance: Provenance,
   relates: readonly MemoryRelation[] = [],
+  options: { expectedBody?: string } = {},
 ): Promise<ConsoleMemory | null> {
   const current = await getMemory(env.DB, provenance.userId, id);
   if (current === null) return null;
+  let edit: Partial<MemoryEdit> = isCoreType(requested.type)
+    ? { ...requested, type: CORE_TYPE }
+    : requested;
+  // An existing spelling of the same project or tag wins (drift hygiene).
   if (edit.project !== undefined || edit.tags !== undefined)
     edit = await foldSpellings(env.DB, provenance.userId, edit);
+  if (
+    options.expectedBody !== undefined &&
+    current.body !== options.expectedBody
+  )
+    throw staleCore();
+  const nextProject =
+    edit.project !== undefined ? edit.project : current.project;
+  const becomesCore = (edit.type ?? current.type) === CORE_TYPE;
+  if (
+    becomesCore &&
+    (edit.type !== undefined ||
+      edit.body !== undefined ||
+      edit.project !== undefined)
+  )
+    await checkCoreWrite(env.DB, provenance.userId, {
+      memoryId: id,
+      body: edit.body ?? current.body,
+      project: nextProject,
+    });
 
   const links = await memoryLinkStatements(env.DB, id, relates, provenance);
   const now = Math.floor(Date.now() / 1000);
@@ -468,6 +514,9 @@ export async function editMemory(
     values.push(JSON.stringify(edit.tags));
   }
   const statements: D1PreparedStatement[] = [];
+  const guard = options.expectedBody !== undefined ? " AND body = ?" : "";
+  const guarded =
+    options.expectedBody !== undefined ? [options.expectedBody] : [];
   if (assignments.length > 0) {
     statements.push(
       env.DB.prepare(
@@ -477,7 +526,7 @@ export async function editMemory(
         ) SELECT ?, memory_id,
           (SELECT COALESCE(MAX(revision), 0) + 1 FROM memory_revisions WHERE memory_id = ?),
           memory_type, title, body, tags_json, ?, ?, project, ?, ?
-          FROM memories WHERE memory_id = ? AND user_id = ? AND deleted_at IS NULL`,
+          FROM memories WHERE memory_id = ? AND user_id = ? AND deleted_at IS NULL${guard}`,
       ).bind(
         `mrv_${crypto.randomUUID()}`,
         id,
@@ -487,24 +536,39 @@ export async function editMemory(
         provenance.session,
         id,
         provenance.userId,
+        ...guarded,
       ),
       env.DB.prepare(`UPDATE memories SET ${assignments.join(", ")}, updated_at = ?
-      WHERE memory_id = ? AND user_id = ? AND deleted_at IS NULL`).bind(
+      WHERE memory_id = ? AND user_id = ? AND deleted_at IS NULL${guard}`).bind(
         ...values,
         now,
         id,
         provenance.userId,
+        ...guarded,
       ),
     );
   }
-  if (statements.length || links.length)
-    await memoryLinkBatch(env.DB, [
+  if (statements.length || links.length) {
+    const results = await memoryLinkBatch(env.DB, [
       vectorSnapshotStatement(env.DB, id),
       ...statements,
       ...links,
       ...memoryProjectionStatements(env.DB, id, env),
-    ]);
+    ]).catch((error: unknown) => {
+      throw (becomesCore && coreUniqueError(error, nextProject)) || error;
+    });
+    // The UPDATE is the third statement; a guarded one that matched nothing
+    // means the body changed after it was read.
+    if (guard && statements.length && results[2]?.meta.changes === 0)
+      throw staleCore();
+  }
   return getMemory(env.DB, provenance.userId, id);
+}
+
+function staleCore() {
+  return new CoreMemoryError(
+    "The memory changed after it was read; nothing was saved. Read it again with get_brief or fetch and redo the edit.",
+  );
 }
 
 /** One field at a time, which is all the console's inline editor ever sends. */

@@ -1,6 +1,7 @@
 import { data } from "react-router";
 import { editTarget } from "~/components/editable";
 import type { Attachment } from "~/concepts/attachments";
+import { CORE_TYPE, CoreMemoryError } from "~/concepts/core-memory";
 import { filtersFromRequest, listHref } from "~/concepts/list-filters";
 import { MemoryLinkError } from "~/concepts/memory-links";
 import { listMemorySubjects } from "~/concepts/memory-subjects";
@@ -76,10 +77,18 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const selected = opened
     ? await memoriesStore.get(opened.slice("memory:".length))
     : null;
+  const cores = await memoriesStore.cores(filters.project ?? null);
   return {
     filters,
     editing,
     opened,
+    // The project's core above its list, the global core above the unfiltered
+    // one (ADR-0025). `?core=edit` opens its editor, with scripting or not.
+    core: {
+      project: filters.project ?? null,
+      memory: filters.project ? cores.project : cores.global,
+      editing: params.get("core") === "edit",
+    },
     waiting: await waitingQuestions(actor.store),
     questions: await openOwnerQuestions(actor.store),
     links: opened
@@ -241,6 +250,62 @@ export async function action({ context, request }: Route.ActionArgs) {
       : afterSave(form, listHref("/memories", filters, { open: id }));
   }
 
+  if (form.get("intent") === "core-save") {
+    const project = String(form.get("project") ?? "").trim() || null;
+    const body = String(form.get("body") ?? "").trim();
+    const id = String(form.get("id") ?? "");
+    const editHref = listHref("/memories", filters, { core: "edit" });
+    if (!body)
+      return data(
+        {
+          coreError: "Write the core memory before saving it.",
+          coreDraft: body,
+        },
+        { status: 400 },
+      );
+    try {
+      if (id) {
+        const memory = await actor.store.memories.edit(
+          id.slice("memory:".length),
+          { body },
+          [],
+          { expectedBody: String(form.get("expected") ?? "") },
+        );
+        if (memory === null)
+          return data(
+            {
+              coreError:
+                "This core memory was archived meanwhile. Reload the page.",
+              coreDraft: body,
+            },
+            { status: 404 },
+          );
+      } else {
+        await actor.store.memories.save({
+          type: CORE_TYPE,
+          title: project ? `Core memory for ${project}` : "Global core memory",
+          body,
+          tags: ["core"],
+          ...(project && { project }),
+        });
+      }
+    } catch (error) {
+      if (error instanceof CoreMemoryError)
+        return data(
+          {
+            coreError: error.message.includes("changed after it was read")
+              ? "An agent changed this core memory after the page loaded; nothing was saved. Reload the page to see its text, then edit again."
+              : error.message,
+            coreDraft: body,
+            editHref,
+          },
+          { status: 409 },
+        );
+      throw error;
+    }
+    return afterSave(form, listHref("/memories", filters));
+  }
+
   if (form.get("intent") === "archive") {
     const archived = await actor.store.memories.archive(parseMemoryId(form));
     if (!archived)
@@ -284,10 +349,17 @@ export async function action({ context, request }: Route.ActionArgs) {
   }
 
   const edit = parseMemoryFieldEdit(form);
-  const memory = await actor.store.memories.edit(
-    edit.id.slice("memory:".length),
-    edit.patch,
-  );
+  const memory = await actor.store.memories
+    .edit(edit.id.slice("memory:".length), edit.patch)
+    .catch((error: unknown) => {
+      // A core memory's cap and one-per-project rule hold here too.
+      if (error instanceof CoreMemoryError)
+        throw new Response(error.message, {
+          status: 400,
+          statusText: "Core memory refused",
+        });
+      throw error;
+    });
   if (memory === null) throw new Response("Memory not found.", { status: 404 });
   return afterSave(form, listHref("/memories", filters, { open: edit.id }));
 }

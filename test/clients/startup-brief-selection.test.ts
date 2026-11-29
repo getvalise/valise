@@ -64,7 +64,21 @@ const empty: BriefRows = {
   claimed: page([]),
   blocked: page([]),
   completed: page([]),
+  cores: { project: null, global: null },
 };
+
+function core(project: string | null, text: string) {
+  return {
+    id: `memory:mem_core_${project ?? "global"}`,
+    title: "Core memory",
+    text,
+    project,
+    chars: text.length,
+    cap: project === null ? 2000 : 3000,
+    updated_at: NOW,
+    saved_by: "lane-1 · Claude Code",
+  };
+}
 
 const window = briefWindow({}, NOW);
 
@@ -305,5 +319,62 @@ describe("renderStartupBrief", () => {
     ).toBe(true);
     // The cut falls on a line boundary, never mid-line.
     expect(text.split("\n").at(-2)?.endsWith("…")).toBe(true);
+  });
+
+  it("puts the cores first and whole, and keeps them when the rest is cut", () => {
+    const projectCore = core(
+      "valise",
+      `${"Line about the project. ".repeat(100)}\nLast line.`,
+    );
+    const globalCore = core(null, "Owner prefers plain words.");
+    const many = (prefix: string) =>
+      page(
+        Array.from({ length: BRIEF_TODOS }, (_, index) =>
+          todo(`${prefix}${index}`, { title: "x".repeat(400) }),
+        ),
+        true,
+      );
+    const text = renderStartupBrief(
+      selectBrief(
+        {
+          ...empty,
+          cores: { project: projectCore, global: globalCore },
+          ready: many("r"),
+          claimed: many("c"),
+          blocked: many("b"),
+          completed: many("d"),
+        },
+        briefWindow({ project: "valise" }, NOW),
+      ),
+    );
+    expect(
+      text.startsWith("Core memory for valise (memory:mem_core_valise,"),
+    ).toBe(true);
+    expect(text).toContain(`${projectCore.text}\n`);
+    expect(text).toContain(
+      "Global core memory (memory:mem_core_global, 26 of 2000 characters",
+    );
+    expect(text.indexOf("Global core memory")).toBeLessThan(
+      text.indexOf("Recent work"),
+    );
+    expect(text.length).toBeLessThanOrEqual(MAX_STARTUP_BRIEF_LENGTH);
+  });
+
+  it("does not let the global core alone fill a project brief, so it falls back", () => {
+    const cores = {
+      project: null,
+      global: core(null, "Owner prefers plain words."),
+    };
+    expect(
+      renderStartupBrief(
+        selectBrief(
+          { ...empty, cores },
+          briefWindow({ project: "elsewhere" }, NOW),
+        ),
+      ),
+    ).toBe("");
+    expect(
+      renderStartupBrief(selectBrief({ ...empty, cores }, window)),
+    ).toContain("Owner prefers plain words.");
   });
 });

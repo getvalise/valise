@@ -15,4 +15,8 @@ export const MEMORY_TYPES = [
   ["preference", "how the user wants things done"],
   ["reference", "where a resource is and what it is good for"],
   ["episode", "what happened, when the path is worth retelling"],
+  [
+    "core",
+    "what every session in a project must know before it starts, one per project plus one global without a project, capped at 3,000 and 2,000 characters; change an existing one with edit_memory's patch",
+  ],
 ] as const;

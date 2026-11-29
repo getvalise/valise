@@ -14,6 +14,7 @@ import {
 } from "~/concepts/memories";
 import { MEMORY_TYPES } from "~/concepts/memory-types";
 import type { loader } from "~/console/memories.server";
+import { CoreMemoryBlock } from "~/features/memories/core";
 import { MemoryDetail } from "~/features/memories/detail";
 
 export function MemoryList({
@@ -83,6 +84,12 @@ export function MemoryList({
 
   return (
     <>
+      <CoreMemoryBlock
+        editing={loaderData.core.editing}
+        filters={filters}
+        memory={loaderData.core.memory}
+        project={loaderData.core.project}
+      />
       <ListControls>
         <ListToolbar
           filters={filters}

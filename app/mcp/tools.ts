@@ -6,6 +6,11 @@ import {
   parsePassageKey,
 } from "~/concepts/assets";
 import { withoutAuthorName } from "~/concepts/authors";
+import {
+  applyCorePatch,
+  CoreMemoryError,
+  isCoreType,
+} from "~/concepts/core-memory";
 import { routeReservedTags } from "~/concepts/facets";
 import {
   editHookConfig,
@@ -376,7 +381,7 @@ export async function createServer(
     {
       title: "Get bounded Valise orientation",
       description:
-        "Orient a new session without hooks or guessed search keywords: recent projects and rollup IDs, ready work, active claims, blockers, recent completions and changed memories. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
+        "Orient a new session without hooks or guessed search keywords: the project's core memory and the global one, which hold what every session should know first, then recent projects and rollup IDs, ready work, active claims, blockers, recent completions and changed memories. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
       inputSchema: getBriefInput,
       outputSchema: getBriefOutput,
     },
@@ -886,7 +891,8 @@ export async function createServer(
       } catch (error) {
         if (
           error instanceof MemoryLinkError ||
-          error instanceof MemorySubjectError
+          error instanceof MemorySubjectError ||
+          error instanceof CoreMemoryError
         )
           return toolError(error.message);
         throw error;
@@ -927,11 +933,36 @@ export async function createServer(
     {
       title: "Edit or link a memory",
       description:
-        "Change an existing memory's title, body, type, tags, or project, or link it to another memory with relates. Send only fields you are changing; project: null clears the project. Content edits keep the previous wording in history. A link-only call does not edit the claim. MCP links are model suggestions; supersedes hides the older memory from search only after a person confirms it in the console.",
+        "Change an existing memory's title, body, type, tags, or project, or link it to another memory with relates. Send only fields you are changing; project: null clears the project. Content edits keep the previous wording in history. A link-only call does not edit the claim. MCP links are model suggestions; supersedes hides the older memory from search only after a person confirms it in the console. A core memory (type core, which get_brief returns first) changes only through patch, never body; a result over its cap is refused, naming the lines to move into their own memories.",
       inputSchema: editMemoryInput,
       outputSchema: editMemoryOutput,
     },
-    async ({ id, relates, ...patch }) => {
+    async ({ id, relates, patch: spans, ...patch }) => {
+      // A core memory takes span edits, never a wholesale body (ADR-0025).
+      let expectedBody: string | undefined;
+      if (spans !== undefined || patch.body !== undefined) {
+        const current = await store.memories.get(id.slice("memory:".length));
+        if (!current) return toolError(`No active item exists for ${id}.`);
+        if (spans !== undefined) {
+          if (patch.body !== undefined)
+            return toolError("Send patch or body, not both.");
+          if (!isCoreType(current.type))
+            return toolError(
+              `patch changes a core memory only, and ${id} is a ${current.type}; send body to rewrite it.`,
+            );
+          try {
+            patch.body = applyCorePatch(current.body, spans);
+          } catch (error) {
+            if (error instanceof CoreMemoryError)
+              return toolError(error.message);
+            throw error;
+          }
+          expectedBody = current.body;
+        } else if (isCoreType(current.type))
+          return toolError(
+            `${id} is a core memory, which changes only through patch: span edits that replace one exact piece of text or append a line. Send patch instead of body.`,
+          );
+      }
       const routed = routeReservedTags(patch.tags ?? [], {
         project: patch.project ?? undefined,
         type: patch.type,
@@ -953,6 +984,7 @@ export async function createServer(
             ...(patch.tags !== undefined && { tags: routed.tags }),
           },
           relates,
+          { expectedBody },
         );
         if (!memory) return toolError(`No active item exists for ${id}.`);
         const document = await fetchMemory(
@@ -994,7 +1026,11 @@ export async function createServer(
           ...consoleUrl(caller, id),
         });
       } catch (error) {
-        if (error instanceof MemoryLinkError) return toolError(error.message);
+        if (
+          error instanceof MemoryLinkError ||
+          error instanceof CoreMemoryError
+        )
+          return toolError(error.message);
         throw error;
       }
     },

@@ -316,9 +316,35 @@ export const editMemoryInput = z
     tags: writeTags.optional(),
     project: z.string().trim().min(1).max(200).nullable().optional(),
     relates: memoryRelates.optional(),
+    patch: z
+      .array(
+        z.object({
+          old_text: z
+            .string()
+            .min(1)
+            .max(3000)
+            .optional()
+            .describe(
+              "Text that occurs exactly once in the memory as it stands, copied exactly. Omit to append new_text as a new line.",
+            ),
+          new_text: z
+            .string()
+            .max(3000)
+            .describe(
+              'What replaces old_text; "" removes it, a whole line with its line break.',
+            ),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional()
+      .describe(
+        "Core memories only: span edits applied in order, all or nothing. Use it instead of body.",
+      ),
   })
   .refine(
     (input) =>
+      (input.patch?.length ?? 0) > 0 ||
       input.title !== undefined ||
       input.body !== undefined ||
       input.type !== undefined ||
@@ -776,7 +802,24 @@ const briefTodoSection = z.looseObject({
   has_more: z.boolean(),
   items: z.array(briefTodo),
 });
+const coreMemoryRef = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  text: z.string(),
+  project: z.string().nullable(),
+  chars: z.number(),
+  cap: z.number(),
+  updated_at: z.number(),
+  saved_by: z.string(),
+});
 export const getBriefOutput = z.looseObject({
+  // Optional so a brief still matches the schema clients cached before it.
+  core: z
+    .looseObject({
+      project: coreMemoryRef.nullable(),
+      global: coreMemoryRef.nullable(),
+    })
+    .optional(),
   generated_at: z.number(),
   project: z.string().nullable(),
   note: z.string(),
