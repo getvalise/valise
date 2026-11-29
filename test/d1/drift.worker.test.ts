@@ -16,8 +16,10 @@ import {
   spellingKey,
   undoMerge,
 } from "~/concepts/drift";
+import { jobAlerts } from "~/concepts/job-health";
 import { saveMemory } from "~/concepts/memories";
 import { saveSource } from "~/concepts/sources";
+import { readProjectBrief, readStartupBrief } from "~/concepts/startup-brief";
 import { completeTodo, createTodo } from "~/concepts/todos";
 import { reindex } from "~/search/reindex";
 
@@ -562,5 +564,53 @@ describe("the nightly pass", () => {
         .bind(userId)
         .first(),
     ).toEqual({ failures: 0, expect_every: 86_400 });
+  });
+
+  it("says a failed night in get_brief and the console header until a good night", async () => {
+    await memory("valise", []);
+    await db.prepare("DROP TABLE drift_merge_items").run();
+    let report: Awaited<ReturnType<typeof nightlyDriftHygiene>>;
+    try {
+      await memory("Valise", []);
+      report = await nightlyDriftHygiene(env);
+    } finally {
+      await db
+        .prepare(
+          `CREATE TABLE drift_merge_items (
+            merge_id text NOT NULL, concept text NOT NULL, item_id text NOT NULL,
+            had_target integer DEFAULT 0 NOT NULL,
+            PRIMARY KEY(merge_id, concept, item_id),
+            FOREIGN KEY (merge_id) REFERENCES drift_merges(merge_id))`,
+        )
+        .run();
+    }
+    expect(report.failed).toBeGreaterThanOrEqual(1);
+    const seconds = Math.floor(Date.now() / 1000);
+    // get_brief's structured answer and the console header read jobAlerts.
+    const stopped = (await readProjectBrief(db, userId, {}, seconds))
+      .stopped_jobs;
+    expect(stopped).toEqual([
+      expect.objectContaining({
+        job: "drift_hygiene",
+        label: "Nightly project and tag clean-up",
+        scope: "account",
+        state: "failed",
+        failures: 1,
+        error: expect.stringMatching(/drift_merge_items/),
+      }),
+    ]);
+    expect(await jobAlerts(db, userId, { now: seconds })).toEqual(stopped);
+    // The hook's text brief leads with it.
+    expect(await readStartupBrief(db, userId)).toMatch(
+      /^Stopped unattended jobs[^\n]*\n- Nightly project and tag clean-up failed, last at [^\n]*drift_merge_items/,
+    );
+    // Another account's brief does not carry this account's stop.
+    expect(await jobAlerts(db, "someone-else", { now: seconds })).toEqual([]);
+
+    // A good night clears it.
+    expect((await nightlyDriftHygiene(env)).failed).toBe(0);
+    expect(
+      (await readProjectBrief(db, userId, {}, seconds + 1)).stopped_jobs,
+    ).toEqual([]);
   });
 });

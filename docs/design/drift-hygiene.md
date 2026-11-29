@@ -69,7 +69,12 @@ project field already does (`patchTodoContent`). ADR-0002 governs state
 transitions, and a fold changes none.
 
 A run is a `drift_runs` row: `running`, then `done` with its report or
-`failed` with the error. A stopped run is visible rather than silent.
+`failed` with the error. Each account's outcome also goes to `job_health`
+through `reportJob` (`app/concepts/job-health.ts`) as `drift_hygiene`,
+expected daily, and `workers/app.ts` runs the whole pass under `superviseJob`.
+A failed or missed night is then listed in that account's `get_brief`
+(`stopped_jobs`, "Nightly project and tag clean-up failed …") and in the console
+header until a night succeeds (`test/d1/drift.worker.test.ts`).
 
 ## Undo
 
@@ -127,7 +132,7 @@ sees the folded spelling.
 | Disclosed secondary details | "Similar, left alone (n)": the candidates the last pass saw and did not touch, with their counts and why. |
 | Failure states | No run yet: "No nightly pass has run yet. It runs at 04:00 UTC." A failed run: the status line in the destructive colour, as an alert, with the recorded error, stating the merges below still stand. A run that never finished reads as started and not finished. A question already answered, or whose to-do was closed elsewhere: 409 and the row says so. An undo of a merge that no longer exists: 404 in the row. A failed open-question count draws no count beside Tidy rather than failing the page. |
 | Loading budget | One batch of two reads (merges, bounded at 100, by a `(user_id, created_at)` index; the last run by `(user_id, started_at)`), one read of open questions joined to their to-dos, and on every Memories page one count of open `memory-question` to-dos for the number beside Tidy. No loading state of its own. |
-| Evidence boundary | The page shows each merge's spellings, reason and row count, not the rows; the spelling is the evidence. A merge that touched no row is not listed. It does not show transcripts' projects, which come from a session's directory and are not hand-written. The run's failure shows here; the brief and console-header channel for stopped unattended jobs is `todo:tdo_3d65d18c-34b1-4c42-a0c6-d6dfed7ff8b1`. |
+| Evidence boundary | The page shows each merge's spellings, reason and row count, not the rows; the spelling is the evidence. A merge that touched no row is not listed. It does not show transcripts' projects, which come from a session's directory and are not hand-written. The run's failure shows here, and in `get_brief` and the console header through `job_health`. |
 
 Walkthrough evidence: `test/ui/memory-tidy.spec.ts` at 1280 and 390 wide, with
 scripting on and off, over a seeded night of 40 merges and three questions.
