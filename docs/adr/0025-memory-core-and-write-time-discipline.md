@@ -297,6 +297,74 @@ spends up to 5,000 of its 7,800 characters on the cores, so to-dos and
 memories past them are cut sooner. `save_memory` refusals are a new failure an
 agent sees on a write it expected to succeed.
 
+## Amendment, 2026-11-29: promotion as built
+
+`todo:tdo_0332e690-8356-46ab-b8b1-21e4d8867eb4`. The job is
+`app/concepts/memory-promotion.ts`, on the nightly cron. It makes no model
+call: the proposed line is the memory's own title, the claim in one sentence,
+so the job writes no new claim, and the agent that edits the document words
+it.
+
+A candidate is one of:
+
+- Recall: a memory fetched by at least 3 distinct sessions other than the one
+  that saved it, read from `mcp_calls` (`tool = 'fetch'`, `target_id`, the
+  log's 30 days). When the usage record of
+  `todo:tdo_e79de70e-2dd0-4ba8-8cc1-cf36c8d56afe` lands, recall reads it
+  instead.
+- Repetition: two or more live memories saved by different sessions whose
+  titles share at least 0.3 of their content words (Jaccard over lowercased
+  words longer than two letters, stop words dropped, plurals folded; a title
+  needs 3 such words). Pairs come from shared words, never every pair, and a
+  word in more than 40 titles is not a key, so the cost follows the words.
+
+Excluded: core memories, the retired upkeep's memories, memories already out
+of search, and any memory proposed before in any state. Candidates rank by the
+distinct sessions that fetched or saved them, then fetches.
+
+On production on 2026-11-29, 8 memories met recall (the most fetched one, 4
+sessions) and title overlap of 0.3 or more across sessions found 4 pairs, 3
+of them true repeats: `--delete-branch` closing stacked PRs, `gh pr merge`
+refused to workflow subagents, and the local MotherDuck token's scope. Title
+overlap is deliberately strict; embeddings would find rewordings it misses,
+and are not used until a missed repeat is seen.
+
+Each account is proposed to at most once every 7 days (an hour's slack),
+read from `promotion_runs` rows with `proposing = 1`: at most 3 new
+proposals, and none while 3 to-dos tagged `memory-promotion` are open. A
+proposal is a to-do in the memory's project, or in none when its memories
+span projects, written as `valise:memory-promotion` and tagged
+`memory-promotion`. Its body is four short paragraphs: where the line would
+go, the line (cut at 300 characters), the evidence counts with at most five
+memory ids, and how to accept.
+`memory_promotions` holds one row per proposal and memory.
+
+Every night the job reads each proposal's to-do. Done with a completion
+summary starting with "Promoted" accepts: the memories leave search and the
+brief through `unpublishedMemorySql`, exactly as a superseded one does, and
+`fetch` returns `metadata.promoted_into` with the to-do and that summary,
+which names the document and PR. Done any other way declines; the memory
+stays. A proposal open 14 days and not claimed is completed by the job saying
+nothing changes. A memory is proposed once, ever. Reopening the to-do is the
+undo: the next night puts the memories back in search and gives the proposal
+another 14 days. Each state change pairs with the memories' projection
+statements in one batch (ADR-0001).
+
+A proposal is not a question to the owner and does not count toward the
+three open `memory-question` to-dos: any agent can claim it, edit the
+document in a pull request and complete it. Proposals have their own cap of
+three open.
+
+| Contract | Promotion proposals |
+| --- | --- |
+| User job | Move a claim agents keep needing out of search and into the instructions they read every session, without writing it again. |
+| Default populated view | The to-do in `/todos` and `list_ready` for its project: "Promote into agent instructions: <memory title>", its body naming the target document, the line and the evidence. No new console screen. |
+| Primary action | Claim it, add the line to the named document in a pull request, complete it with "Promoted into <document> in <PR>". |
+| Disclosed secondary details | The memory ids in the body and refs; `fetch` on each shows the memory and, once accepted, `promoted_into`. |
+| Failure states | Already covered or wrong: complete it saying so; nothing changes and it is never proposed again. Nobody takes it: closed after 14 days, nothing changes. Wrong acceptance: reopen the to-do. A failed run is a `failed` row in `promotion_runs` with its error and stops only that account's pass; the nightly job then fails as a whole, so `memory_promotion` shows as stopped in `get_brief` and the console header. |
+| Loading budget | One read of the account's live memory titles (at most 5,000), one grouped read of 30 days of fetch calls, at most 3 to-dos created. No model call. |
+| Evidence boundary | D1 tests for both signals, the weekly clock, the open cap, exclusions, accept, decline, expiry and reopen; an MCP test that `fetch` names the document and `search` drops both memories. Whether promoted lines reduce owner corrections is measured against the baseline above, not tested. |
+
 ## Open questions
 
 - Pinning a whole memory rather than copying its claim into a core. Forced
@@ -307,6 +375,10 @@ agent sees on a write it expected to succeed.
   or Codex session that saves into a project and never reads its core. Kept
   open by: the core is an ordinary memory, so `search` returns it, and the
   server instructions can name it.
+- Marking a promoted memory in the console's memory pane. Forced by: a person
+  finding a memory in the console list and not seeing that it left search.
+  Kept open by: `fetch` names the document, and the proposal to-do records
+  it.
 
 ## Amendment, 2026-11-29: what the baseline measured, and the core as built
 
@@ -326,4 +398,3 @@ above the unfiltered `/memories` list and a project's above
 scripting. The partial unique index is migration `0072_memory_core.sql`;
 drizzle-kit quotes an index expression as a column name, so its SQL is
 written by hand.
-
