@@ -69,6 +69,32 @@ export async function launchExtension(dir: string) {
   }
 
   /**
+   * The tab target Chrome lists for `tab`, the only kind
+   * `Extensions.triggerAction` takes. A tab whose navigation failed is listed
+   * with url "" until its error page commits, then under `url` or
+   * chrome-error://, and `goto` rejects before that, so one read of the list
+   * matched nothing under load.
+   */
+  async function tabTarget(tab: Page, url: string) {
+    let found: string | undefined;
+    await expect
+      .poll(
+        async () => {
+          const { targetInfos } = await cdp.send("Target.getTargets", {
+            filter: [{ type: "tab" }],
+          });
+          found = targetInfos.find(
+            (info) => info.url === url || info.url === tab.url(),
+          )?.targetId;
+          return found;
+        },
+        { message: `a tab target listed as ${url}` },
+      )
+      .toBeDefined();
+    return found as string;
+  }
+
+  /**
    * Click the toolbar action over `tab` and return the popup page. `url` is
    * the tab's address as Chrome lists it, for an error page Playwright
    * reports as chrome-error://.
@@ -80,20 +106,9 @@ export async function launchExtension(dir: string) {
     // up. Closing only disconnects; the browser and its pages stay.
     await attached?.close();
     await tab.bringToFront();
-    const { targetInfos } = await cdp.send("Target.getTargets", {
-      filter: [{ type: "tab" }],
-    });
-    // An error page is listed under either its URL or chrome-error://.
-    const target = targetInfos.find(
-      (info) => info.url === url || info.url === tab.url(),
-    );
-    if (!target)
-      throw new Error(
-        `No tab target for ${url} in ${JSON.stringify(targetInfos.map((i) => i.url))}`,
-      );
     await cdp.send("Extensions.triggerAction", {
       id,
-      targetId: target.targetId,
+      targetId: await tabTarget(tab, url),
     });
     // Chrome changes the action target from other to page after creation;
     // a fresh CDP attachment discovers it after that transition.
@@ -113,6 +128,23 @@ export async function launchExtension(dir: string) {
       .contexts()[0]
       .pages()
       .find((page) => page.url().endsWith("/popup.html"))!;
+    // Chrome starts the popup's page late under load: on 2026-11-29, at a
+    // load of 100 to 235, its first script ran 22 to 87 s after the click
+    // (under 1.3 s unloaded), and start()'s storage, tabs and permissions
+    // calls then answered in milliseconds. So wait for the document within
+    // the test's own budget, and give start() alone the window below.
+    // A function, not a string: the extension's CSP refuses string eval.
+    await expect
+      .poll(
+        () =>
+          popup.evaluate(
+            () =>
+              (globalThis as unknown as { document: { readyState: string } })
+                .document.readyState,
+          ),
+        { timeout: 0 },
+      )
+      .not.toBe("loading");
     // The popup has started once it is ready to save, asks to sign in, or
     // shows an error. Under the same load that took up to 15 s after
     // attaching, so callers' 5 s assertions raced it.
