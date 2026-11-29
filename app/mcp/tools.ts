@@ -1473,7 +1473,10 @@ async function fetchMemory(
 ): Promise<FetchedDocument | null> {
   const memory = await store.memories.get(memoryId);
   if (memory === null) return null;
-  const files = await store.memories.attachments([memoryId]);
+  const [files, promoted] = await Promise.all([
+    store.memories.attachments([memoryId]),
+    store.memories.promotedInto(memoryId),
+  ]);
   return {
     id,
     title: memory.title,
@@ -1501,6 +1504,17 @@ async function fetchMemory(
           asserted_by,
         }),
       ),
+      // Out of search because it moved into a document: the proposal's
+      // to-do and the summary naming where. Present only when accepted.
+      ...(promoted
+        ? {
+            promoted_into: {
+              todo: promoted.todo,
+              document: promoted.document,
+              at: promoted.at,
+            },
+          }
+        : {}),
     },
   };
 }

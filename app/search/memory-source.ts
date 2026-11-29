@@ -23,9 +23,22 @@ export function demotedMemorySql(alias: string): string {
     AND EXISTS (SELECT 1 FROM json_each(${alias}.tags_json) WHERE value = 'rollup'))`;
 }
 
-/** Live but kept out of search: superseded or demoted. Fetch still reads it. */
+/**
+ * Moved into a document an agent obeys: a promotion proposal for it was
+ * accepted (ADR-0025). Reopening the proposal's to-do puts it back.
+ */
+export function promotedMemorySql(alias: string): string {
+  return `EXISTS (SELECT 1 FROM memory_promotions p
+    WHERE p.memory_id = ${alias}.memory_id AND p.state = 'accepted')`;
+}
+
+/**
+ * Live but kept out of search: superseded, demoted or promoted. Fetch still
+ * reads it.
+ */
 export function unpublishedMemorySql(alias: string): string {
-  return `(${supersededMemorySql(alias)} OR ${demotedMemorySql(alias)})`;
+  return `(${supersededMemorySql(alias)} OR ${demotedMemorySql(alias)}
+    OR ${promotedMemorySql(alias)})`;
 }
 
 export const memoryAffectedSql = `m.memory_id = ? OR m.memory_id IN (

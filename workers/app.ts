@@ -20,6 +20,7 @@ import { nightlyDriftHygiene } from "~/concepts/drift";
 import { HOOK_FILE_PATH, serveHookFile } from "~/concepts/hook-manifest";
 import { superviseJob } from "~/concepts/job-health";
 import { cleanupLibrary } from "~/concepts/library";
+import { nightlyPromotion, runPromotion } from "~/concepts/memory-promotion";
 import { checkAllUpstream } from "~/concepts/skills-upstream";
 import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import { meterJob } from "~/concepts/spend";
@@ -365,6 +366,13 @@ export default {
         },
       ),
     );
+    // Settles memory promotion proposals every night and files new ones once
+    // a week per account. No model call. ADR-0025.
+    ctx.waitUntil(
+      job("memory_promotion", nightlyPromotion, DAY).then((report) => {
+        console.log(JSON.stringify({ event: "memory_promotion", ...report }));
+      }),
+    );
     // One tarball per GitHub repository and one download per skills.sh
     // skill, so the dialog and the list read a column, not the network.
     // Skills set to auto-update get the new version here.
@@ -417,6 +425,14 @@ async function devRoute(
         return json(await drainVectors(env));
       return json(
         await backfillVectors(env, url.searchParams.get("after") ?? ""),
+      );
+    }
+
+    case "/__dev/promotion": {
+      // One account's promotion pass now, as the nightly cron would run it.
+      if (request.method !== "POST") return json({ error: "POST only" }, 405);
+      return json(
+        await runPromotion(env, url.searchParams.get("user") ?? "local"),
       );
     }
 

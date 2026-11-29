@@ -36,6 +36,7 @@ import {
   listMemoryLinkTargets,
   type MemoryRelation,
 } from "~/concepts/memory-links";
+import { promotedInto } from "~/concepts/memory-promotion";
 import { type MemoryQuery, queryMemories } from "~/concepts/memory-query";
 import { readOnboarding, setOnboardingDismissed } from "~/concepts/onboarding";
 import type { ListWindow } from "~/concepts/pagination";
@@ -319,6 +320,8 @@ function memoryStore(
       vectorDeferral: (id: string) => vectorDeferral(data, userId, id),
       links: (id: string, includeRemoved = false) =>
         listMemoryLinks(db, userId, id, includeRemoved),
+      /** The document an accepted promotion moved it into, or null. ADR-0025. */
+      promotedInto: (id: string) => promotedInto(db, userId, id),
       linkTargets: (
         id: string,
         options?: { query?: string; offset?: number },

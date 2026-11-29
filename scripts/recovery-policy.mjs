@@ -32,6 +32,10 @@ export const TABLES = [
   "todo_relation_fences",
   "todo_updates",
   "todo_comments",
+  // Promotion proposals name a memory and a to-do, so they load after both.
+  // The run log is the weekly clock; without it a restore proposes early.
+  "memory_promotions",
+  "promotion_runs",
   "objects",
   "assets",
   "asset_folders",

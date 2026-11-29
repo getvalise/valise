@@ -533,6 +533,63 @@ export const memoryReviewBudgets = sqliteTable(
 );
 
 /**
+ * A proposal to move a recurring memory into a document an agent obeys:
+ * AGENTS.md or CLAUDE.md in a repository, or a Valise skill (ADR-0025,
+ * "Promotion into documents"). One row per proposal and memory; the proposal
+ * itself is the to-do `todo_id`, which is where an agent accepts it. While
+ * `state` is `accepted` the memory is out of search and the brief, and
+ * `document` holds the completion summary that names where it went. A memory
+ * with any row is never proposed again.
+ */
+export const memoryPromotions = sqliteTable(
+  "memory_promotions",
+  {
+    proposalId: text("proposal_id").notNull(),
+    memoryId: text("memory_id")
+      .notNull()
+      .references(() => memories.memoryId),
+    userId: text("user_id").notNull(),
+    /** The proposal's to-do, without the `todo:` prefix. */
+    todoId: text("todo_id").notNull(),
+    /** What made it a candidate: `recall`, `repeat` or both, comma-separated. */
+    signal: text("signal").notNull(),
+    state: text("state", {
+      enum: ["open", "accepted", "declined", "expired"],
+    })
+      .notNull()
+      .default("open"),
+    /** The accepting completion summary: which document, which PR. */
+    document: text("document"),
+    createdAt: integer("created_at").notNull(),
+    /** Open past this, the job completes the to-do and nothing changes. */
+    expiresAt: integer("expires_at").notNull(),
+    settledAt: integer("settled_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.proposalId, t.memoryId] }),
+    index("memory_promotions_memory").on(t.memoryId, t.state),
+    index("memory_promotions_user").on(t.userId, t.state, t.createdAt),
+  ],
+);
+
+/** One nightly pass per account: settles proposals, and proposes once a week. */
+export const promotionRuns = sqliteTable(
+  "promotion_runs",
+  {
+    runId: text("run_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    /** 1 when this pass looked for new proposals; the weekly clock reads it. */
+    proposing: integer("proposing").notNull().default(0),
+    state: text("state", { enum: ["running", "done", "failed"] }).notNull(),
+    startedAt: integer("started_at").notNull(),
+    finishedAt: integer("finished_at"),
+    reportJson: text("report_json"),
+    error: text("error"),
+  },
+  (t) => [index("promotion_runs_user").on(t.userId, t.proposing, t.startedAt)],
+);
+
+/**
  * One lesson line per memory revision: the memory's transferable lesson with
  * project nouns, paths, products and people removed (J-E in
  * docs/design/memory-consolidation.md, ADR-0012 amendment of 2026-11-08).
