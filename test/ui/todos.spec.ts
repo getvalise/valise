@@ -597,8 +597,12 @@ test("a to-do id in a body is a card with the to-do's title and state (P7)", asy
   await expect(pane).not.toContainText("todo:tdo_");
 
   // One line high, inside the paragraph, and a link to the to-do it names.
-  const box = (await spikeCard.boundingBox())!;
-  expect(box.height).toBeLessThanOrEqual(24);
+  // A single boundingBox() read is not an assertion: it answers null for a
+  // card with no box at that instant, which a full verify's load caught.
+  await expect(spikeCard).toBeVisible();
+  await expect
+    .poll(async () => (await spikeCard.boundingBox())?.height)
+    .toBeLessThanOrEqual(24);
   await spikeCard.click();
   await expect(page).toHaveURL(
     new RegExp(`open=${encodeURIComponent(String(spike.id))}`),

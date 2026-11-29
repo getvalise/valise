@@ -215,13 +215,18 @@ test("rates in the pane with the reader's stars, shows it on the row, and the sa
   }
   await stars.getByRole("button", { name: "Rate 2 of 3 stars" }).click();
   await expect(stars).toContainText("Rated 2 of 3");
+  // The pane paints the stars on the click, before the POST lands (P11). The
+  // row's stars come from the loader the action revalidates, so they are the
+  // write acknowledged; a reload before them races the POST.
+  const rowStars = row
+    .locator(".library-byline")
+    .getByRole("img", { name: /^Rated / });
+  await expect(rowStars).toHaveAccessibleName("Rated 2 of 3");
   await page.reload();
   await expect(open.getByRole("form", { name: "Your rating" })).toContainText(
     "Rated 2 of 3",
   );
-  await expect(
-    row.locator(".library-byline").getByRole("img", { name: "Rated 2 of 3" }),
-  ).toBeVisible();
+  await expect(rowStars).toHaveAccessibleName("Rated 2 of 3");
   await page.screenshot({
     path: testInfo.outputPath("pane-rating.png"),
   });
@@ -239,10 +244,12 @@ test("rates in the pane with the reader's stars, shows it on the row, and the sa
   await expect(open.getByRole("form", { name: "Your rating" })).toContainText(
     "Not rated",
   );
+  await expect(rowStars).toHaveCount(0);
   await page.reload();
-  await expect(
-    row.locator(".library-byline").getByRole("img", { name: /^Rated / }),
-  ).toHaveCount(0);
+  await expect(open.getByRole("form", { name: "Your rating" })).toContainText(
+    "Not rated",
+  );
+  await expect(rowStars).toHaveCount(0);
 });
 
 for (const width of [1280, 390])
