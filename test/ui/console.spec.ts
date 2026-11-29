@@ -1595,7 +1595,11 @@ test("answers an agent's question from the comment box, without claiming", async
   await expandRow(card);
   const box = card.getByRole("textbox", { name: `Comment on ${title}` });
   await box.fill("On main, merged this morning.");
-  await submit(page, card.getByRole("button", { name: "Comment" }), "/todos");
+  await submit(
+    page,
+    card.getByRole("button", { name: "Comment", exact: true }),
+    "/todos",
+  );
   await expect(box).toHaveValue("");
 
   // Order inside one second is not defined (timestamps are whole seconds);
@@ -1750,7 +1754,7 @@ test("shows claims, progress, blocks and comments as one history, with when each
   await box.fill("Yes, instr() has no limit.");
   await submit(
     page,
-    cardFor(page, id).getByRole("button", { name: "Comment" }),
+    cardFor(page, id).getByRole("button", { name: "Comment", exact: true }),
     "/todos",
   );
   await expect(entries).toHaveCount(5);
@@ -2066,7 +2070,11 @@ test("attaches files dropped on a to-do, and shows dropped images inline in the 
     dropFiles(box, [{ name: "again.png", type: "image/png", base64: PIXEL }]),
   );
   await expect(box).toHaveValue(/!\[again\.png\]\(\/files\/[^)]+\)/);
-  await submit(page, dialog.getByRole("button", { name: "Comment" }), "/todos");
+  await submit(
+    page,
+    dialog.getByRole("button", { name: "Comment", exact: true }),
+    "/todos",
+  );
   await expect(
     dialog
       .getByRole("region", { name: "History" })

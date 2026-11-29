@@ -125,6 +125,8 @@ for (const javaScriptEnabled of [true, false])
       .getByRole("button", { name: `Reopen: Copy the shard ${marker}` })
       .click();
     await expect(failedRow.locator(":scope > .todo-ended")).toHaveCount(0);
+    // With scripting the post rides a fetcher; leaving first can abort it.
+    await page.waitForLoadState("networkidle");
     await goto(list);
     await expect(failedRow).toBeVisible();
     await expect(failedRow.locator(":scope > .todo-tags .pill")).toHaveCount(0);
