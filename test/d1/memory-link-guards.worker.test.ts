@@ -35,7 +35,7 @@ const memoryRow = (id: string, deletedAt: number | null = null) =>
   db
     .prepare(`INSERT INTO memories (memory_id, memory_type, title, body, tags_json,
     source_agent, source_client, created_at, updated_at, deleted_at)
-    VALUES (?, 'fact', ?, 'restored claim', '[]', 'backup', 'mcp', 1, 1, ?)`)
+    VALUES (?, 'fact', ?, 'restored claim', '[]', 'backup', 'mcp', unixepoch(), unixepoch(), ?)`)
     .bind(id, id, deletedAt);
 const linkRow = (from: string, to: string, removedAt: number | null = null) =>
   db

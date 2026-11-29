@@ -398,3 +398,45 @@ above the unfiltered `/memories` list and a project's above
 scripting. The partial unique index is migration `0072_memory_core.sql`;
 drizzle-kit quotes an index expression as a column name, so its SQL is
 written by hand.
+
+## Amendment, 2026-11-29: write-time discipline as built
+
+`todo:tdo_e79de70e-2dd0-4ba8-8cc1-cf36c8d56afe` shipped the section above
+with these mechanisms.
+
+Provenance is the column `memories.provenance` (migration 0076, additive):
+`owner`, `inference` or `external`, set by `save_memory` and defaulting to
+`inference`. Rows saved before it are NULL. A memory an agent's link cannot
+replace without a person is one whose provenance is `owner`, one of type
+`core`, or a NULL-provenance `decision`, since that type has always meant a
+rule a person chose. A successor saved as `owner` does replace it.
+`ownerStatedMemorySql` and `supersededMemorySql` in
+`app/search/memory-source.ts` hold the rule, and the console labels each
+agent link "in effect" or "waits for your confirmation". On 2026-11-29
+production held one unconfirmed agent `supersedes` link and none confirmed.
+
+A use is a successful MCP `fetch` of the memory or an edit of it. The nightly
+`memory_use` job (`app/search/memory-use.ts`) carries each memory's newest
+fetch from `mcp_calls` onto `memories.last_used_at`, then reprojects every
+memory whose search row disagrees with whether it is published, in both
+directions. The fetch itself writes nothing, so a read never writes to
+`memories` (ADR-0006), and a fetched memory returns to search the next night.
+The first run reads the call log's thirty days. Unused is
+`MAX(updated_at, last_used_at)` older than 90 days; the brief reads it
+against its own clock. The oldest live memory was saved on 2026-10-15, so
+none leaves before 2027-01-13.
+
+The gate (`app/concepts/memory-gate.ts`) is deterministic and has no model.
+A status snapshot is a type such as `status` or `handoff`, or a title with
+progress phrasing: "as of" a date or today, in progress, next steps, where
+something stands, uncommitted or unmerged, a PR that is open or merged, a
+session summary. A restatement is a live memory with the same normalized
+title, a title sharing at least 90% of five or more words, or the same body
+of at least 80 characters, unless the save supersedes it. Generic advice is a
+title shaped as advice (always, never, prefer, use, avoid) in a memory that
+is not a `preference`, `decision` or `core` and holds no anchor: no digit,
+code, path, URL, id, dotted or camelCase name, acronym or capitalized name
+in mid-sentence. Run over the 191 memories agents saved in the 30 days to
+2026-11-29, it refused 7: 5 status snapshots and 2 copies of one test
+fixture, and no generic advice. Core memories skip the gate; the cap is
+theirs.

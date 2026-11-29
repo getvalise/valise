@@ -3718,10 +3718,12 @@ test("filters by a project from its chip on to-dos, memories and the modal", asy
   const todoId = made.result.structuredContent.id as string;
   await mcp(request, "create_todo", { title, project: `other${run}` });
   for (const each of [project, `other${run}`]) {
+    // Distinct titles: the same claim in two projects is refused as a
+    // restatement (ADR-0025). Both still match the title query.
     await mcp(request, "save_memory", {
       type: "fact",
-      title,
-      body: "A memory for the project chip filter case.",
+      title: `${title} in ${each}`,
+      body: `A memory for the project chip filter case in ${each}.`,
       tags: ["ui"],
       project: each,
     });
@@ -4585,7 +4587,7 @@ test("asks no confirmation for a link that is not a supersession", async ({
   const links = page.getByRole("region", { name: "Memory links" });
   await expect(links.locator(".log > li")).toContainText("related · ");
   await expect(links.locator(".log > li")).toContainText("added by an agent");
-  await expect(links).not.toContainText("model suggestion");
+  await expect(links).not.toContainText("in effect");
   await expect(links.getByRole("button", { name: "Confirm link" })).toHaveCount(
     0,
   );
@@ -4692,11 +4694,12 @@ for (const scripting of [true, false]) {
     const results = async () =>
       (await mcp(request, "search", { query: marker })).result.structuredContent
         .results as { id: string }[];
-    expect((await results()).map((hit) => hit.id)).toContain(old);
+    // The agent's replacement takes effect at once; confirming keeps it.
+    expect((await results()).map((hit) => hit.id)).not.toContain(old);
     await signIn(page, "/todos", scripting);
     await page.goto(`/memories?open=${encodeURIComponent(fresh)}`);
     const links = page.getByRole("region", { name: "Memory links" });
-    await expect(links).toContainText("model suggestion");
+    await expect(links).toContainText("added by an agent, in effect");
     await links.getByRole("button", { name: "Confirm link" }).click();
     await expect(
       links.getByRole("button", { name: "Confirm link" }),

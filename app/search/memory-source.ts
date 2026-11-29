@@ -1,12 +1,42 @@
 import { MAX_BODY_BYTES } from "~/search/project";
 
-/** Only live, confirmed replacements from a live successor unpublish a claim. */
+/**
+ * A memory only a person or the owner's own word may replace: one saved as
+ * owner-stated, a core memory, or a `decision` saved before provenance was
+ * recorded, since that type has always meant a rule a person chose. ADR-0025.
+ */
+export function ownerStatedMemorySql(alias: string): string {
+  return `(${alias}.provenance = 'owner' OR lower(${alias}.memory_type) = 'core'
+    OR (${alias}.provenance IS NULL AND lower(${alias}.memory_type) = 'decision'))`;
+}
+
+/**
+ * A live replacement from a live successor unpublishes a claim at once, the
+ * agent's link included, and removing the link republishes it. An agent's
+ * inference never replaces an owner-stated memory: that link waits for a
+ * person to confirm it in the console. ADR-0025, amending ADR-0012.
+ */
 export function supersededMemorySql(alias: string): string {
   return `EXISTS (SELECT 1 FROM memory_links l
     JOIN memories successor ON successor.memory_id = l.from_memory_id
     WHERE l.to_memory_id = ${alias}.memory_id AND l.kind = 'supersedes'
-      AND l.confirmed_at IS NOT NULL AND l.removed_at IS NULL
-      AND successor.deleted_at IS NULL)`;
+      AND l.removed_at IS NULL AND successor.deleted_at IS NULL
+      AND (l.confirmed_at IS NOT NULL OR NOT ${ownerStatedMemorySql(alias)}
+        OR successor.provenance = 'owner'))`;
+}
+
+/** Ninety days without a fetch or an edit. ADR-0025. */
+export const UNUSED_AFTER_SECONDS = 90 * 86_400;
+
+/**
+ * Not fetched or edited for ninety days: out of search and the brief, still
+ * readable by id and in the console. A core memory is never forgotten. The
+ * clock is read when the projection is written, so the nightly sweep in
+ * `app/search/memory-use.ts` moves rows across the line as time passes.
+ */
+export function unusedMemorySql(alias: string, now = "unixepoch()"): string {
+  return `(lower(${alias}.memory_type) <> 'core'
+    AND MAX(${alias}.updated_at, COALESCE(${alias}.last_used_at, 0)) < ${now} - ${UNUSED_AFTER_SECONDS})`;
 }
 
 /** The agent name the retired nightly memory review wrote under. ADR-0012. */
@@ -33,12 +63,14 @@ export function promotedMemorySql(alias: string): string {
 }
 
 /**
- * Live but kept out of search: superseded, demoted or promoted. Fetch still
- * reads it.
+ * Live but kept out of search and the brief: superseded, demoted, promoted or
+ * unused. Fetch still reads it. `now` is an SQL expression in Unix seconds,
+ * for a reader with its own clock such as the brief; the projection and the
+ * sweeps use the database's.
  */
-export function unpublishedMemorySql(alias: string): string {
+export function unpublishedMemorySql(alias: string, now?: string): string {
   return `(${supersededMemorySql(alias)} OR ${demotedMemorySql(alias)}
-    OR ${promotedMemorySql(alias)})`;
+    OR ${promotedMemorySql(alias)} OR ${unusedMemorySql(alias, now)})`;
 }
 
 export const memoryAffectedSql = `m.memory_id = ? OR m.memory_id IN (

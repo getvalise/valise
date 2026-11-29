@@ -407,10 +407,11 @@ function MemoryLinks({
                   placeholder="Search memories by title"
                 />
                 <p className="muted">
-                  Supersedes points to the older claim this memory fully
-                  replaces. It is the only kind that asks for confirmation,
-                  because a confirmed one takes the older memory out of search.
-                  Links you add here are confirmed.
+                  Supersedes points to the older claim this memory corrects or
+                  replaces, and takes it out of search. An agent's takes effect
+                  at once, except over a memory you stated, which waits for you
+                  to confirm it. Remove the link to undo. Links you add here are
+                  confirmed.
                 </p>
                 <Button
                   className="justify-self-start"
@@ -431,9 +432,10 @@ function MemoryLinks({
 }
 
 /**
- * Only a confirmed supersession changes anything: it takes the older memory
- * out of search. Confirming any other kind would change only this label, so
- * it is not asked for (ADR-0012, amendment of 2026-10-26).
+ * Only a supersession changes anything: it takes the older memory out of
+ * search, an agent's at once unless the owner stated the older memory
+ * (ADR-0025). Confirming any other kind would change only this label, so it
+ * is not asked for (ADR-0012, amendment of 2026-10-26).
  */
 function supersession(link: MemoryLink): boolean {
   return link.kind === "supersedes" || link.kind === "superseded-by";
@@ -442,7 +444,11 @@ function supersession(link: MemoryLink): boolean {
 function linkNote(link: MemoryLink): string {
   if (link.removed_at !== null) return " · removed";
   if (supersession(link))
-    return link.confirmed ? " · confirmed" : " · model suggestion";
+    return link.confirmed
+      ? " · confirmed"
+      : link.in_effect
+        ? " · added by an agent, in effect"
+        : " · waits for your confirmation";
   return link.asserted_by === "model" ? " · added by an agent" : "";
 }
 

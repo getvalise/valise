@@ -11,7 +11,7 @@ import {
 } from "~/search/vector-outbox";
 import { projectionStatement } from "~/search/write";
 
-/** Only live, confirmed replacements from a live successor unpublish a claim. */
+/** Superseded or unused memories leave search; fetch still reads them. */
 export {
   supersededMemorySql,
   unpublishedMemorySql,

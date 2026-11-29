@@ -382,7 +382,9 @@ describe("current vector candidates", () => {
   });
 
   it("rejects identical-content same-second revisions and accepts the new head without isolate cache", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    // One frozen second, near the real clock: a memory dated in the past
+    // would read as unused for ninety days and leave search (ADR-0025).
+    vi.spyOn(Date, "now").mockReturnValue(Math.floor(Date.now() / 1000) * 1000);
     const memory = await add();
     const old = await match(memory.id);
     returns(old);

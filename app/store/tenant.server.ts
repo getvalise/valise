@@ -24,8 +24,10 @@ import {
   listMemoryRevisions,
   listMemoryTypes,
   type MemoryEdit,
+  memoryPublication,
   type Provenance,
   readMemoryUsage,
+  restatementCandidates,
   saveMemory,
   similarMemories,
 } from "~/concepts/memories";
@@ -316,6 +318,13 @@ function memoryStore(
       archive: (id: string) => archiveMemory(data, userId, id),
       similar: (title: string, project: string | null) =>
         similarMemories(data, userId, title, project),
+      /** What the no-op gate compares a save against. ADR-0025. */
+      restating: (
+        draft: { title: string; body: string },
+        similarIds: readonly string[],
+      ) => restatementCandidates(db, userId, draft, similarIds),
+      /** Superseded by whom, or unused, when out of search. ADR-0025. */
+      publication: (id: string) => memoryPublication(db, userId, id),
       /** Whether semantic indexing of this memory waits behind the backlog cap. */
       vectorDeferral: (id: string) => vectorDeferral(data, userId, id),
       links: (id: string, includeRemoved = false) =>

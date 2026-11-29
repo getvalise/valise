@@ -1,5 +1,6 @@
 import type { Provenance } from "~/concepts/memories";
 import { memoryProjectionStatements } from "~/search/memory";
+import { ownerStatedMemorySql } from "~/search/memory-source";
 
 export const MEMORY_LINK_KINDS = [
   "part-of",
@@ -127,6 +128,12 @@ export type MemoryLink = {
   confirmed: boolean;
   asserted_by: "model" | "person";
   removed_at: number | null;
+  /**
+   * A live `supersedes` link that keeps the older memory out of search now:
+   * confirmed, or an agent's over a memory the owner did not state.
+   * ADR-0025. False for every other kind.
+   */
+  in_effect: boolean;
 };
 
 /** The picker needs no content, tags, or provenance from the rest of the store. */
@@ -174,9 +181,13 @@ export async function listMemoryLinks(
 ): Promise<MemoryLink[]> {
   const { results } = await db
     .prepare(`SELECT l.link_id, l.kind, l.from_memory_id,
-    other.memory_id, other.title, l.confirmed_at, l.asserted_by, l.removed_at
+    other.memory_id, other.title, l.confirmed_at, l.asserted_by, l.removed_at,
+    (l.kind = 'supersedes' AND l.removed_at IS NULL AND (l.confirmed_at IS NOT NULL
+      OR NOT ${ownerStatedMemorySql("older")} OR newer.provenance = 'owner')) AS in_effect
     FROM memory_links l JOIN memories other ON other.memory_id =
       CASE WHEN l.from_memory_id = ? THEN l.to_memory_id ELSE l.from_memory_id END
+    JOIN memories older ON older.memory_id = l.to_memory_id
+    JOIN memories newer ON newer.memory_id = l.from_memory_id
     WHERE (l.from_memory_id = ? OR l.to_memory_id = ?) AND other.deleted_at IS NULL
       AND other.user_id = ?
       AND EXISTS (SELECT 1 FROM memories root WHERE root.memory_id = ?
@@ -192,6 +203,7 @@ export async function listMemoryLinks(
       confirmed_at: number | null;
       asserted_by: "model" | "person";
       removed_at: number | null;
+      in_effect: number;
     }>();
   return results.map((row) => ({
     link_id: row.link_id,
@@ -208,6 +220,7 @@ export async function listMemoryLinks(
     confirmed: row.confirmed_at !== null,
     asserted_by: row.asserted_by,
     removed_at: row.removed_at,
+    in_effect: row.in_effect === 1,
   }));
 }
 

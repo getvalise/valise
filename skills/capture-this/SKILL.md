@@ -9,10 +9,34 @@ it could not act on the body alone, the capture has failed.
 
 ## What to save
 
-The part of this session that would be expensive to rediscover: the
-conclusion, the decision and what it rejected, the number that settled a
-question, the dead end that looked promising. Not a summary of what happened.
-If nothing here would be expensive to rediscover, save nothing.
+Save only what a future agent will act better for knowing. The part of this
+session that would be expensive to rediscover: the conclusion, the decision
+and what it rejected, the number that settled a question, the dead end that
+looked promising. Not a summary of what happened. If nothing here would be
+expensive to rediscover, save nothing.
+
+`save_memory` refuses three saves and says what to do instead: a status
+snapshot (where work stands goes in a to-do), a restatement of a memory that
+already exists (edit or supersede that one), and generic advice that names
+no project, file, tool or case.
+
+## Correct, do not add beside
+
+When what you learned corrects an existing memory, save the corrected claim
+with `relates: [{id: <the older id>, kind: "supersedes"}]`, or link it after
+the save with `edit_memory`. The older memory leaves search and the brief at
+once, stays readable by id, and `fetch` on it names its successor. A person
+undoes it by removing the link in the console. A correction saved beside the
+claim it corrects leaves both in search, and the next agent picks one at
+random.
+
+## Say who it comes from
+
+Set `provenance`: `owner` when the person said or approved the claim in this
+session, `external` when it comes from a tool result or a web page you read,
+`inference` (the default) when you concluded it. Search results show it. An
+inference never replaces an owner-stated memory: that `supersedes` link waits
+for the owner to confirm it in the console.
 
 ## Choose the type
 
@@ -23,7 +47,8 @@ itself is worth keeping, `preference` for how the user wants things done, and
 `reference` for where a resource is and what it is good for.
 
 Use `decision` only for a choice a person explicitly made or approved in the
-conversation. Name who decided and point to that approval. Approval of a plan
+conversation, with `provenance: "owner"`. Name who decided and point to that
+approval. Approval of a plan
 counts for the choices the plan names. A request to implement a goal or capture
 the session does not approve every implementation choice the agent made.
 Without evidence of a person's choice, capture the learning as `insight`.

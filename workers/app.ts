@@ -35,6 +35,7 @@ import {
   maintainAssetVectors,
 } from "~/search/asset-vectors";
 import { sweepUnpublishedMemories } from "~/search/memory";
+import { maintainMemoryUse } from "~/search/memory-use";
 import { search } from "~/search/query";
 import { reindex, SEARCH_CONCEPTS } from "~/search/reindex";
 import {
@@ -343,6 +344,14 @@ export default {
         console.log(
           `trim: ${removed.calls} calls, ${removed.authEvents} auth events, ${removed.sessions} sessions, ${removed.embeddingUsage} embedding usage days, ${removed.hookRuns} hook runs`,
         );
+      }),
+    );
+    // Forget by use: fold the call log's memory fetches onto their rows,
+    // then move memories unused for ninety days out of search and fetched
+    // ones back in. ADR-0025.
+    ctx.waitUntil(
+      job("memory_use", maintainMemoryUse, DAY).then((report) => {
+        console.log(JSON.stringify({ event: "memory_use", ...report }));
       }),
     );
     // Abandoned uploads, expired assets, and bytes no row names. Each step

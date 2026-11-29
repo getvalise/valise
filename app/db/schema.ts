@@ -152,6 +152,19 @@ export const memories = sqliteTable(
      * present; the client id stays in `source_agent`. ADR-0004.
      */
     sourceSessionName: text("source_session_name"),
+    /**
+     * Who the claim comes from: `owner` (the person said it), `inference`
+     * (the agent concluded it) or `external` (a tool result or a web page).
+     * NULL on rows saved before 2026-11-29. An inference never supersedes an
+     * owner-stated memory without a person's confirmation. ADR-0025.
+     */
+    provenance: text("provenance"),
+    /**
+     * Unix seconds of the newest successful MCP `fetch` of this memory,
+     * folded nightly from `mcp_calls` so a read never writes this row.
+     * Unused for 90 days, it leaves search and the brief. ADR-0025.
+     */
+    lastUsedAt: integer("last_used_at"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
     deletedAt: integer("deleted_at"),
