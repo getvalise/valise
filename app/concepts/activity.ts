@@ -208,8 +208,17 @@ export async function trimActivity(
   sessions: number;
   embeddingUsage: number;
   hookRuns: number;
+  challenges: number;
 }> {
-  const [calls, authEvents, sessions, embeddingUsage, _spend, hookRuns] =
+  const [
+    calls,
+    authEvents,
+    sessions,
+    embeddingUsage,
+    _spend,
+    hookRuns,
+    challenges,
+  ] =
     await env.DB.batch<unknown>([
       env.DB.prepare("DELETE FROM mcp_calls WHERE at < ?").bind(
         now - CALL_RETENTION_MS,
@@ -225,6 +234,10 @@ export async function trimActivity(
       env.DB.prepare("DELETE FROM hook_runs WHERE started_at < ?").bind(
         Math.floor((now - HOOK_RUN_RETENTION_MS) / 1000),
       ),
+      // Passkey challenges live 5 minutes and are single use (ADR-0023).
+      env.DB.prepare("DELETE FROM webauthn_challenges WHERE expires_at <= ?").bind(
+        Math.floor(now / 1000),
+      ),
     ]);
   return {
     calls: calls.meta.changes ?? 0,
@@ -232,6 +245,7 @@ export async function trimActivity(
     sessions: sessions.meta.changes ?? 0,
     embeddingUsage: embeddingUsage.meta.changes ?? 0,
     hookRuns: hookRuns.meta.changes ?? 0,
+    challenges: challenges.meta.changes ?? 0,
   };
 }
 

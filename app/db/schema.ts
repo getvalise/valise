@@ -1734,6 +1734,57 @@ export const sessions = sqliteTable(
 );
 
 /**
+ * A person's passkeys, the WebAuthn credentials that approve runnable hooks
+ * (ADR-0023). The public key is SPKI DER as base64url; `algorithm` is its
+ * COSE number (-7 ES256, -257 RS256). Removing one deletes the row; the
+ * decisions it signed keep its id.
+ */
+export const passkeys = sqliteTable(
+  "passkeys",
+  {
+    credentialId: text("credential_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    name: text("name").notNull(),
+    publicKey: text("public_key").notNull(),
+    algorithm: integer("algorithm").notNull(),
+    signCount: integer("sign_count").notNull().default(0),
+    transportsJson: text("transports_json"),
+    createdAt: integer("created_at").notNull(),
+    lastUsedAt: integer("last_used_at"),
+  },
+  (table) => [index("passkeys_user").on(table.userId, table.createdAt)],
+);
+
+/**
+ * Single-use WebAuthn challenges, valid 5 minutes. `purpose` says which
+ * ceremony may consume one: `register` (create a passkey), `authorize` (an
+ * existing passkey vouching for a new one), or `approve` (one version, whose
+ * hash is `version_hash`; the challenge sent is SHA-256(nonce ‖ hash)).
+ */
+export const webauthnChallenges = sqliteTable(
+  "webauthn_challenges",
+  {
+    challengeId: text("challenge_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    purpose: text("purpose", {
+      enum: ["register", "authorize", "approve"],
+    }).notNull(),
+    nonce: text("nonce").notNull(),
+    versionHash: text("version_hash"),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    usedAt: integer("used_at"),
+  },
+  (table) => [
+    index("webauthn_challenges_user").on(table.userId, table.expiresAt),
+    check(
+      "webauthn_challenges_purpose",
+      sql`${table.purpose} IN ('register', 'authorize', 'approve')`,
+    ),
+  ],
+);
+
+/**
  * One-time password-reset links the owner issues for a member on /people.
  * The link carries a 256-bit token; only its SHA-256 is stored. A row is
  * also the record of who issued it and when it was used. ADR-0016,

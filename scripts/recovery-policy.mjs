@@ -83,6 +83,10 @@ export const OMITTED = [
   "bearer_tokens",
   "bearer_token_scopes",
   "bearer_token_grants",
+  // Passkeys are credentials like sessions and bearer tokens: after a restore
+  // the owner signs in again and adds one. Challenges live 5 minutes.
+  "passkeys",
+  "webauthn_challenges",
   "auth_events",
   "mcp_calls",
   // Runner reports, ADR-0023: kept 90 days like a log. A restore loses at

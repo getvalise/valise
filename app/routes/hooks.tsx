@@ -2,6 +2,7 @@ import { data, Form, redirect, useActionData } from "react-router";
 import { BeltSwitch } from "~/components/belt-switch";
 import { Editable, editKey, openField } from "~/components/editable";
 import { ApplicationShell, Card, Empty, Pill } from "~/components/ui";
+import { clientName } from "~/concepts/agent-names";
 import {
   editHookConfig,
   HOOK_EVENTS,
@@ -14,7 +15,20 @@ import {
   requireConsoleActor,
   requireSameOriginAction,
 } from "~/console/context.server";
+import {
+  entryStateLine,
+  type RunnableReview,
+  shortHash,
+  span,
+} from "~/concepts/hook-review";
 import { parseHookConfigEdit } from "~/console/forms.server";
+import {
+  type RunnableRow,
+  RunnableList,
+  RunnableReviewView,
+  reviewHref,
+} from "~/features/hooks/runnables";
+import { nowSeconds } from "~/r2/objects";
 import type { Route } from "./+types/hooks";
 
 /**
@@ -38,22 +52,100 @@ const EVENT_PURPOSES: Record<HookEvent, string> = {
     "Runs after each failed shell command, so a recurring error gets fixed from a stored memory instead of being debugged again. A search it prompts adds its results on top. A client without the hooks receives it as a standing rule in the server instructions.",
 };
 
+/** The review's heading line: what the version under review is waiting for. */
+function reviewHeading(review: RunnableReview, now: number): string {
+  const subject = review.subject;
+  if (subject === null) return "Nothing waits and nothing runs.";
+  const proposed = `proposed ${span(now - subject.proposedAt)} ago`;
+  switch (subject.state) {
+    case "pending":
+      return `Waiting for your approval: ${proposed}, expires in ${span(subject.expiresAt - now)}.`;
+    case "suspended":
+      return "Suspended: a run changed a tracked file, so it stopped on every machine. It runs again only if you approve it again.";
+    default:
+      return `Runs now: approved ${span(now - (subject.decidedAt ?? now))} ago, ${proposed}.`;
+  }
+}
+
+/** For an entry whose last proposal expired undecided, what to do. */
+function expiredNote(review: RunnableReview): string | null {
+  const last = review.history[0];
+  if (review.entry.pending || last?.state !== "expired") return null;
+  const day = new Date(last.expiresAt * 1000).toISOString().slice(0, 10);
+  return `Version ${shortHash(last.versionHash)} expired on ${day} without a decision. Ask the agent to propose it again to review it.`;
+}
+
+const NOTICES: Record<string, string> = {
+  rejected: "Rejected. It will not run; proposing it again puts it back here.",
+  revoked: "Revoked. Machines stop running it at their next session start.",
+};
+
 export async function loader({ context, request }: Route.LoaderArgs) {
   const actor = await requireConsoleActor(context, request);
-  const { document, updatedAt } = await actor.store.hooks.read();
+  const url = new URL(request.url);
+  const now = nowSeconds();
+  const name = url.searchParams.get("runnable");
+  if (name !== null) {
+    const [review, passkeys] = await Promise.all([
+      actor.store.runnableReview.read(name),
+      actor.store.passkeys.list(),
+    ]);
+    return {
+      view: "review" as const,
+      name,
+      review,
+      heading: review ? reviewHeading(review, now) : "",
+      expiredNote: review ? expiredNote(review) : null,
+      notice: NOTICES[url.searchParams.get("done") ?? ""] ?? null,
+      hasPasskey: passkeys.length > 0,
+    };
+  }
+  const [{ document, updatedAt }, entries, suspended] = await Promise.all([
+    actor.store.hooks.read(),
+    actor.store.hooks.runnables.list(),
+    actor.store.runnableReview.suspended(),
+  ]);
+  const runnables: RunnableRow[] = entries.map((entry) => ({
+    name: entry.name,
+    event: (entry.pending ?? entry.running)?.content.event ?? "",
+    state: entryStateLine(
+      entry,
+      clientName,
+      suspended.has(entry.runnableId),
+      now,
+    ),
+    waiting: entry.pending !== null,
+  }));
   return {
+    view: "list" as const,
     document,
     updatedAt,
+    runnables,
     read: hookEntries(document),
     endpoint: new URL("/config/hooks", request.url).href,
-    editing: new URL(request.url).searchParams.get("edit") ?? undefined,
+    editing: url.searchParams.get("edit") ?? undefined,
   };
 }
 
 export async function action({ context, request }: Route.ActionArgs) {
   requireSameOriginAction(request);
   const actor = await requireConsoleActor(context, request);
-  const edit = parseHookConfigEdit(await request.formData());
+  const form = await request.formData();
+  const intent = form.get("intent");
+  if (intent === "reject" || intent === "revoke") {
+    // Approving is not here: it needs a passkey, through /passkeys.
+    const name = String(form.get("runnable") ?? "");
+    const version = String(form.get("version") ?? "");
+    const decided =
+      intent === "reject"
+        ? await actor.store.runnableReview.reject(version)
+        : await actor.store.runnableReview.revoke(version);
+    if (!decided.ok) return data({ error: decided.error }, { status: 409 });
+    return redirect(
+      `${reviewHref(name)}&done=${intent === "reject" ? "rejected" : "revoked"}`,
+    );
+  }
+  const edit = parseHookConfigEdit(form);
   const { document } = await actor.store.hooks.read();
   const edited = editHookConfig(document, edit);
   if ("error" in edited) {
@@ -65,13 +157,38 @@ export async function action({ context, request }: Route.ActionArgs) {
 
 export default function Hooks({ loaderData }: Route.ComponentProps) {
   const refused = useActionData<typeof action>();
-  const { read, editing, endpoint, document } = loaderData;
+  if (loaderData.view === "review") {
+    const { review, name } = loaderData;
+    return (
+      <ApplicationShell
+        lede="Read what this hook runs, then decide. Approving needs your passkey."
+        title="Hooks"
+      >
+        {refused ? <p role="alert">{refused.error}</p> : null}
+        {review === null ? (
+          <Empty>No runnable hook named {name}.</Empty>
+        ) : (
+          <RunnableReviewView
+            agentName={clientName}
+            expiredNote={loaderData.expiredNote}
+            hasPasskey={loaderData.hasPasskey}
+            heading={loaderData.heading}
+            notice={loaderData.notice}
+            review={review as RunnableReview}
+          />
+        )}
+      </ApplicationShell>
+    );
+  }
+  const { read, editing, endpoint, document, runnables } = loaderData;
   return (
     <ApplicationShell
-      lede="What your hooks add to a session. A hook holding a config:read token picks up a change here within ten minutes."
+      lede="What your hooks add to a session, and the commands they may run. A hook holding a config:read token picks up a text change here within ten minutes."
       title="Hooks"
     >
       {refused ? <p role="alert">{refused.error}</p> : null}
+
+      <RunnableList rows={runnables} />
 
       {"error" in read ? (
         <Empty>
