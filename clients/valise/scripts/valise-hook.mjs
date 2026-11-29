@@ -215,6 +215,216 @@ function parseConfig(raw) {
   return { config };
 }
 
+// --- Runnable entries, ADR-0023 ---------------------------------------------
+//
+// The same rules as `parseRunnableContent` and `relativePathError` in
+// `app/concepts/hook-config.ts`, with the same messages, so an entry the
+// manifest hands this script is read exactly as the server stored it.
+// `test/clients/hook-config-parity.test.ts` holds the two to one answer.
+
+const RUNNABLE_EVENTS = ["SessionStart", "Stop", "SessionEnd"];
+const RUNNABLE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_RUNNABLE_NAME_LENGTH = 64;
+const MAX_ARGV = 32;
+const MAX_ARG_LENGTH = 1000;
+const MAX_OUTPUTS = 20;
+const MAX_PATH_LENGTH = 200;
+const DEFAULT_TIMEOUT_SECONDS = 600;
+const MAX_TIMEOUT_SECONDS = 1800;
+const DEFAULT_DAILY_CAP_USD = 0.5;
+const MAX_DAILY_CAP_USD = 20;
+const DEFAULT_MAX_RUNS_PER_DAY = 20;
+const MAX_RUNS_PER_DAY = 500;
+const GATE_FIELDS = [
+  "min_context_tokens",
+  "every_turns",
+  "cooldown_minutes",
+  "git_repo_only",
+  "changed_since_last_run",
+];
+// `git check-ignore` runs in the detached child, never in Stop itself.
+const CHECK_IGNORE_TIMEOUT_MS = 5000;
+
+/**
+ * A repo-relative POSIX path with no `.` or `..` segment, no leading slash
+ * and no control characters, or the reason it is not.
+ */
+export function relativePathError(relative, label) {
+  if (typeof relative !== "string") return `${label} must be a string`;
+  if (relative.length === 0 || relative.length > MAX_PATH_LENGTH) {
+    return `${label} must be 1 to ${MAX_PATH_LENGTH} characters`;
+  }
+  if (/[\u0000-\u001f\u007f\\]/.test(relative)) {
+    return `${label} must not contain control characters or backslashes`;
+  }
+  if (relative.startsWith("/") || /^[A-Za-z]:/.test(relative)) {
+    return `${label} must be relative to the repo root`;
+  }
+  if (
+    relative
+      .split("/")
+      .some((segment) => segment === "" || segment === "." || segment === "..")
+  ) {
+    return `${label} must not contain empty, "." or ".." segments`;
+  }
+  return null;
+}
+
+/**
+ * A runnable entry's content with defaults filled in, or the first problem.
+ * Reads only the content fields, so a manifest entry, with its version hash,
+ * files and `today`, passes as it is.
+ */
+export function parseRunnableContent(input) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return { error: "entry must be an object" };
+  }
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (name.length > MAX_RUNNABLE_NAME_LENGTH || !RUNNABLE_NAME.test(name)) {
+    return {
+      error: `name must be lowercase letters, digits and single hyphens, at most ${MAX_RUNNABLE_NAME_LENGTH} characters`,
+    };
+  }
+  if (name in CONTRACT || /^custom-\d+$/.test(name)) {
+    return { error: `name "${name}" is a text entry's id; choose another` };
+  }
+  if (!RUNNABLE_EVENTS.includes(input.event)) {
+    return { error: 'event must be "SessionStart", "Stop" or "SessionEnd"' };
+  }
+  const event = input.event;
+
+  const argv = input.argv;
+  if (!Array.isArray(argv) || argv.length === 0 || argv.length > MAX_ARGV) {
+    return { error: `argv must have 1 to ${MAX_ARGV} elements` };
+  }
+  for (const [index, arg] of argv.entries()) {
+    if (
+      typeof arg !== "string" ||
+      arg.length > MAX_ARG_LENGTH ||
+      arg.includes("\u0000")
+    ) {
+      return {
+        error: `argv[${index}] must be a string of at most ${MAX_ARG_LENGTH} characters with no NUL`,
+      };
+    }
+  }
+  if (argv[0].trim() === "") return { error: "argv[0] must name a command" };
+
+  const rawGates = input.gates ?? {};
+  if (typeof rawGates !== "object" || Array.isArray(rawGates)) {
+    return { error: "gates must be an object" };
+  }
+  const gates = {};
+  for (const [field, value] of Object.entries(rawGates)) {
+    if (value === undefined) continue;
+    if (!GATE_FIELDS.includes(field)) {
+      return { error: `unknown gate "${field}"` };
+    }
+    if (field === "git_repo_only" || field === "changed_since_last_run") {
+      if (typeof value !== "boolean")
+        return { error: `gates.${field} must be a boolean` };
+      // false is the absence of the gate, as the server hashes it.
+      if (value) gates[field] = true;
+      continue;
+    }
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+      return { error: `gates.${field} must be an integer >= 1` };
+    }
+    if (field === "every_turns" && event !== "Stop") {
+      return { error: 'gates.every_turns is only valid when event is "Stop"' };
+    }
+    gates[field] = value;
+  }
+
+  const rawOutputs = input.outputs ?? [];
+  if (!Array.isArray(rawOutputs)) return { error: "outputs must be an array" };
+  for (const output of rawOutputs) {
+    if (typeof output !== "string") return { error: "outputs must be strings" };
+  }
+  const outputs = [...new Set(rawOutputs)].sort();
+  if (outputs.length > MAX_OUTPUTS) {
+    return { error: `outputs must list at most ${MAX_OUTPUTS} paths` };
+  }
+  for (const output of outputs) {
+    const error = relativePathError(output, `output "${output}"`);
+    if (error) return { error };
+  }
+
+  const timeout = input.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS;
+  if (
+    !Number.isInteger(timeout) ||
+    timeout < 1 ||
+    timeout > MAX_TIMEOUT_SECONDS
+  ) {
+    return {
+      error: `timeout_seconds must be an integer from 1 to ${MAX_TIMEOUT_SECONDS}`,
+    };
+  }
+  const cap = input.daily_cap_usd ?? DEFAULT_DAILY_CAP_USD;
+  if (
+    typeof cap !== "number" ||
+    !Number.isFinite(cap) ||
+    cap < 0 ||
+    cap > MAX_DAILY_CAP_USD
+  ) {
+    return { error: `daily_cap_usd must be from 0 to ${MAX_DAILY_CAP_USD}` };
+  }
+  const runs = input.max_runs_per_day ?? DEFAULT_MAX_RUNS_PER_DAY;
+  if (!Number.isInteger(runs) || runs < 1 || runs > MAX_RUNS_PER_DAY) {
+    return {
+      error: `max_runs_per_day must be an integer from 1 to ${MAX_RUNS_PER_DAY}`,
+    };
+  }
+
+  return {
+    content: {
+      name,
+      event,
+      argv: [...argv],
+      gates,
+      outputs,
+      timeout_seconds: timeout,
+      daily_cap_usd: Math.round(cap * 1_000_000) / 1_000_000,
+      max_runs_per_day: runs,
+    },
+  };
+}
+
+/**
+ * The declared outputs a run may not write in the repo at `repoRoot`: each
+ * must be under `.git/` or ignored by git. A tracked path is not ignored
+ * even when a `.gitignore` pattern matches it, so it is refused. When git
+ * cannot answer, every output outside `.git/` is refused. ADR-0023,
+ * "Outputs and tracked files".
+ */
+export function outputsRefused(repoRoot, outputs) {
+  // `.git` itself is the repository, not a path under it.
+  const refused = outputs.filter((output) => output === ".git");
+  const outside = outputs.filter(
+    (output) => output !== ".git" && !output.startsWith(".git/"),
+  );
+  if (outside.length === 0) return refused;
+  let stdout;
+  try {
+    stdout = execFileSync(
+      "git",
+      ["-C", repoRoot, "check-ignore", "--stdin", "-z"],
+      {
+        encoding: "utf8",
+        input: outside.map((output) => `${output}\0`).join(""),
+        timeout: CHECK_IGNORE_TIMEOUT_MS,
+        stdio: ["pipe", "pipe", "ignore"],
+      },
+    );
+  } catch (err) {
+    // Exit 1 is git's "none of these is ignored"; anything else is no answer.
+    if (err.status !== 1) return [...refused, ...outside];
+    stdout = err.stdout ?? "";
+  }
+  const ignored = new Set(stdout.split("\0").filter(Boolean));
+  return [...refused, ...outside.filter((output) => !ignored.has(output))];
+}
+
 /** Valise tools that write durable context, under any client's MCP prefix. */
 const VALISE_WRITE =
   /(?:^|__|\.)(save_memory|edit_memory|create_todo|update_todo|complete_todo|comment_todo)$/;

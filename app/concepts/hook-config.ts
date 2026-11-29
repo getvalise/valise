@@ -374,10 +374,14 @@ function serialize(entries: HookEntry[]): string {
 // --- Runnable entries, ADR-0023 ---------------------------------------------
 //
 // A runnable entry runs a command instead of injecting text. Its content is
-// validated here, beside the text entries' rules, because the hook script
-// will hold the gates and outputs to the same answers
-// (todo:tdo_842081a9-1070-4d8c-9af7-ed7262609ff7 adds that half and its
-// parity test). Storage, hashing and approval state are
+// validated here, beside the text entries' rules, and again by the hook
+// script when it reads the manifest: `parseRunnableContent` and
+// `relativePathError` in `clients/valise/scripts/valise-hook.mjs` answer the
+// same, message for message, and `test/clients/hook-config-parity.test.ts`
+// fails when they drift. A rule changed here changes there in the same
+// commit. That the declared outputs are under `.git/` or ignored can only be
+// checked in a repository, so it is the script's `outputsRefused`, at run
+// time. Storage, hashing and approval state are
 // `app/concepts/hook-runnables.ts`.
 
 export const RUNNABLE_EVENTS = ["SessionStart", "Stop", "SessionEnd"] as const;
