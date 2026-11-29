@@ -21,6 +21,8 @@ import {
   undoMerge,
 } from "~/concepts/drift";
 import { listFacets } from "~/concepts/facets";
+import { readRunnableReview } from "~/concepts/hook-review";
+import { decideRunnable, suspendedRunnables } from "~/concepts/hook-runnables";
 import type { ListFilters } from "~/concepts/list-filters";
 import {
   archiveMemory,
@@ -49,6 +51,7 @@ import { promotedInto } from "~/concepts/memory-promotion";
 import { type MemoryQuery, queryMemories } from "~/concepts/memory-query";
 import { readOnboarding, setOnboardingDismissed } from "~/concepts/onboarding";
 import type { ListWindow } from "~/concepts/pagination";
+import { listPasskeys, removePasskey } from "~/concepts/passkeys";
 import {
   readStartupBrief,
   type StartupBriefInput,
@@ -152,6 +155,22 @@ export async function requireBrowserStore(
           link: string,
           action: "confirm" | "remove" | "restore",
         ) => changeMemoryLink(data, id, link, action, route.userId),
+      }),
+      // Runnable hooks' review (ADR-0023). Approving needs a passkey and is
+      // made only by the ceremony behind /passkeys; rejecting and revoking
+      // only take away what waits or runs, so the session is enough.
+      runnableReview: Object.freeze({
+        read: (name: string) => readRunnableReview(data, route.userId, name),
+        suspended: () => suspendedRunnables(data.DB, route.userId),
+        reject: (versionHash: string) =>
+          decideRunnable(data.DB, route.userId, versionHash, "rejected"),
+        revoke: (versionHash: string) =>
+          decideRunnable(data.DB, route.userId, versionHash, "revoked"),
+      }),
+      passkeys: Object.freeze({
+        list: () => listPasskeys(controlDatabase(env), route.userId),
+        remove: (credentialId: string) =>
+          removePasskey(controlDatabase(env), route.userId, credentialId),
       }),
     }),
   };

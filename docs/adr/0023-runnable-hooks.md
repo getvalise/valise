@@ -396,3 +396,99 @@ sandbox; the owner's reading is the control.
     Connections now says that an OAuth client holds what it asked for, and
     that a connector asking only for `search:read` gets every scope except
     `hooks:exec` and `telemetry:write`.
+- 2026-11-29, the approval page's interaction contract, recorded before the
+  screen was built. To-do todo:tdo_a98f12e2-b3a7-4398-83ea-6cb69f8f68e0.
+  - User job: decide whether one proposed version may run on every machine
+    the owner signs in from, from what the version contains rather than
+    what the proposing agent says about it, and approve it with a passkey,
+    so that a browser an agent drives cannot approve with the console
+    session alone.
+  - Ways in: the `approve_url` that `propose_hook` returns,
+    `/hooks?runnable=<name>`; the Runnable hooks list on `/hooks`; and the
+    startup brief, which names each entry awaiting approval.
+  - Default populated view, `/hooks`: a Runnable hooks section above the
+    text entries, one row per entry. Each row shows the name, the event, and
+    one state line. Examples: "Runs 3f9c2a1, approved 2 days ago". "Waiting
+    for approval: proposed by Claude Code 2 hours ago, expires in 6 days".
+    "Nothing runs". The whole row opens the review (P13). With no entries,
+    the section says that an agent proposes one with `propose_hook` and that
+    it waits here.
+  - The review, `/hooks?runnable=<name>` (P3), replaces the list, with a
+    link back to all hooks. It reviews the entry's newest pending version,
+    or else a suspended one awaiting re-approval, or else what runs. From
+    the top:
+    - the state, the short version hash, who proposed it (agent, client),
+      when, and when it expires
+    - the risk flags: each flag's kind, file and line, introduced as
+      pattern matches that point the reading, not a verdict
+    - what it runs: event, argv, gates, outputs, timeout, daily cap and
+      daily run cap, each with old → new when it differs from the version
+      that runs now
+    - a per-file diff against the last approved version, then every file
+      in full with line numbers, flagged lines marked
+    - the decision buttons, after the content the owner is deciding on
+  - Primary action: "Approve with passkey". It asks the server for a
+    challenge bound to the version hash on the page. The browser then asks
+    for a passkey with user verification, and the server verifies the
+    signature before it appends `approved` with the credential id. The
+    first approval of a new version makes it run. The version that ran
+    before stays approved underneath it.
+  - Secondary actions, under the session alone, because each only removes
+    what runs or what waits. Reject a pending version. Revoke the version
+    that runs; its button says which earlier approved version runs after,
+    or that nothing will. Approving again is the reversal of both (P12).
+  - Disclosed secondary details: the full version hash, each file's SHA-256
+    and size, the proposing session id, the hash of the version it is
+    compared with, and the entry's last ten versions with state and date.
+  - Failure states:
+    - No passkey: Approve is replaced by a link to the Passkeys section on
+      Account.
+    - Scripting off, or a browser without WebAuthn: a sentence says
+      approving needs a passkey, which needs both. Reject and Revoke stay
+      plain forms.
+    - The passkey prompt is closed or times out: "Nothing was approved",
+      and the button is ready again.
+    - The challenge is past its 5 minutes or already used, the signature
+      does not verify, or the passkey is not one of the owner's: refused
+      with the reason, and nothing is approved.
+    - The version stopped waiting between page load and approval (decided
+      elsewhere, expired, or superseded by a newer proposal): refused, and
+      the page shows the current state.
+    - An expired version: shows when it expired and that the agent proposes
+      it again; no Approve.
+    - A file that cannot be read from storage: shown as unreadable, and the
+      version cannot be approved.
+    - An unknown name: "No runnable hook named …".
+  - Passkeys, on Account:
+    - A Passkeys card lists each passkey with its name, creation time and
+      last use, and a Remove button (session alone).
+    - "Add a passkey" registers the first one only when the console
+      sign-in is younger than 5 minutes; otherwise it says to sign out and
+      in again.
+    - With one already, the browser first asks for an existing passkey and
+      then creates the new one.
+  - The startup brief names the entries awaiting approval ("1 hook awaiting
+    approval in the console: handoff"), and any passkey added in the last 7
+    days with its date. Both lines lead the brief, so the length cut never
+    drops them.
+  - Loading budget:
+    - The review reads one entry: one D1 batch, then the files of at most
+      two versions from R2, at most 40 objects and 512 KiB.
+    - Each file's diff is the console's LCS line diff, capped at 4,000,000
+      cells.
+    - Server render under 1 s for a 20-file version. The approve round
+      trips (challenge, then verification) take under 500 ms of server
+      time, not counting the person at the passkey prompt.
+    - Files scroll sideways inside their own block; the page never
+      scrolls sideways at 390 px.
+  - Evidence boundary:
+    - A Playwright walkthrough at 1280 and 390 px wide seeds a realistic
+      entry: a handoff script, then a second version that adds a `curl`
+      call. It approves both through a Chrome DevTools Protocol virtual
+      authenticator, and covers reject, revoke and the no-script path.
+    - That proves the ceremony, the binding and the layout. It does not
+      prove a person was present: a virtual authenticator satisfies `uv`,
+      as the Context says.
+    - It does not cover a platform authenticator (Touch ID, a phone). The
+      owner's first real approval in production is that check. Agents read
+      production and never approve there.

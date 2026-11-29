@@ -35,6 +35,7 @@ export default [
   route("activity/transcripts", "routes/activity.transcripts.tsx"),
   route("connections", "routes/connections.tsx"),
   route("hooks", "routes/hooks.tsx"),
+  route("passkeys", "routes/passkeys.tsx"),
   route("workbench", "routes/workbench.tsx"),
   route("files/:objectId", "routes/files.tsx"),
 ] satisfies RouteConfig;

@@ -361,7 +361,7 @@ export default {
     ctx.waitUntil(
       job("trim", trimActivity, DAY).then((removed) => {
         console.log(
-          `trim: ${removed.calls} calls, ${removed.authEvents} auth events, ${removed.sessions} sessions, ${removed.embeddingUsage} embedding usage days, ${removed.hookRuns} hook runs`,
+          `trim: ${removed.calls} calls, ${removed.authEvents} auth events, ${removed.sessions} sessions, ${removed.embeddingUsage} embedding usage days, ${removed.hookRuns} hook runs, ${removed.challenges} passkey challenges`,
         );
       }),
     );

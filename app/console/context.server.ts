@@ -412,3 +412,38 @@ export function requireSameOriginAction(request: Request): void {
 export function localRedirectPath(value: string | null): string {
   return value?.startsWith("/") && !value.startsWith("//") ? value : "/todos";
 }
+
+/**
+ * A passkey ceremony for the signed-in person (ADR-0023): the store's data,
+ * the console's origin and RP ID, and when this browser's session was
+ * created, which the first passkey's 5-minute rule reads. Only the cookie
+ * session builds one, so no bearer token or OAuth grant reaches a ceremony.
+ */
+export async function consoleCeremony(
+  context: Readonly<RouterContextProvider>,
+  request: Request,
+): Promise<import("~/console/passkeys.server").Ceremony> {
+  const actor = await requireConsoleActor(context, request);
+  const session = sessionEnvironment(actor.env);
+  const sessionId = session ? await currentSessionId(session, request) : null;
+  const [signedIn, record] = await Promise.all([
+    sessionId === null
+      ? null
+      : actor.env.DB.prepare(
+          "SELECT created_at AS createdAt FROM sessions WHERE session_id = ? AND user_id = ?",
+        )
+          .bind(sessionId, actor.user.userId)
+          .first<{ createdAt: number }>(),
+    getUserRecord(actor.env.DB, actor.user.userId),
+  ]);
+  const url = new URL(request.url);
+  return {
+    db: actor.env.DB,
+    data: { DB: actor.env.DB, BUNDLES: actor.env.BUNDLES },
+    userId: actor.user.userId,
+    userName: record?.email ?? actor.user.userId,
+    site: { origin: url.origin, rpId: url.hostname },
+    signedInAt: signedIn?.createdAt ?? null,
+    now: Math.floor(Date.now() / 1000),
+  };
+}

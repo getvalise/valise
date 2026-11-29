@@ -1,7 +1,9 @@
 import { unpublishedMemorySql } from "~/search/memory-source";
 import { readTodayTag } from "./board";
 import { type CoreMemory, readCores } from "./core-memory";
+import { awaitingApproval } from "./hook-runnables";
 import { type JobAlert, jobAlerts, jobAlertText } from "./job-health";
+import { RECENT_PASSKEY_SECONDS, recentPasskeys } from "./passkeys";
 import { queryTodos } from "./todo-query";
 
 export const BRIEF_PROJECTS = 3;
@@ -352,6 +354,34 @@ export function renderWorktreeClaims(
 }
 
 /**
+ * What only the owner can act on for runnable hooks (ADR-0023): entries
+ * awaiting approval, and passkeys added in the last 7 days, so a passkey an
+ * agent added does not go unnoticed. "" when there is neither.
+ */
+export async function renderHookAttention(
+  db: D1Database,
+  userId: string,
+  now: number,
+): Promise<string> {
+  const [names, passkeys] = await Promise.all([
+    awaitingApproval(db, userId, now),
+    recentPasskeys(db, userId, now - RECENT_PASSKEY_SECONDS),
+  ]);
+  const lines: string[] = [];
+  if (names.length) {
+    lines.push(
+      `${names.length} ${names.length === 1 ? "hook" : "hooks"} awaiting approval in the console (Hooks page; tell the user, an agent cannot approve): ${names.map(cut).join(", ")}.`,
+    );
+  }
+  for (const passkey of passkeys) {
+    lines.push(
+      `Passkey "${cut(passkey.name)}" added ${new Date(passkey.createdAt * 1000).toISOString().slice(0, 10)}; tell the user, and if they did not add it they remove it on the console's Account page.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
  * The hook's session brief. With a project, that project's brief, or the
  * unscoped one when the project has nothing to brief (a remote whose name no
  * project uses); with a `cwd`, the claims of that worktree first.
@@ -370,6 +400,7 @@ export async function readStartupBrief(
       )
     : "";
   if (input.claimedOnly) return claims;
+  const attention = await renderHookAttention(db, userId, seconds);
   let brief = input.project
     ? renderStartupBrief(
         await readProjectBrief(db, userId, { project: input.project }, seconds),
@@ -377,7 +408,8 @@ export async function readStartupBrief(
     : "";
   if (!brief)
     brief = renderStartupBrief(await readProjectBrief(db, userId, {}, seconds));
-  const text = [claims, brief].filter(Boolean).join("\n\n");
+  // The hook lines lead: the length cut below never reaches them.
+  const text = [attention, claims, brief].filter(Boolean).join("\n\n");
   return text.length <= MAX_STARTUP_BRIEF_LENGTH
     ? text
     : text.slice(0, text.lastIndexOf("\n", MAX_STARTUP_BRIEF_LENGTH - 1));

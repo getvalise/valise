@@ -208,30 +208,43 @@ export async function trimActivity(
   sessions: number;
   embeddingUsage: number;
   hookRuns: number;
+  challenges: number;
 }> {
-  const [calls, authEvents, sessions, embeddingUsage, _spend, hookRuns] =
-    await env.DB.batch<unknown>([
-      env.DB.prepare("DELETE FROM mcp_calls WHERE at < ?").bind(
-        now - CALL_RETENTION_MS,
-      ),
-      env.DB.prepare("DELETE FROM auth_events WHERE at < ?").bind(
-        now - AUTH_RETENTION_MS,
-      ),
-      env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(
-        Math.floor(now / 1000),
-      ),
-      trimEmbeddingUsageStatement(env.DB),
-      trimSpendStatement(env.DB),
-      env.DB.prepare("DELETE FROM hook_runs WHERE started_at < ?").bind(
-        Math.floor((now - HOOK_RUN_RETENTION_MS) / 1000),
-      ),
-    ]);
+  const [
+    calls,
+    authEvents,
+    sessions,
+    embeddingUsage,
+    _spend,
+    hookRuns,
+    challenges,
+  ] = await env.DB.batch<unknown>([
+    env.DB.prepare("DELETE FROM mcp_calls WHERE at < ?").bind(
+      now - CALL_RETENTION_MS,
+    ),
+    env.DB.prepare("DELETE FROM auth_events WHERE at < ?").bind(
+      now - AUTH_RETENTION_MS,
+    ),
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(
+      Math.floor(now / 1000),
+    ),
+    trimEmbeddingUsageStatement(env.DB),
+    trimSpendStatement(env.DB),
+    env.DB.prepare("DELETE FROM hook_runs WHERE started_at < ?").bind(
+      Math.floor((now - HOOK_RUN_RETENTION_MS) / 1000),
+    ),
+    // Passkey challenges live 5 minutes and are single use (ADR-0023).
+    env.DB.prepare(
+      "DELETE FROM webauthn_challenges WHERE expires_at <= ?",
+    ).bind(Math.floor(now / 1000)),
+  ]);
   return {
     calls: calls.meta.changes ?? 0,
     authEvents: authEvents.meta.changes ?? 0,
     sessions: sessions.meta.changes ?? 0,
     embeddingUsage: embeddingUsage.meta.changes ?? 0,
     hookRuns: hookRuns.meta.changes ?? 0,
+    challenges: challenges.meta.changes ?? 0,
   };
 }
 

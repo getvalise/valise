@@ -297,7 +297,13 @@ export async function listRunnables(
     const pending =
       own
         .filter((version) => version.state === "pending")
-        .sort((a, b) => b.proposedAt - a.proposedAt)[0] ?? null;
+        // Newest proposal first; within a second, the greater hash, as
+        // `decideRunnable` orders them, so the page and the check agree.
+        .sort(
+          (a, b) =>
+            b.proposedAt - a.proposedAt ||
+            (b.versionHash > a.versionHash ? 1 : -1),
+        )[0] ?? null;
     return {
       runnableId: entry.runnableId,
       name: entry.name,
@@ -557,4 +563,244 @@ export async function unreferencedHookFiles(
     .bind(now - HOOK_FILE_GRACE_SECONDS, now, HOOK_FILE_SWEEP_BATCH)
     .all<{ assetId: string; userId: string; objectId: string | null }>();
   return results;
+}
+
+// --- the owner's decisions --------------------------------------------------
+
+/** How many of an entry's versions its review lists. */
+export const HISTORY_LIMIT = 10;
+
+/** An entry by name, with every version state, newest proposal first. */
+export async function runnableHistory(
+  db: D1Database,
+  userId: string,
+  runnableId: string,
+  now = nowSeconds(),
+  limit = HISTORY_LIMIT,
+): Promise<RunnableVersion[]> {
+  const { results } = await db
+    .prepare(
+      `${SELECT_VERSION} WHERE v.user_id = ? AND v.runnable_id = ?
+        ORDER BY v.proposed_at DESC, v.version_hash LIMIT ?`,
+    )
+    .bind(userId, runnableId, limit)
+    .all<VersionRow>();
+  return results.map((row) => fromVersionRow(row, now));
+}
+
+/**
+ * The entry's approved versions, most recently approved first. The first is
+ * what runs; the next is what runs once the first is revoked.
+ */
+export async function approvedVersions(
+  db: D1Database,
+  userId: string,
+  runnableId: string,
+  now = nowSeconds(),
+): Promise<RunnableVersion[]> {
+  const { results } = await db
+    .prepare(
+      `${SELECT_VERSION} WHERE v.user_id = ? AND v.runnable_id = ?
+          AND d.decision = 'approved'
+        ORDER BY d.decision_id DESC LIMIT ?`,
+    )
+    .bind(userId, runnableId, HISTORY_LIMIT)
+    .all<VersionRow>();
+  return results.map((row) => fromVersionRow(row, now));
+}
+
+/**
+ * The version an entry ran last, for the review's diff when nothing runs
+ * now: the version whose approval is the latest, whatever happened after.
+ */
+export async function lastApprovedVersion(
+  db: D1Database,
+  userId: string,
+  runnableId: string,
+  now = nowSeconds(),
+): Promise<RunnableVersion | null> {
+  const row = await db
+    .prepare(
+      `SELECT d.version_hash AS versionHash FROM hook_runnable_decisions d
+         JOIN hook_runnable_versions v
+           ON v.user_id = d.user_id AND v.version_hash = d.version_hash
+        WHERE d.user_id = ? AND v.runnable_id = ? AND d.decision = 'approved'
+        ORDER BY d.decision_id DESC LIMIT 1`,
+    )
+    .bind(userId, runnableId)
+    .first<{ versionHash: string }>();
+  return row === null
+    ? null
+    : readRunnableVersion(db, userId, row.versionHash, now);
+}
+
+/**
+ * A hook file's text, read through its version's asset id, or null when it
+ * cannot be read or its bytes no longer match its hash. Hook assets are
+ * closed to every other asset read (ADR-0023), so this one carries the
+ * owner and `purpose = 'hook'` itself.
+ */
+export async function readHookFileText(
+  env: { DB: D1Database; BUNDLES: R2Bucket },
+  userId: string,
+  file: HookFile,
+): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `SELECT o.r2_key AS r2Key FROM assets a
+       JOIN objects o ON o.object_id = a.object_id AND o.user_id = a.user_id
+      WHERE a.asset_id = ? AND a.user_id = ? AND a.purpose = 'hook'`,
+  )
+    .bind(file.asset_id, userId)
+    .first<{ r2Key: string }>();
+  if (row === null) return null;
+  const object = await env.BUNDLES.get(row.r2Key);
+  if (object === null) return null;
+  const bytes = await object.arrayBuffer();
+  if ((await sha256Hex(bytes)) !== file.sha256) return null;
+  return new TextDecoder().decode(bytes);
+}
+
+export type Decision = "approved" | "rejected" | "revoked";
+
+/** The states each decision may be made from. */
+const DECIDABLE: Record<Decision, readonly VersionState[]> = {
+  approved: ["pending", "suspended"],
+  rejected: ["pending"],
+  revoked: ["approved"],
+};
+
+export type DecisionOutcome =
+  | { ok: true; version: RunnableVersion }
+  | { ok: false; error: string; version: RunnableVersion | null };
+
+/**
+ * Appends one decision on a version, when its state allows it. An approval
+ * is made only by the console's passkey ceremony, which passes the
+ * credential and the statement recording its use, so both land together;
+ * a pending version is approvable only while it is its entry's newest
+ * proposal, so a page left open never approves something superseded.
+ * Rejecting and revoking only take away what waits or runs.
+ */
+export async function decideRunnable(
+  db: D1Database,
+  userId: string,
+  versionHash: string,
+  decision: Decision,
+  options: {
+    credentialId?: string | null;
+    reason?: string | null;
+    with?: D1PreparedStatement[];
+  } = {},
+  now = nowSeconds(),
+): Promise<DecisionOutcome> {
+  const version = await readRunnableVersion(db, userId, versionHash, now);
+  if (version === null) {
+    return { ok: false, error: "No such version.", version: null };
+  }
+  if (!DECIDABLE[decision].includes(version.state)) {
+    return {
+      ok: false,
+      error: `This version is ${version.state}; it can no longer be ${decision}.`,
+      version,
+    };
+  }
+  if (decision === "approved" && version.state === "pending") {
+    const newer = await db
+      .prepare(
+        `SELECT 1 FROM hook_runnable_versions v
+          WHERE v.user_id = ?1 AND v.runnable_id = (
+                  SELECT runnable_id FROM hook_runnable_versions
+                   WHERE user_id = ?1 AND version_hash = ?2)
+            AND (v.proposed_at > ?3 OR (v.proposed_at = ?3 AND v.version_hash > ?2))
+            AND v.expires_at > ?4
+            AND NOT EXISTS (
+              SELECT 1 FROM hook_runnable_decisions d
+               WHERE d.user_id = v.user_id AND d.version_hash = v.version_hash
+                 AND d.at >= v.proposed_at)
+          LIMIT 1`,
+      )
+      .bind(userId, versionHash, version.proposedAt, now)
+      .first();
+    if (newer !== null) {
+      return {
+        ok: false,
+        error: "A newer version was proposed since; review that one.",
+        version,
+      };
+    }
+  }
+  // A decision counts against the proposal it was made on: never before it.
+  const at = Math.max(now, version.proposedAt);
+  const [inserted] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO hook_runnable_decisions (user_id, version_hash, decision, credential_id, at, reason)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        userId,
+        versionHash,
+        decision,
+        options.credentialId ?? null,
+        at,
+        options.reason ?? null,
+      ),
+    ...(options.with ?? []),
+  ]);
+  if ((inserted.meta.changes ?? 0) === 0) {
+    throw new Error("A hook decision was not recorded.");
+  }
+  const decided = await readRunnableVersion(db, userId, versionHash, now);
+  return decided === null
+    ? { ok: false, error: "No such version.", version: null }
+    : { ok: true, version: decided };
+}
+
+/** The names of entries with a version awaiting the owner. */
+export async function awaitingApproval(
+  db: D1Database,
+  userId: string,
+  now = nowSeconds(),
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT r.name FROM hook_runnable_versions v
+         JOIN hook_runnables r ON r.runnable_id = v.runnable_id AND r.user_id = v.user_id
+        WHERE v.user_id = ?1 AND v.expires_at > ?2
+          AND NOT EXISTS (
+            SELECT 1 FROM hook_runnable_decisions d
+             WHERE d.user_id = v.user_id AND d.version_hash = v.version_hash
+               AND d.at >= v.proposed_at)
+        ORDER BY r.name LIMIT 20`,
+    )
+    .bind(userId, now)
+    .all<{ name: string }>();
+  return results.map((row) => row.name);
+}
+
+/** Entries whose latest decision is a suspension, by runnable id. */
+export async function suspendedRunnables(
+  db: D1Database,
+  userId: string,
+): Promise<Set<string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT v.runnable_id AS runnableId, d.decision
+         FROM hook_runnable_decisions d
+         JOIN hook_runnable_versions v
+           ON v.user_id = d.user_id AND v.version_hash = d.version_hash
+        WHERE d.decision_id IN (
+          SELECT MAX(d2.decision_id) FROM hook_runnable_decisions d2
+            JOIN hook_runnable_versions v2
+              ON v2.user_id = d2.user_id AND v2.version_hash = d2.version_hash
+           WHERE d2.user_id = ?1 GROUP BY v2.runnable_id)
+          AND d.user_id = ?1`,
+    )
+    .bind(userId)
+    .all<{ runnableId: string; decision: string }>();
+  return new Set(
+    results
+      .filter((row) => row.decision === "suspended")
+      .map((row) => row.runnableId),
+  );
 }
