@@ -69,10 +69,12 @@ async function fixture({ embeddedNul = false } = {}) {
       ('skv_old','skl_owner',1,'old sandpiper','hash',1,'console'),
       ('skv_head','skl_owner',2,'sandpiper recovery owner skill','hash',2,'console'),
       ('skv_member','skl_member',1,'sandpiper recovery member skill','hash',2,'console');
-    INSERT INTO memories(memory_id,user_id,memory_type,title,body,source_agent,source_client,created_at,updated_at) VALUES
-      ('mem_a','local','reference','Sandpiper owner','unchanged head','drill','console',1,2),
-      ('mem_b','local','project','Sandpiper linked','a second note','drill','console',1,2),
-      ('mem_foreign','member','reference','Sandpiper member','private foreign content','drill','console',1,2);
+    -- last_used_at far ahead: memories dated 1970 would otherwise read as
+    -- unused for ninety days and leave search (ADR-0025).
+    INSERT INTO memories(memory_id,user_id,memory_type,title,body,source_agent,source_client,created_at,updated_at,last_used_at) VALUES
+      ('mem_a','local','reference','Sandpiper owner','unchanged head','drill','console',1,2,9999999999),
+      ('mem_b','local','project','Sandpiper linked','a second note','drill','console',1,2,9999999999),
+      ('mem_foreign','member','reference','Sandpiper member','private foreign content','drill','console',1,2,9999999999);
     INSERT INTO memory_revisions(revision_id,memory_id,revision,memory_type,title,body,created_at,created_by) VALUES('rev_old','mem_a',1,'reference','Old head','original historic text',1,'drill');
     INSERT INTO memory_links(link_id,from_memory_id,to_memory_id,kind,asserted_by,source_agent,source_client,created_at,confirmed_at,confirmed_by) VALUES('lnk_a','mem_a','mem_b','related','person','drill','console',1,1,'console');
     INSERT INTO memory_subjects(subject_id,user_id,name,kind,description,summary_memory_id,created_at,updated_at) VALUES
