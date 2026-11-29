@@ -19,10 +19,12 @@ async function seed(baseURL: string, request: Parameters<typeof mcp>[0]) {
     project,
     tags: [tag, "flaky"],
   });
+  // Unique per call: the write gate (ADR-0025) refuses a memory that
+  // repeats one an earlier test in this worker saved.
   const memory = await mcp<{ id: string }>(request, "save_memory", {
     type: "decision",
-    title: "Specs pin the clock rather than retry",
-    body: "A spec that reads the clock twice pins it in its fixture; a retry hides the race.",
+    title: `Specs pin the clock rather than retry, ${tag}`,
+    body: `A spec that reads the clock twice pins it in its fixture; a retry hides the race. Seen under ${tag} on run ${project}.`,
     tags: [tag],
   });
   const subject = `sub_${crypto.randomUUID()}`;
@@ -34,14 +36,19 @@ async function seed(baseURL: string, request: Parameters<typeof mcp>[0]) {
      INSERT INTO memory_subject_members (subject_id,memory_id,asserted_by,confirmed_at,confirmed_by,created_at)
        VALUES ('${subject}','${memory.id.replace(/^memory:/, "")}','person',1,'local',1);`,
   );
-  const now = Math.floor(Date.now() / 1000);
+  // Every session starts a minute into its UTC day. A session lasts at most
+  // about eight hours, so each stays inside the day the list groups it under
+  // and the date range matches, whatever the time of the run. Seeded
+  // relative to now, a session started late in the day ran past midnight
+  // and was active on two days (todo:tdo_0fde3aba-b564-42c7-83c6-dea0bb879424).
+  const today = Math.floor(Date.now() / 86_400_000) * 86_400 + 60;
   const ids = Array.from({ length: 8 }, () => `trn_${crypto.randomUUID()}`);
   await seedTranscripts(baseURL, "local", [
     {
       id: ids[0],
       title: "Why does the hedgerow spec flake on the second run?",
       project,
-      start: now - 3 * 3600,
+      start: today,
       prompts: 9,
       mention: [todo.id, memory.id],
     },
@@ -51,11 +58,20 @@ async function seed(baseURL: string, request: Parameters<typeof mcp>[0]) {
       project,
       client: index % 3 === 0 ? "codex" : "claude-code",
       device: index % 2 ? "desktop" : "laptop",
-      start: now - (index + 1) * 86_400,
+      start: today - (index + 1) * 86_400,
       prompts: 1 + (index % 4),
     })),
   ]);
-  return { project, tag, todo, subject, subjectName, linked: ids[0], ids };
+  return {
+    project,
+    tag,
+    todo,
+    subject,
+    subjectName,
+    linked: ids[0],
+    ids,
+    today,
+  };
 }
 
 test("transcripts read as prompts with folded tools, numbers, tags and subjects", async ({
@@ -96,7 +112,9 @@ test("transcripts read as prompts with folded tools, numbers, tags and subjects"
   );
 
   // A date range keeps the sessions active on those days.
-  const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+  const day = new Date((seeded.today - 3 * 86_400) * 1000)
+    .toISOString()
+    .slice(0, 10);
   await goto(
     page,
     `/activity/transcripts?project=${seeded.project}&from=${day}&to=${day}`,
@@ -104,9 +122,9 @@ test("transcripts read as prompts with folded tools, numbers, tags and subjects"
   await expect(page.locator(".item-row").first()).toContainText(
     "Synthetic session 3",
   );
-  // The range is a UTC day, and the list groups by the browser's local day,
-  // so in the hours where the two differ the sessions span two day lists.
-  // What matters is that no list holds the excluded sessions.
+  // The range and the day groups are both UTC days (`dayKey`). A session
+  // active on that day may be listed under the day it started, so what
+  // matters is that no list holds the excluded sessions.
   await expect(
     page.locator(".item-list", { hasText: "Synthetic session 1 " }),
   ).toHaveCount(0);
