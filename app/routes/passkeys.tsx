@@ -1,4 +1,7 @@
-import { consoleCeremony, requireSameOriginAction } from "~/console/context.server";
+import {
+  consoleCeremony,
+  requireSameOriginAction,
+} from "~/console/context.server";
 import {
   authorizeRegistration,
   beginApproval,
@@ -36,7 +39,11 @@ export async function action({ context, request }: Route.ActionArgs) {
       case "register-begin":
         return beginRegistration(ceremony);
       case "register-authorize":
-        return authorizeRegistration(ceremony, challengeId, body.assertion as never);
+        return authorizeRegistration(
+          ceremony,
+          challengeId,
+          body.assertion as never,
+        );
       case "register-finish":
         return finishRegistration(
           ceremony,

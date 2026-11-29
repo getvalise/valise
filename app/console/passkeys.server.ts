@@ -3,8 +3,8 @@ import {
   approvalChallenge,
   CHALLENGE_TTL_SECONDS,
   ES256,
-  RS256,
   type RegistrationInput,
+  RS256,
   toBase64Url,
   verifyAssertion,
   verifyRegistration,
@@ -78,7 +78,11 @@ function descriptor(passkey: Passkey) {
 }
 
 /** `PublicKeyCredentialRequestOptions`, with binary fields as base64url. */
-function requestOptions(site: Site, challenge: Uint8Array, passkeys: Passkey[]) {
+function requestOptions(
+  site: Site,
+  challenge: Uint8Array,
+  passkeys: Passkey[],
+) {
   return {
     challenge: toBase64Url(challenge),
     rpId: site.rpId,
@@ -253,7 +257,8 @@ export async function finishRegistration(
     challenge: toBase64Url(challenge.nonce),
     ...ceremony.site,
   });
-  if (!verified.ok) return refuse("registration", `Refused: ${verified.error}.`);
+  if (!verified.ok)
+    return refuse("registration", `Refused: ${verified.error}.`);
   const added = await addPasskey(
     ceremony.db,
     ceremony.userId,

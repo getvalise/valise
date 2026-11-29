@@ -77,21 +77,22 @@ export default function Account({ loaderData }: Route.ComponentProps) {
           Passkeys
         </h2>
         <p className="muted">
-          A passkey approves the commands your hooks run, so a browser an
-          agent drives cannot approve them with your session alone.{" "}
+          A passkey approves the commands your hooks run, so a browser an agent
+          drives cannot approve them with your session alone.{" "}
           {passkeys.length === 0
             ? "Your first passkey needs a sign-in less than 5 minutes old; after that, adding one asks for an existing passkey first."
             : "Adding another asks for one of these first."}
         </p>
         {passkeys.length ? (
-          <ul className="card-list">
+          <ul className="passkey-list">
             {passkeys.map((passkey) => (
               <li className="row" key={passkey.credentialId}>
                 <span>
                   <strong>{passkey.name}</strong>{" "}
                   <span className="muted">
-                    added <time dateTime={passkey.addedAt}>{passkey.added}</time>
-                    , {passkey.lastUsed}
+                    added{" "}
+                    <time dateTime={passkey.addedAt}>{passkey.added}</time>,{" "}
+                    {passkey.lastUsed}
                   </span>
                 </span>
                 <Form method="post" preventScrollReset>

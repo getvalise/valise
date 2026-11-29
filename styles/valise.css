@@ -3935,7 +3935,17 @@
   pre.hook-file {
     white-space: pre;
     padding-left: 0;
-    counter-reset: none;
+    max-width: 100%;
+  }
+
+  /* Flex and grid children default to min-width: auto, which lets a long
+     unwrapped line widen the column instead of scrolling inside its block. */
+  .hook-review,
+  .hook-review > *,
+  .hook-review section,
+  .hook-review section > div {
+    min-width: 0;
+    max-width: 100%;
   }
 
   pre.hook-file .line {
@@ -3970,6 +3980,25 @@
   .hook-review .decision .row {
     flex-wrap: wrap;
     gap: 0.75rem;
+  }
+
+  .passkey-list {
+    margin: 0 0 1.25rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .passkey-list li {
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.625rem 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  .passkey-list li:last-child {
+    border-bottom: 1px solid var(--rule);
   }
 
   .hook-review .file-meta {

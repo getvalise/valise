@@ -131,6 +131,8 @@ describe("browser credential store", () => {
         connected: false,
         firstSkill: false,
       }),
+      // Passkeys are the session's own too (ADR-0023); this member has none.
+      passkeys: [],
     });
   });
 });

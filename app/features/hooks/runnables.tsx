@@ -164,7 +164,9 @@ function Changes({ review }: { review: RunnableReview }) {
     <section>
       <h3>Changes since {review.baseline.versionHash.slice(0, 7)}</h3>
       {changed.length === 0 ? (
-        <p className="muted">The files are the same; only the fields above differ.</p>
+        <p className="muted">
+          The files are the same; only the fields above differ.
+        </p>
       ) : (
         changed.map((file) => (
           <div key={`change-${file.path}`}>
@@ -196,8 +198,8 @@ function FileText({
   if (file.text === null) {
     return (
       <p role="alert">
-        This file could not be read, or its bytes no longer match its hash.
-        This version cannot be approved.
+        This file could not be read, or its bytes no longer match its hash. This
+        version cannot be approved.
       </p>
     );
   }
@@ -227,7 +229,11 @@ function FileText({
 function Files({ review }: { review: RunnableReview }) {
   const current = review.files.filter((file) => file.status !== "removed");
   if (current.length === 0) {
-    return <p className="muted">This version has no files; it runs the command alone.</p>;
+    return (
+      <p className="muted">
+        This version has no files; it runs the command alone.
+      </p>
+    );
   }
   return (
     <section>
@@ -278,8 +284,8 @@ function Decision({
         <>
           <p>
             Approving lets every machine you sign in from run version{" "}
-            <code>{subject.versionHash.slice(0, 7)}</code> of {name}, exactly
-            as shown above
+            <code>{subject.versionHash.slice(0, 7)}</code> of {name}, exactly as
+            shown above
             {running && running.versionHash !== subject.versionHash
               ? `, in place of ${running.versionHash.slice(0, 7)}`
               : ""}
@@ -288,8 +294,7 @@ function Decision({
           <div className="row">
             {!review.readable ? (
               <p role="alert">
-                A file of this version cannot be read, so it cannot be
-                approved.
+                A file of this version cannot be read, so it cannot be approved.
               </p>
             ) : hasPasskey ? (
               <ApproveWithPasskey versionHash={subject.versionHash} />
@@ -394,7 +399,13 @@ function History({
                 <code>{version.versionHash.slice(0, 7)}</code>
               </td>
               <td>{version.state}</td>
-              <td>{new Date(version.proposedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</td>
+              <td>
+                {new Date(version.proposedAt * 1000)
+                  .toISOString()
+                  .slice(0, 16)
+                  .replace("T", " ")}{" "}
+                UTC
+              </td>
               <td>{agentName(version.sourceAgent)}</td>
             </tr>
           ))}
@@ -438,7 +449,9 @@ export function RunnableReviewView({
         </h2>
         <p className="muted">{heading}</p>
         {subject ? (
-          <p className="muted">{versionLine(subject, agentName(subject.sourceAgent))}</p>
+          <p className="muted">
+            {versionLine(subject, agentName(subject.sourceAgent))}
+          </p>
         ) : null}
         {expiredNote ? <p>{expiredNote}</p> : null}
       </header>

@@ -1,14 +1,14 @@
+import { type RiskFlag, riskFlags } from "~/concepts/hook-risk";
 import {
   approvedVersions,
   type HookFile,
   lastApprovedVersion,
   listRunnables,
-  readHookFileText,
   type RunnableEntry,
   type RunnableVersion,
+  readHookFileText,
   runnableHistory,
 } from "~/concepts/hook-runnables";
-import { riskFlags, type RiskFlag } from "~/concepts/hook-risk";
 import { type DiffLine, diffLines } from "~/concepts/line-diff";
 import { nowSeconds } from "~/r2/objects";
 
@@ -133,7 +133,12 @@ export async function readRunnableReview(
   if (subject && running && running.versionHash !== subject.versionHash) {
     baseline = running;
   } else if (subject && subject.versionHash !== running?.versionHash) {
-    const last = await lastApprovedVersion(env.DB, userId, entry.runnableId, now);
+    const last = await lastApprovedVersion(
+      env.DB,
+      userId,
+      entry.runnableId,
+      now,
+    );
     baseline = last && last.versionHash !== subject.versionHash ? last : null;
   }
   const afterRevoke =

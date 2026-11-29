@@ -59,7 +59,10 @@ describe("registration", () => {
         ),
         "not for app.valise.run",
       ],
-      [verifyRegistration(await passkey.create(site, 0x01), site), "verify the person"],
+      [
+        verifyRegistration(await passkey.create(site, 0x01), site),
+        "verify the person",
+      ],
       [verifyRegistration(await passkey.create(site, 0x04), site), "touched"],
     ];
     for (const [result, reason] of cases) {
@@ -77,7 +80,10 @@ describe("registration", () => {
       { ...answer, credentialId: toBase64Url(new Uint8Array(16)) },
       site,
     );
-    expect(result).toEqual({ ok: false, error: "the credential id does not match" });
+    expect(result).toEqual({
+      ok: false,
+      error: "the credential id does not match",
+    });
   });
 
   it("refuses a key type it cannot verify", async () => {
@@ -87,7 +93,10 @@ describe("registration", () => {
       { ...answer, publicKeyAlgorithm: -8 },
       site,
     );
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("ES256") });
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("ES256"),
+    });
   });
 });
 
@@ -148,7 +157,11 @@ describe("assertion", () => {
   it("takes a counter that rises and refuses one that does not", async () => {
     const { passkey, credential } = await stored(ES256, 5);
     expect(
-      await verifyAssertion(await passkey.get(site, { bump: 1 }), credential, site),
+      await verifyAssertion(
+        await passkey.get(site, { bump: 1 }),
+        credential,
+        site,
+      ),
     ).toEqual({ ok: true, signCount: 6 });
     expect(
       await verifyAssertion(
@@ -165,7 +178,10 @@ describe("helpers", () => {
     const nonce = new Uint8Array(32).fill(1);
     const a = await approvalChallenge(nonce, "a".repeat(64));
     const b = await approvalChallenge(nonce, "b".repeat(64));
-    const c = await approvalChallenge(new Uint8Array(32).fill(2), "a".repeat(64));
+    const c = await approvalChallenge(
+      new Uint8Array(32).fill(2),
+      "a".repeat(64),
+    );
     expect(a).toHaveLength(32);
     expect(toBase64Url(a)).not.toBe(toBase64Url(b));
     expect(toBase64Url(a)).not.toBe(toBase64Url(c));
@@ -183,7 +199,15 @@ describe("helpers", () => {
     const r = new Uint8Array(32).fill(0x7f);
     const s = new Uint8Array(32).fill(0x80);
     const der = new Uint8Array([
-      0x30, 0x45, 0x02, 0x20, ...r, 0x02, 0x21, 0x00, ...s,
+      0x30,
+      0x45,
+      0x02,
+      0x20,
+      ...r,
+      0x02,
+      0x21,
+      0x00,
+      ...s,
     ]);
     expect(derToRaw(der)).toEqual(new Uint8Array([...r, ...s]));
     expect(derToRaw(new Uint8Array([0x31, 0x00]))).toBeNull();

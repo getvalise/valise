@@ -25,7 +25,10 @@ export function toBase64Url(bytes: Uint8Array | ArrayBuffer): string {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let binary = "";
   for (const byte of view) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 /** Null for anything that is not base64url. */
@@ -81,9 +84,8 @@ export async function approvalChallenge(
   if (!/^[0-9a-f]{64}$/.test(versionHash)) {
     throw new Error("A version hash is 64 lowercase hex characters.");
   }
-  const hash = Uint8Array.from(
-    versionHash.match(/../g) ?? [],
-    (pair) => Number.parseInt(pair, 16),
+  const hash = Uint8Array.from(versionHash.match(/../g) ?? [], (pair) =>
+    Number.parseInt(pair, 16),
   );
   return sha256(concat(nonce, hash));
 }
@@ -232,7 +234,9 @@ export type VerifiedCredential = {
 export async function verifyRegistration(
   input: RegistrationInput,
   expected: Expected,
-): Promise<{ ok: true; credential: VerifiedCredential } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; credential: VerifiedCredential } | { ok: false; error: string }
+> {
   const clientData = fromBase64Url(input.clientDataJSON);
   const authData = fromBase64Url(input.authenticatorData);
   const publicKey = fromBase64Url(input.publicKey);
@@ -289,8 +293,7 @@ export async function verifyAssertion(
   const key = await importPublicKey(spki, credential.algorithm);
   if (key === null) return { ok: false, error: "the stored key is unusable" };
   const signed = concat(authData, await sha256(clientData));
-  const raw =
-    credential.algorithm === ES256 ? derToRaw(signature) : signature;
+  const raw = credential.algorithm === ES256 ? derToRaw(signature) : signature;
   if (raw === null) return { ok: false, error: "the signature is malformed" };
   const valid = await crypto.subtle.verify(
     importParameters(credential.algorithm).verify,
@@ -298,7 +301,8 @@ export async function verifyAssertion(
     raw as BufferSource,
     signed as BufferSource,
   );
-  if (!valid) return { ok: false, error: "the passkey's signature does not verify" };
+  if (!valid)
+    return { ok: false, error: "the passkey's signature does not verify" };
   // A counter of 0 on both sides is a passkey that keeps none (synced ones).
   if (
     (data.signCount !== 0 || credential.signCount !== 0) &&

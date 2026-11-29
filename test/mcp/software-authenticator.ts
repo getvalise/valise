@@ -81,10 +81,19 @@ export async function softwarePasskey(
       count,
     );
     if (!attested) return head;
-    const length = new Uint8Array([credentialId.length >> 8, credentialId.length & 0xff]);
+    const length = new Uint8Array([
+      credentialId.length >> 8,
+      credentialId.length & 0xff,
+    ]);
     // AAGUID of zeros, the id, and a stand-in for the COSE key the server
     // never parses (it takes `getPublicKey()` instead).
-    return concat(head, new Uint8Array(16), length, credentialId, new Uint8Array([0xa0]));
+    return concat(
+      head,
+      new Uint8Array(16),
+      length,
+      credentialId,
+      new Uint8Array([0xa0]),
+    );
   }
 
   return {

@@ -54,8 +54,12 @@ function toBuffer(value: string): ArrayBuffer {
 function toBase64Url(buffer: ArrayBuffer | null): string {
   if (buffer === null) return "";
   let binary = "";
-  for (const byte of new Uint8Array(buffer)) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  for (const byte of new Uint8Array(buffer))
+    binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 type Descriptor = { type: "public-key"; id: string; transports?: string[] };
@@ -135,8 +139,7 @@ function reason(error: unknown, nothing: string): string {
 export function usePasskeySupport(): boolean | null {
   const [supported, setSupported] = useState<boolean | null>(null);
   useEffect(() => {
-    const { PublicKeyCredential, AuthenticatorAttestationResponse } =
-      browser();
+    const { PublicKeyCredential, AuthenticatorAttestationResponse } = browser();
     setSupported(
       typeof PublicKeyCredential === "function" &&
         AuthenticatorAttestationResponse !== undefined &&
@@ -169,7 +172,10 @@ export function AddPasskey() {
       setStatus({ kind: "working", label: "Asking for the passkey…" });
       let begun = await step("register-begin");
       if (begun.step === "authorize") {
-        setStatus({ kind: "working", label: "Confirm with an existing passkey…" });
+        setStatus({
+          kind: "working",
+          label: "Confirm with an existing passkey…",
+        });
         begun = await step("register-authorize", {
           challengeId: begun.challengeId,
           assertion: await assert(begun.options as Json),
@@ -244,7 +250,10 @@ export function ApproveWithPasskey({
         versionHash,
         assertion,
       });
-      setStatus({ kind: "done", message: "Approved. It runs from each machine's next session." });
+      setStatus({
+        kind: "done",
+        message: "Approved. It runs from each machine's next session.",
+      });
       revalidator.revalidate();
     } catch (error) {
       setStatus({

@@ -49,7 +49,9 @@ export async function listPasskeys(
   userId: string,
 ): Promise<Passkey[]> {
   const { results } = await db
-    .prepare(`${SELECT_PASSKEY} WHERE user_id = ? ORDER BY created_at, credential_id`)
+    .prepare(
+      `${SELECT_PASSKEY} WHERE user_id = ? ORDER BY created_at, credential_id`,
+    )
     .bind(userId)
     .all<PasskeyRow>();
   return results.map(fromRow);
@@ -84,7 +86,8 @@ export async function recentPasskeys(
 }
 
 export function passkeyName(value: unknown, now: number): string {
-  const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  const name =
+    typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
   if (name) return name.slice(0, MAX_PASSKEY_NAME);
   return `Passkey added ${new Date(now * 1000).toISOString().slice(0, 10)}`;
 }
