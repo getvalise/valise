@@ -316,6 +316,58 @@ describe("current vector candidates", () => {
     });
   });
 
+  it("starts the vector stage without waiting for the lexical read", async () => {
+    const meaning = await add();
+    await add("Lexical", "zeppelin is an unrelated term");
+    returns(await match(meaning.id));
+    let embedded = () => {};
+    const embedding = new Promise<void>((resolve) => {
+      embedded = resolve;
+    });
+    run.mockImplementation(async () => {
+      embedded();
+      return { data: [vector] };
+    });
+    // The FTS read is held until the query embedding has been asked for, so
+    // a search that ran the two stages one after the other fails here.
+    type Gated = Pick<D1PreparedStatement, "all"> & {
+      bind: (...values: unknown[]) => Gated;
+    };
+    const gate = (statement: D1PreparedStatement): Gated => ({
+      bind: (...values) => gate(statement.bind(...values)),
+      all: async <T>() => {
+        await Promise.race([
+          embedding,
+          new Promise((_resolve, reject) =>
+            setTimeout(
+              () => reject(new Error("FTS read ran before the vector stage")),
+              1000,
+            ),
+          ),
+        ]);
+        return statement.all<T>();
+      },
+    });
+    const gated = new Proxy(db, {
+      get(target, property) {
+        if (property === "prepare")
+          return (sql: string) =>
+            sql.includes("search_docs_fts")
+              ? gate(target.prepare(sql))
+              : target.prepare(sql);
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const result = await rerankedSearch({ ...bindings, DB: gated }, "hybrid", {
+      userId: "local",
+      query: "zeppelin",
+    });
+    expect(result.hits.map((h) => h.title)).toEqual(["Meaning", "Lexical"]);
+    expect(result.rerank).toMatchObject({ backend: "jev", reranked: true });
+  });
+
   it("works when the lexical half is empty", async () => {
     const memory = await add();
     returns(await match(memory.id));

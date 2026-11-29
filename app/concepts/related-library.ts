@@ -60,13 +60,15 @@ export async function relatedLibraryItem(
         hit.score >= RELATED_BAR,
     );
     if (!strong.length) return null;
-    const used = await lastUse(
-      db,
-      userId,
-      strong.map((hit) => hit.conceptId),
-    );
+    const [used, titles] = await Promise.all([
+      lastUse(
+        db,
+        userId,
+        strong.map((hit) => hit.conceptId),
+      ),
+      itemTitles(db, userId, strong),
+    ]);
     const since = now - RECENT_USE_DAYS * 86_400;
-    const titles = await itemTitles(db, userId, strong);
     // A passage hit is titled by its locator, often empty: name the item
     // itself, and offer nothing that cannot be named.
     const pick = strong.find(

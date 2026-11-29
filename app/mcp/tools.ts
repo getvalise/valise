@@ -414,18 +414,20 @@ export async function createServer(
             : scoped,
         );
       }
-      const oriented =
-        input.project && scoped.projects.items.length === 0
-          ? await unknownProject(input.project, input.since, scoped)
-          : scoped;
-      const brief = {
-        ...oriented,
-        subjects: await store.subjects.brief(input.project ?? null),
-      };
       // About what the session is most likely to work on: its claim, else
-      // the next ready to-do. Absent unless something clears the bar.
-      const focus = brief.claimed.items[0] ?? brief.ready.items[0];
-      const related = focus ? await store.library.related(focus.title) : null;
+      // the next ready to-do. Absent unless something clears the bar. The
+      // related lookup (a reranked search, most of this call's time) needs
+      // only the focus, so subjects and the unknown-project hint run beside
+      // it rather than before it.
+      const focus = scoped.claimed.items[0] ?? scoped.ready.items[0];
+      const [oriented, subjects, related] = await Promise.all([
+        input.project && scoped.projects.items.length === 0
+          ? unknownProject(input.project, input.since, scoped)
+          : scoped,
+        store.subjects.brief(input.project ?? null),
+        focus ? store.library.related(focus.title) : null,
+      ]);
+      const brief = { ...oriented, subjects };
       return textResult(
         related ? { ...brief, related_library: related } : brief,
       );
