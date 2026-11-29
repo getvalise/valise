@@ -19,6 +19,17 @@ export function shouldRevalidate({
   if (formMethod || currentUrl.pathname !== nextUrl.pathname) {
     return defaultShouldRevalidate;
   }
+  // The board reads a card's thread, files and relations only when it opens,
+  // so opening one asks the loader; the cards keep their ranks, so nothing on
+  // the board moves for it. Closing one asks nothing.
+  const opening = nextUrl.searchParams.get("open");
+  if (
+    nextUrl.searchParams.get("view") === "board" &&
+    opening &&
+    opening !== currentUrl.searchParams.get("open")
+  ) {
+    return defaultShouldRevalidate;
+  }
   const rest = (url: URL) => {
     const params = new URLSearchParams(url.search);
     params.delete("open");

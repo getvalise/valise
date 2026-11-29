@@ -36,6 +36,9 @@ export const TABLES = [
   // The run log is the weekly clock; without it a restore proposes early.
   "memory_promotions",
   "promotion_runs",
+  // A person's board columns and card order (docs/design/board.md).
+  "todo_boards",
+  "todo_board_order",
   "objects",
   "assets",
   "asset_folders",

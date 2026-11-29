@@ -1,10 +1,12 @@
 import { Link } from "react-router";
+import { Icon } from "~/components/icon";
 import type { useLiveList } from "~/components/infinite-list";
 import { ListToolbar } from "~/components/list-toolbar";
 import { ListControls } from "~/components/ui";
 import { Button } from "~/components/ui/button";
-import { listHref } from "~/concepts/list-filters";
+import { type ListFilters, listHref } from "~/concepts/list-filters";
 import type { loader } from "~/console/todos.server";
+import { EDIT_COLUMNS } from "./board-columns";
 import type { Todo } from "./types";
 
 export function TodoListControls({
@@ -12,7 +14,8 @@ export function TodoListControls({
   live,
 }: {
   data: Awaited<ReturnType<typeof loader>>;
-  live: ReturnType<typeof useLiveList<Todo>>;
+  /** The list's live search; the board searches on submit. */
+  live?: ReturnType<typeof useLiveList<Todo>>;
 }) {
   const { filters } = data;
   return (
@@ -24,10 +27,12 @@ export function TodoListControls({
         projectCounts={data.projects}
         tagCounts={data.facets}
         vocabulary={data.vocabulary}
+        extra={filters.view ? { view: filters.view } : {}}
       >
+        <ViewSwitch filters={filters} />
         {/* Blocked rows drop out of list_ready, so this is where a person
             finds the ones whose blocker may have cleared. */}
-        {data.blockedCount > 0 || filters.blocked ? (
+        {!filters.view && (data.blockedCount > 0 || filters.blocked) ? (
           <Button asChild className="h-8" size="sm" variant="outline">
             <Link
               aria-pressed={filters.blocked ? "true" : "false"}
@@ -46,7 +51,7 @@ export function TodoListControls({
         ) : null}
         {/* Done rows are out of the list unless asked for: what is left to do
             is the working list. A blocked-only list holds none to show. */}
-        {data.doneCount > 0 && !filters.blocked ? (
+        {!filters.view && data.doneCount > 0 && !filters.blocked ? (
           <Button asChild className="h-8" size="sm" variant="outline">
             <Link
               className="todo-done-toggle"
@@ -60,7 +65,55 @@ export function TodoListControls({
             </Link>
           </Button>
         ) : null}
+        {filters.view === "board" ? (
+          <Button asChild className="h-8" size="sm" variant="outline">
+            <Link
+              className="board-columns-open"
+              preventScrollReset
+              replace
+              to={listHref("/todos", filters, { edit: EDIT_COLUMNS })}
+            >
+              Edit columns
+            </Link>
+          </Button>
+        ) : null}
       </ListToolbar>
     </ListControls>
+  );
+}
+
+/**
+ * List or board: the same to-dos and filters, two layouts. The view is in
+ * the URL (P3), so each link keeps the filters and drops what only one view
+ * reads: the board has no pages, the list no open card it did not load.
+ */
+function ViewSwitch({ filters }: { filters: ListFilters }) {
+  const to = (view: "board" | undefined) =>
+    listHref("/todos", {
+      ...filters,
+      page: undefined,
+      showDone: view ? undefined : filters.showDone,
+      blocked: view ? undefined : filters.blocked,
+      view,
+    });
+  return (
+    <nav aria-label="View" className="view-switch">
+      <Link
+        aria-current={filters.view ? undefined : "page"}
+        preventScrollReset
+        to={to(undefined)}
+      >
+        <Icon name="list" size={14} />
+        List
+      </Link>
+      <Link
+        aria-current={filters.view === "board" ? "page" : undefined}
+        preventScrollReset
+        to={to("board")}
+      >
+        <Icon name="board" size={14} />
+        Board
+      </Link>
+    </nav>
   );
 }

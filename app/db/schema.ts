@@ -5,6 +5,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -856,6 +857,38 @@ export const spendDaily = sqliteTable(
     primaryKey({ columns: [table.userId, table.day, table.category] }),
     index("spend_daily_day").on(table.day),
   ],
+);
+
+/**
+ * A person's board columns (docs/design/board.md): `columns_json` is
+ * `BoardColumn[]` from `app/concepts/board.ts`. `project` is `''` for the
+ * person's default board, or one project's own columns.
+ */
+export const todoBoards = sqliteTable(
+  "todo_boards",
+  {
+    userId: text("user_id").notNull(),
+    project: text("project").notNull().default(""),
+    columnsJson: text("columns_json").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.project] })],
+);
+
+/**
+ * Where a person moved each card on the board: one rank per to-do, which
+ * every filtered board shows a slice of. A card never moved ranks by its
+ * `created_at`, so a new one lands last. docs/design/board.md.
+ */
+export const todoBoardOrder = sqliteTable(
+  "todo_board_order",
+  {
+    userId: text("user_id").notNull(),
+    todoId: text("todo_id").notNull(),
+    rank: real("rank").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.todoId] })],
 );
 
 /** Deployment-owned resumable initial backfill, never an external-index acknowledgement. */
