@@ -1,4 +1,5 @@
 import { supersededMemorySql } from "~/search/memory-source";
+import { type CoreMemory, readCores } from "./core-memory";
 import { queryTodos } from "./todo-query";
 
 export const BRIEF_PROJECTS = 3;
@@ -35,6 +36,8 @@ export type BriefRows = {
   claimed: TodoPage;
   blocked: TodoPage;
   completed: TodoPage;
+  /** The asked-for project's core memory and the global one. ADR-0025. */
+  cores: { project: CoreMemory | null; global: CoreMemory | null };
 };
 
 export type BriefWindow = {
@@ -70,7 +73,7 @@ export async function loadBriefRows(
 ): Promise<BriefRows> {
   const { now, since, project } = window;
   const todoProject = project ?? undefined;
-  const [projects, memories, ready, claimed, blocked, completed] =
+  const [projects, memories, ready, claimed, blocked, completed, cores] =
     await Promise.all([
       db
         .prepare(`WITH activity AS (
@@ -142,6 +145,7 @@ export async function loadBriefRows(
         now,
         { sampleBy: "completion" },
       ),
+      readCores(db, userId, project),
     ]);
   // Facets only for the bounded selected projects, never every rollup. They
   // ride on the projects read, so the brief waits on no second round trip.
@@ -163,6 +167,7 @@ export async function loadBriefRows(
     claimed,
     blocked,
     completed,
+    cores,
   };
 }
 
@@ -209,6 +214,8 @@ export function selectBrief(rows: BriefRows, window: BriefWindow) {
     generated_at: window.now,
     project: window.project,
     window: { since: window.since, until: window.now },
+    // Whole, never cut: what every session in the project starts from.
+    core: rows.cores,
     note: "Bounded orientation, not a complete store or lease authority. Fetch ids before acting; list_todos paginates stored states, list_ready selects work to claim. Blocked includes stored blocked tasks and pending work waiting on manual reasons or unfinished dependencies; state and blocked_on are unchanged. State mirrors the coordinator asynchronously.",
     projects: {
       limit: BRIEF_PROJECTS,
@@ -355,15 +362,22 @@ export async function readStartupBrief(
 
 /** The brief as hook text; each to-do's status follows its line. */
 export function renderStartupBrief(brief: ProjectBrief): string {
+  // The global core alone does not make a project's brief worth sending, so
+  // a project nothing is filed under still falls back to the unscoped brief,
+  // which carries it.
   if (
     !brief.projects.items.length &&
     !brief.changed_memories.items.length &&
+    !brief.core.project &&
+    !(brief.project === null && brief.core.global) &&
     ![brief.ready, brief.claimed, brief.blocked, brief.completed].some(
       (part) => part.items.length,
     )
   )
     return "";
   const lines = [
+    ...coreLines(brief.core.project),
+    ...coreLines(brief.core.global),
     "Recent work, for orientation only; fetch before relying on any of it.",
     `Generated ${brief.generated_at}; completion and memory window ${brief.window.since}–${brief.window.until} (Unix seconds).`,
     brief.note,
@@ -410,6 +424,20 @@ export function renderStartupBrief(brief: ProjectBrief): string {
       text.lastIndexOf("\n", MAX_STARTUP_BRIEF_LENGTH - note.length),
     ) + note
   );
+}
+
+/** A core memory as hook text: its heading line, then its body whole. */
+function coreLines(core: CoreMemory | null): string[] {
+  if (!core) return [];
+  const name =
+    core.project === null
+      ? "Global core memory"
+      : `Core memory for ${cut(core.project)}`;
+  return [
+    `${name} (${core.id}, ${core.chars} of ${core.cap} characters, saved by ${core.saved_by} at ${core.updated_at}); change it with edit_memory and patch:`,
+    core.text,
+    "",
+  ];
 }
 
 function cut(text: string): string {

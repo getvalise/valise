@@ -5,6 +5,7 @@ import {
   listMemoryAttachments,
   setFileAttached,
 } from "~/concepts/attachments";
+import { readCores } from "~/concepts/core-memory";
 import {
   answerQuestion,
   openQuestionCount,
@@ -298,8 +299,11 @@ function memoryStore(
         id: string,
         edit: Partial<MemoryEdit>,
         relates: readonly MemoryRelation[] = [],
-      ) => editMemory(data, id, edit, provenance, relates),
+        options: { expectedBody?: string } = {},
+      ) => editMemory(data, id, edit, provenance, relates, options),
       get: (id: string) => getMemory(db, userId, id),
+      /** The project's core memory and the global one. ADR-0025. */
+      cores: (project: string | null) => readCores(db, userId, project),
       list: (filters: ListFilters = {}, window?: ListWindow) =>
         listMemories(db, userId, filters, window),
       count: (filters: ListFilters = {}) => countMemories(db, userId, filters),

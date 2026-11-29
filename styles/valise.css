@@ -924,6 +924,53 @@
     background: var(--paper);
   }
 
+  /* A project's core memory above its list (ADR-0025). */
+  .core-memory {
+    display: grid;
+    gap: 0.75rem;
+    margin-block-end: 1.5rem;
+    padding: 1rem;
+    min-width: 0;
+  }
+
+  .core-memory-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+  }
+
+  .core-memory-head h2 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .core-memory-meta {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--ink-2);
+  }
+
+  .core-memory-body {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .core-memory-field textarea {
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 0.8125rem;
+  }
+
+  .core-memory-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+  }
+
   /*
  * A list shares hairlines rather than giving every item its own box. The
  * rules are outlines because an outline takes no space: adjacent cards

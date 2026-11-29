@@ -307,3 +307,23 @@ agent sees on a write it expected to succeed.
   or Codex session that saves into a project and never reads its core. Kept
   open by: the core is an ordinary memory, so `search` returns it, and the
   server instructions can name it.
+
+## Amendment, 2026-11-29: what the baseline measured, and the core as built
+
+The baseline is `docs/research/2026-11-29-memory-baseline.md`. Brief size is
+`get_brief`'s `mcp_calls.result_bytes` over 30 days rather than the
+characters of its result and of the rendered brief: the rendered brief has no
+production read path an agent may use, and is bounded at 7,800 characters by
+construction. The correction count found 14 owner corrections in 61
+owner-typed candidate turns, 4 of them on something already saved.
+
+The core shipped as decided above, with three details the decision left
+open. A patch that removes a whole line removes its line break, and a patch
+that would leave the body empty is refused. "Saved by" is the newest
+revision's editor, else the creator. In the console, the global core sits
+above the unfiltered `/memories` list and a project's above
+`/memories?project=<name>`; `?core=edit` opens the editor with or without
+scripting. The partial unique index is migration `0072_memory_core.sql`;
+drizzle-kit quotes an index expression as a column name, so its SQL is
+written by hand.
+

@@ -166,6 +166,11 @@ export const memories = sqliteTable(
       table.updatedAt,
       table.memoryId,
     ),
+    // One live core memory per project, and one with no project (the global
+    // core), compared ignoring case. ADR-0025.
+    uniqueIndex("memories_one_live_core")
+      .on(table.userId, sql`lower(coalesce(${table.project}, ''))`)
+      .where(sql`${table.memoryType} = 'core' AND ${table.deletedAt} IS NULL`),
   ],
 );
 
