@@ -2,6 +2,7 @@ import type { TodoCoordinator } from "~/do/todo-coordinator";
 import { uuid7 } from "~/lib/uuid7";
 import { docKey, projectTodo } from "~/search/project";
 import { projectionStatement } from "~/search/write";
+import { foldSpellings } from "./drift";
 import { everyTagSql, type ListFilters, tagsParam } from "./list-filters";
 import type { Provenance } from "./memories";
 import type { ListWindow } from "./pagination";
@@ -35,6 +36,11 @@ export async function createTodo(
   input: TodoDraft,
   provenance: Provenance,
 ): Promise<{ id: string; title: string; createdAt: number }> {
+  // An existing spelling of the project wins (drift hygiene); tags stay as given.
+  const { project } = await foldSpellings(env.DB, provenance.userId, {
+    project: input.project,
+  });
+  input = { ...input, project: project ?? null };
   const todoId = `tdo_${crypto.randomUUID()}`;
   const now = Math.floor(Date.now() / 1000);
   if (input.parent !== undefined || input.depends_on?.length) {

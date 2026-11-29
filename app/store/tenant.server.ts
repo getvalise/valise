@@ -5,6 +5,13 @@ import {
   listMemoryAttachments,
   setFileAttached,
 } from "~/concepts/attachments";
+import {
+  answerQuestion,
+  openQuestionCount,
+  readTidy,
+  redoMerge,
+  undoMerge,
+} from "~/concepts/drift";
 import { listFacets } from "~/concepts/facets";
 import type { ListFilters } from "~/concepts/list-filters";
 import {
@@ -272,6 +279,15 @@ function memoryStore(
     files: fileStore(data, userId),
     review: reviewStore(data, userId, provenance),
     subjects: subjectStore(data, userId, provenance),
+    /** Drift hygiene's merge log, undo and the owner's questions. */
+    tidy: Object.freeze({
+      read: () => readTidy(db, userId),
+      openQuestions: () => openQuestionCount(db, userId),
+      undo: (mergeId: string) => undoMerge(data, userId, mergeId),
+      redo: (mergeId: string) => redoMerge(data, userId, mergeId),
+      answer: (questionId: string, answer: "accept" | "decline") =>
+        answerQuestion(data, provenance, questionId, answer),
+    }),
     library: libraryStore(data, userId, provenance),
     sources: sourceStore(data, userId, provenance),
     transcripts: transcriptStore(data, userId, provenance),

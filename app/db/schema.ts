@@ -2285,3 +2285,120 @@ export const transcriptTurns = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.transcriptId, table.position] })],
 );
+
+// --- Drift hygiene ----------------------------------------------------------
+
+/**
+ * One row per account per nightly drift-hygiene pass: when it ran, whether it
+ * finished, and what it did, so a stopped run is visible rather than silent.
+ * Operational, not restored. docs/design/drift-hygiene.md.
+ */
+export const driftRuns = sqliteTable(
+  "drift_runs",
+  {
+    runId: text("run_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    state: text("state").notNull(),
+    startedAt: integer("started_at").notNull(),
+    finishedAt: integer("finished_at"),
+    /** JSON counts and the fuzzy candidates left alone. */
+    reportJson: text("report_json").notNull().default("{}"),
+    error: text("error"),
+  },
+  (table) => [
+    index("drift_runs_user_started").on(table.userId, table.startedAt),
+    check(
+      "drift_runs_state_check",
+      sql`${table.state} IN ('running','done','failed')`,
+    ),
+  ],
+);
+
+/**
+ * One spelling folded into another: a project or tag variant rewritten to the
+ * canonical spelling, or a duplicate subject folded into its twin. The unit
+ * of undo. An undone merge also records that the owner keeps the two apart,
+ * so neither the nightly pass nor write-time folding joins them again.
+ */
+export const driftMerges = sqliteTable(
+  "drift_merges",
+  {
+    mergeId: text("merge_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    /** Null when the owner applied it by answering a question. */
+    runId: text("run_id"),
+    facet: text("facet").notNull(),
+    /** case, separator, plural, prefix, or duplicate (subjects). */
+    reason: text("reason").notNull(),
+    /** For a subject merge, the subject ids; otherwise the spellings. */
+    fromValue: text("from_value").notNull(),
+    toValue: text("to_value").notNull(),
+    items: integer("items").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    undoneAt: integer("undone_at"),
+  },
+  (table) => [
+    index("drift_merges_user_created").on(table.userId, table.createdAt),
+    index("drift_merges_user_pair").on(
+      table.userId,
+      table.facet,
+      table.fromValue,
+      table.toValue,
+    ),
+    check(
+      "drift_merges_facet_check",
+      sql`${table.facet} IN ('project','tag','subject')`,
+    ),
+  ],
+);
+
+/** Each row a merge rewrote, so undo touches exactly those rows. */
+export const driftMergeItems = sqliteTable(
+  "drift_merge_items",
+  {
+    mergeId: text("merge_id")
+      .notNull()
+      .references(() => driftMerges.mergeId),
+    /** memory, todo, source, or subject_member (a memory added to the kept subject). */
+    concept: text("concept").notNull(),
+    itemId: text("item_id").notNull(),
+    /** A tag merge: the row already carried the canonical tag before. */
+    hadTarget: integer("had_target").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mergeId, table.concept, table.itemId] }),
+  ],
+);
+
+/**
+ * Drift hygiene's side of a question to the owner. The question itself is a
+ * to-do tagged `memory-question` (ADR-0010, ADR-0025): that is what the owner
+ * sees, answers and what the cap of three counts. This row is the job's
+ * bookkeeping: which pair it asked about, so it never asks twice, and how the
+ * answer came out.
+ */
+export const driftQuestions = sqliteTable(
+  "drift_questions",
+  {
+    questionId: text("question_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    questionKey: text("question_key").notNull(),
+    todoId: text("todo_id").notNull(),
+    /** The candidate pair: facet, reason, from, to and both counts. */
+    payloadJson: text("payload_json").notNull(),
+    createdAt: integer("created_at").notNull(),
+    /** After this the default, keep both, applies. */
+    expiresAt: integer("expires_at").notNull(),
+    answeredAt: integer("answered_at"),
+    /** accept, decline, or expired. */
+    answer: text("answer"),
+  },
+  (table) => [
+    uniqueIndex("drift_questions_user_key").on(table.userId, table.questionKey),
+    index("drift_questions_user_open").on(table.userId, table.answeredAt),
+    check(
+      "drift_questions_answer_check",
+      sql`${table.answer} IS NULL OR ${table.answer} IN ('accept','decline','expired')`,
+    ),
+  ],
+);

@@ -14,3 +14,18 @@ export async function waitingQuestions(
     return null;
   }
 }
+
+/**
+ * Open questions from unattended jobs, beside Tidy. Same rule: a failed read
+ * draws no count.
+ */
+export async function openOwnerQuestions(
+  store: Pick<ConsoleActor["store"], "tidy">,
+): Promise<number | null> {
+  try {
+    return await store.tidy.openQuestions();
+  } catch (error) {
+    console.error("drift hygiene: open question count unavailable", error);
+    return null;
+  }
+}

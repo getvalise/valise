@@ -26,6 +26,7 @@ import { nowSeconds } from "~/r2/objects";
 import { docKey, projectSource } from "~/search/project";
 import { sourceVectorInvalidateStatement } from "~/search/source-vectors";
 import { projectionStatement } from "~/search/write";
+import { foldSpellings } from "./drift";
 
 /**
  * Sources: durable knowledge entries, ADR-0015. A bookmark, a document, an
@@ -218,9 +219,16 @@ export async function saveSource(
   const url = input.url !== undefined ? input.url : (head?.url ?? null);
   const notes =
     input.notes !== undefined ? input.notes.trim() : (head?.notes ?? "");
+  // A given project or tag takes this account's existing spelling (drift hygiene).
+  const folded = await foldSpellings(db, provenance.userId, {
+    project: input.project,
+    tags: input.tags,
+  });
   const project =
-    input.project !== undefined ? input.project : (head?.project ?? null);
-  const tags = input.tags ?? head?.tags ?? [];
+    input.project !== undefined
+      ? (folded.project ?? null)
+      : (head?.project ?? null);
+  const tags = folded.tags ?? head?.tags ?? [];
   const authors = normalizeAuthorList(input.authors ?? head?.authors ?? []);
   if (authors.length > MAX_AUTHORS) {
     throw new SourceRefused(`A source names at most ${MAX_AUTHORS} authors.`);

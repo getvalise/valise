@@ -37,6 +37,9 @@ export default function Memories({ loaderData }: Route.ComponentProps) {
       sections={
         <MemorySections
           current={review ? "review" : "all"}
+          questions={
+            loaderData.tab === "review" ? undefined : loaderData.list.questions
+          }
           waiting={
             loaderData.tab === "review"
               ? loaderData.review.waiting

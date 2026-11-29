@@ -18,6 +18,7 @@ export default [
   route("memories", "routes/memories.tsx"),
   route("memories/subjects", "routes/memory-subjects.tsx"),
   route("memories/targets", "routes/memories.targets.tsx"),
+  route("memories/tidy", "routes/memories.tidy.tsx"),
   route("memories/subjects/:subjectId", "routes/memory-subject.tsx"),
   route("skills", "routes/skills.tsx"),
   route("library", "routes/library.tsx"),
