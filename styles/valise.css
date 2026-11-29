@@ -5751,7 +5751,7 @@
 
   .board {
     display: grid;
-    grid-auto-columns: minmax(10.5rem, 1fr);
+    grid-auto-columns: minmax(15rem, 1fr);
     grid-auto-flow: column;
     gap: calc(var(--space-unit) * 2);
     align-items: start;
@@ -5875,7 +5875,8 @@
     text-decoration: none;
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   /* The title is the card's link (P13): its cover spans the card, and the
