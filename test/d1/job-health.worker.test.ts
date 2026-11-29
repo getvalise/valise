@@ -144,9 +144,11 @@ describe("job health", () => {
 describe("the retired review's rollups", () => {
   async function memory(id: string, agent: string, tags: string[]) {
     await db
+      // Fetched now: dated 1970 and never used, they would also leave
+      // search as unused (ADR-0025), which is not what this tests.
       .prepare(`INSERT INTO memories (memory_id, user_id, memory_type, title, body, project,
-        tags_json, source_agent, source_client, created_at, updated_at)
-        VALUES (?, ?, 'reference', ?, 'Rollup body about deploys', 'valise', ?, ?, 'test', 1, 1)`)
+        tags_json, source_agent, source_client, created_at, updated_at, last_used_at)
+        VALUES (?, ?, 'reference', ?, 'Rollup body about deploys', 'valise', ?, ?, 'test', 1, 1, unixepoch())`)
       .bind(id, owner, `Title ${id}`, JSON.stringify(tags), agent)
       .run();
   }
