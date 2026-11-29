@@ -1461,9 +1461,17 @@ export const sources = sqliteTable(
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
     archivedAt: integer("archived_at"),
+    /** When the minute enrichment drain next looks at this source: 0 when
+     * something it reads changed, a time when a failed attempt may be
+     * retried, null when nothing is owed. Triggers in
+     * drizzle/0078_source_enrichment_due.sql set it; the drain clears it. */
+    enrichmentDueAt: integer("enrichment_due_at").default(0),
   },
   (table) => [
     index("sources_user").on(table.userId, table.createdAt),
+    index("sources_enrichment_due")
+      .on(table.enrichmentDueAt)
+      .where(sql`${table.enrichmentDueAt} IS NOT NULL`),
     index("sources_project").on(table.project),
     // A bookmark saved again by URL revises the one already held.
     index("sources_user_url").on(table.userId, table.url),

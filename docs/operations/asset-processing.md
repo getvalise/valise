@@ -337,6 +337,21 @@ lease in `asset_drain_state` (`source-enrichment-v1`) keeps ticks from
 overlapping. The Library shows the spend, the budget and what is waiting.
 `POST /__dev/source-enrichment` runs one tick on loopback.
 
+A tick reads only due sources: `sources.enrichment_due_at` at or before now,
+through the partial index `sources_enrichment_due`. Triggers from
+`drizzle/0078_source_enrichment_due.sql` set it to 0 whenever an input of the
+owed-an-attempt test changes, whichever path writes it: a source's revision,
+notes or archive state; a new or re-detected article; a linked image, or an
+image that becomes ready; an edited or deleted enrichment; an owner role or
+verified address. Each tick first clears every due source that is not owed an
+attempt or whose owner is not eligible: to null, or after a failure to the
+moment that failure is a day old. Before this, each tick read every source to
+find the owed ones: 9.1M D1 rows on 2026-11-28 for 1,163 sources. A source
+that is owed but held back by its owner's budget stays due and is read each
+minute until it runs. A write that bypasses SQLite triggers cannot exist on
+D1, so the index cannot miss a change; setting `enrichment_due_at = 0` on
+every live source forces a full pass.
+
 ## Bookmark passage vectors
 
 `maintainSourceVectors()` runs each minute beside the file drain and embeds

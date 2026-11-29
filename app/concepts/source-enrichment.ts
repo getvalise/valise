@@ -177,6 +177,11 @@ const WAITING = `s.archived_at IS NULL
   AND (SELECT COUNT(*) FROM source_enrichments f
     WHERE f.source_id = s.source_id AND +f.user_id = s.user_id AND f.state = 'failed') < 3`;
 
+/** Owners and verified members; anyone else's sources wait unread. */
+const ELIGIBLE = (alias: string) =>
+  `EXISTS (SELECT 1 FROM users u WHERE u.user_id = ${alias}.user_id
+     AND (u.role = 'owner' OR u.email_verified = 1))`;
+
 const SPENT = (alias: string) =>
   `(SELECT COALESCE(SUM(cost_microusd), 0) FROM source_enrichments c
      WHERE c.user_id = ${alias}.user_id AND c.created_at > unixepoch() - 86400)`;
@@ -277,10 +282,23 @@ export async function maintainSourceEnrichment(
   let attempted = 0;
   let cost = 0;
   try {
+    // Both statements read only due sources, through the partial index:
+    // the backlog, not the corpus. A due source that is not waiting, or
+    // whose owner cannot spend, is cleared until a trigger in
+    // drizzle/0078_source_enrichment_due.sql makes it due again, or, after
+    // a failed attempt, until the day the failure stops counting.
+    await env.DB.prepare(
+      `UPDATE sources AS s SET enrichment_due_at =
+         (SELECT MAX(f.created_at) + 86400 FROM source_enrichments f
+           WHERE f.source_id = s.source_id AND +f.user_id = s.user_id
+             AND f.state = 'failed' AND f.created_at > unixepoch() - 86400)
+        WHERE s.enrichment_due_at <= unixepoch()
+          AND NOT (${WAITING} AND ${ELIGIBLE("s")})`,
+    ).run();
     const { results } = await env.DB.prepare(
       `SELECT s.source_id AS sourceId, s.user_id AS userId FROM sources s
          JOIN users u ON u.user_id = s.user_id AND (u.role = 'owner' OR u.email_verified = 1)
-        WHERE ${WAITING} AND ${SPENT("s")} + ? <= ?
+        WHERE s.enrichment_due_at <= unixepoch() AND ${WAITING} AND ${SPENT("s")} + ? <= ?
         ORDER BY s.created_at DESC, s.source_id DESC LIMIT ?`,
     )
       .bind(ITEM_CEILING_MICROUSD, budget, SOURCES_PER_TICK)

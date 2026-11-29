@@ -72,6 +72,27 @@ describe("source drain query plans", () => {
     ).toBeGreaterThanOrEqual(2);
   });
 
+  // 9.1M rows a day on 2026-11-28: every source, every minute, to find the
+  // few still owed an attempt. Both statements start from the due index.
+  it("reads owed sources through the due index, never the whole table", async () => {
+    const seen: Seen[] = [];
+    await maintainSourceEnrichment({ DB: recording(seen), AI: ai } as never);
+    for (const marker of [
+      "ORDER BY s.created_at DESC",
+      "UPDATE sources AS s SET enrichment_due_at",
+    ]) {
+      const details = await plan(seen, marker);
+      expect(details.filter((d) => /\bSCAN (s|sources)\b/.test(d))).toEqual([]);
+      expect(
+        details.some((d) =>
+          /^SEARCH s USING INDEX sources_enrichment_due \(enrichment_due_at<\?\)$/.test(
+            d,
+          ),
+        ),
+      ).toBe(true);
+    }
+  });
+
   it("finds unqueued enrichments through per-source and per-enrichment keys", async () => {
     const seen: Seen[] = [];
     await maintainSourceVectors({
