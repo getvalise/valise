@@ -81,6 +81,11 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-11-29, the related item leaves the brief. `get_brief` no longer
+  offers `related_library`; a to-do `fetch` still does, chosen as the
+  2026-11-02 amendments describe. ADR-0003's amendment of the same date
+  holds the measurements and the owner decision.
+
 - 2026-11-25, Valise downloads a file the client attached. ADR-0003's
   amendment of the same date adds `upload_asset`'s `file` argument, which
   ChatGPT fills through `openai/fileParams` with a temporary download URL.

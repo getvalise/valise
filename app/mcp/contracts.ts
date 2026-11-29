@@ -777,7 +777,6 @@ const briefTodoSection = z.looseObject({
   items: z.array(briefTodo),
 });
 export const getBriefOutput = z.looseObject({
-  related_library: relatedLibrary,
   generated_at: z.number(),
   project: z.string().nullable(),
   note: z.string(),

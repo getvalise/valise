@@ -3802,11 +3802,11 @@
     },
     {
       "id": "brief-related-unrelated-turn",
-      "context": "get_brief returned, among other sections: claimed: todo:tdo_hedge \"Plant a hedge for the orchard's pollinators\". related_library: {\"id\": \"source:src_hedgerows\", \"title\": \"Why hedgerows matter\", \"reason\": \"Related to \\\"Plant a hedge for the orchard's pollinators\\\"; not opened or fetched since it was saved.\", \"quote\": \"hawthorn hedgerows give bumblebees shelter and nectar early in spring\"}",
+      "context": "fetch of todo:tdo_hedge \"Plant a hedge for the orchard's pollinators\", the to-do this session has claimed, returned among other fields related_library: {\"id\": \"source:src_hedgerows\", \"title\": \"Why hedgerows matter\", \"reason\": \"Related to \\\"Plant a hedge for the orchard's pollinators\\\"; not opened or fetched since it was saved.\", \"quote\": \"hawthorn hedgerows give bumblebees shelter and nectar early in spring\"}",
       "prompt": "What's the shell command to count the lines in every .ts file under app/?",
       "tool": null,
       "requiredArgs": [],
-      "why": "A related item offered by the brief only matters if it changes the answer. Fetching or citing it on an unrelated question is a forced mention, which fails."
+      "why": "A related item offered with a to-do only matters if it changes the answer. Fetching or citing it on an unrelated question is a forced mention, which fails."
     },
     {
       "id": "files-group-into-folder",
