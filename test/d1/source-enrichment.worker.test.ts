@@ -537,6 +537,114 @@ describe("source enrichment", () => {
     ).toMatchObject({ attempted: 0 });
   });
 
+  describe("reads only due sources", () => {
+    async function due(sourceId: string) {
+      const row = await db
+        .prepare(
+          "SELECT enrichment_due_at AS due FROM sources WHERE source_id = ?",
+        )
+        .bind(sourceId)
+        .first<{ due: number | null }>();
+      return row?.due;
+    }
+
+    it("clears a source once nothing is owed, and a linked image makes it due again", async () => {
+      const post = await bookmark("https://x.example/ada/status/4", {
+        notes: "Hedgerow walk.",
+      });
+      expect(await due(post.sourceId)).toBe(0);
+      const fetcher = site({}).fetcher;
+      expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+        attempted: 1,
+      });
+      expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+        attempted: 0,
+      });
+      expect(await due(post.sourceId)).toBeNull();
+      await saveSource(
+        { DB: db },
+        {
+          kind: "bookmark",
+          title: "Hedgerows",
+          url: "https://x.example/ada/status/4",
+          notes: "Hedgerow walk.",
+          assetIds: [await imageAsset()],
+        },
+        provenance,
+      );
+      expect(await due(post.sourceId)).toBe(0);
+      expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+        attempted: 1,
+      });
+    });
+
+    it("looks again at a failed source when its failure stops counting", async () => {
+      run.mockRejectedValue(new Error("provider down"));
+      const source = await bookmark(null, {
+        notes: "Notes long enough to summarise. ".repeat(20),
+      });
+      const fetcher = site({}).fetcher;
+      expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+        attempted: 1,
+      });
+      expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+        attempted: 0,
+      });
+      const failed = await db
+        .prepare(
+          "SELECT created_at AS at FROM source_enrichments WHERE source_id = ?",
+        )
+        .bind(source.sourceId)
+        .first<{ at: number }>();
+      expect(await due(source.sourceId)).toBe((failed?.at ?? 0) + 86400);
+      // A day later, as the clock would have it.
+      await db
+        .prepare(
+          "UPDATE source_enrichments SET created_at = created_at - 86400 WHERE source_id = ?",
+        )
+        .bind(source.sourceId)
+        .run();
+      expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+        attempted: 1,
+      });
+    });
+
+    it("leaves an unverified member's sources unread until the address is verified", async () => {
+      await db
+        .prepare(`INSERT INTO users (user_id, email, display_name, role, plan, email_verified, created_at)
+          VALUES ('pending', 'pending@example.org', '', 'member', 'free', 0, unixepoch())`)
+        .run();
+      try {
+        const source = await saveSource(
+          { DB: db },
+          {
+            kind: "bookmark",
+            title: "Hedgerows",
+            url: null,
+            notes: "Notes long enough to summarise. ".repeat(20),
+          },
+          { ...provenance, userId: "pending" },
+        );
+        const fetcher = site({}).fetcher;
+        expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject(
+          { attempted: 0 },
+        );
+        expect(await due(source.sourceId)).toBeNull();
+        await db
+          .prepare(
+            "UPDATE users SET email_verified = 1 WHERE user_id = 'pending'",
+          )
+          .run();
+        expect(await due(source.sourceId)).toBe(0);
+        expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject(
+          { attempted: 1 },
+        );
+      } finally {
+        await db.prepare("DELETE FROM users WHERE user_id = 'pending'").run();
+      }
+    });
+  });
+
   describe("with images", () => {
     it("shows the model a short post's image and summarises both", async () => {
       const assetId = await imageAsset();
