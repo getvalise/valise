@@ -5,7 +5,6 @@ import {
   listMemoryAttachments,
   setFileAttached,
 } from "~/concepts/attachments";
-import { readCores } from "~/concepts/core-memory";
 import {
   type BoardColumn,
   type Placement,
@@ -13,6 +12,7 @@ import {
   readBoardConfig,
   saveBoardConfig,
 } from "~/concepts/board";
+import { readCores } from "~/concepts/core-memory";
 import {
   answerQuestion,
   openQuestionCount,
