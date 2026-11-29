@@ -492,3 +492,60 @@ sandbox; the owner's reading is the control.
     - It does not cover a platform authenticator (Touch ID, a phone). The
       owner's first real approval in production is that check. Agents read
       production and never approve there.
+- 2026-11-30, run reports in the console and the brief: the interaction
+  contract, recorded before the screen. To-do
+  todo:tdo_d0bb6de9-3ebe-499c-be76-087320ef441c.
+  - Already built: the detached run posts its report (#24 to the endpoint
+    of #11). The runner enforces each entry's `daily_cap_usd` and
+    `max_runs_per_day` from the manifest's `today` plus its local ledger.
+    `hook_runs` keeps every report for 90 days.
+  - User job, console: see whether an entry did its job, what it cost and
+    how close it is to its caps, without reading a machine's `runs.log`.
+  - User job, brief: a new session learns what the hooks produced and what
+    broke since the last day, without the owner relaying it. That includes
+    a cloud VM's handoff, which exists nowhere else.
+  - The view: a Runs section on the entry's review page
+    (`/hooks?runnable=<name>`), between the decision and the history. Its
+    first line is today's use against the caps, in UTC, across machines:
+    "Today: $0.0042 of $0.50, 3 of 20 runs". Under it, for the last 7 days
+    with runs, a table of day, runs, failures and cost. Then the last 20
+    runs, newest first, each with:
+    - time
+    - machine
+    - repository
+    - outcome
+    - duration
+    - cost
+    - result
+    
+    Results longer than 160 characters show their start, and the full text
+    opens in place (`<details>`). A failed, timed-out or violating run is
+    marked. With no runs, the section says that runs appear here once a
+    machine with the entry runs it. Read-only, so no failure states beyond
+    an empty table. The page never scrolls sideways at 390 px: the table
+    scrolls in its own block.
+  - The brief: after the approval and passkey lines, and still ahead of the
+    length cut, it shows three kinds of line:
+    - Results: each entry's latest `ok` run with a result in this project
+      (the report's `repo`, which is the brief's project name) in the last
+      24 hours. For example, "handoff: HANDOFF.md written (09:12 UTC,
+      session 1a2b3c4d, on dumky-mbp)". A result is cut to 400 characters,
+      and the line says the console holds the rest.
+    - Failures: the last three `failed`, `timeout` or `violation` runs in
+      this project in the same window, with machine, time and the start of
+      the result.
+    - Suspensions: every entry suspended in the window, in any project,
+      because a suspension stops it on every machine.
+    
+    With no project, results and failures are not filtered by project.
+  - "Since the last brief" is read as the brief's own 24-hour window.
+    Valise does not record when each machine last read a brief, and a
+    repeat inside a day costs at most three short lines.
+  - Loading budget: two indexed reads on `hook_runs`
+    (`hook_runs_runnable`) for the page, bounded to 7 days and 20 rows. The
+    brief adds two bounded reads and at most about 2 KB of text.
+  - Evidence boundary: the Playwright walkthrough at 1280 and 390 px seeds
+    reports into `hook_runs` (ok, failed, a long result, two days). Worker
+    tests check the brief's lines, the project filter, the cut, and the
+    suspension line. Reports from real machines in production are the
+    owner's to observe.
