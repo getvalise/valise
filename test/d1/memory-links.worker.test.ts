@@ -52,7 +52,7 @@ afterEach(async () => {
 });
 
 describe("typed memory links", () => {
-  it("suggests, confirms, removes and restores a replacement without content revisions", async () => {
+  it("replaces at once, confirms, removes and restores a replacement without content revisions", async () => {
     const old = await save("Old claim");
     const fresh = await saveMemory(
       env,
@@ -75,7 +75,8 @@ describe("typed memory links", () => {
     expect((await listMemoryLinks(db, "local", raw(old.id)))[0].kind).toBe(
       "superseded-by",
     );
-    expect(await hits()).toContain(old.id);
+    // An agent's replacement takes effect before any confirmation. ADR-0025.
+    expect(await hits()).not.toContain(old.id);
     await changeMemoryLink(
       env,
       raw(fresh.id),

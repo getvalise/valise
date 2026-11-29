@@ -952,7 +952,9 @@ describe("durable vector delivery", () => {
   });
 
   it("keeps each rapid revision, routes only the head to search and ignores duplicate delivery", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    // One frozen second, near the real clock: a memory dated in the past
+    // would read as unused for ninety days and leave search (ADR-0025).
+    vi.spyOn(Date, "now").mockReturnValue(Math.floor(Date.now() / 1000) * 1000);
     const memory = await add("first");
     await drainVectors(bindings);
     const first = [...vectors.values()][0];

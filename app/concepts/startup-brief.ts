@@ -95,7 +95,7 @@ export async function loadBriefRows(
         SELECT recent.*, (
           SELECT m.memory_id FROM memories m
            WHERE m.user_id = ?1 AND m.project = recent.project AND m.deleted_at IS NULL
-             AND NOT ${unpublishedMemorySql("m")}
+             AND NOT ${unpublishedMemorySql("m", "?4")}
              -- A person-requested overview: capture-this writes the facet
              -- (ADR-0009). A plain 'rollup' topic tag, or the retired nightly
              -- review's rollups, never become a project's overview.
@@ -107,7 +107,7 @@ export async function loadBriefRows(
       SELECT picked.*, (
         SELECT tags_json FROM memories WHERE user_id = ?1 AND memory_id = picked.rollup_id
       ) AS rollup_tags_json FROM picked ORDER BY active_at DESC, project`)
-        .bind(userId, project, BRIEF_PROJECTS + 1)
+        .bind(userId, project, BRIEF_PROJECTS + 1, now)
         .all<ProjectRow & { rollup_tags_json: string | null }>(),
       db
         .prepare(`SELECT memory_id, substr(COALESCE(title, body), 1, 500) AS title,
@@ -115,7 +115,7 @@ export async function loadBriefRows(
                   FROM memories m
                  WHERE user_id = ?1 AND deleted_at IS NULL AND updated_at >= ?2 AND updated_at <= ?3
                    AND (?4 IS NULL OR project = ?4)
-                   AND NOT ${unpublishedMemorySql("m")}
+                   AND NOT ${unpublishedMemorySql("m", "?3")}
                  ORDER BY updated_at DESC, memory_id LIMIT ?5`)
         .bind(userId, since, now, project, BRIEF_MEMORIES + 1)
         .all<MemoryRow>(),

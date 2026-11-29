@@ -29,6 +29,7 @@ import {
 import { ListCursorError } from "~/concepts/list-cursor";
 import type { Provenance } from "~/concepts/memories";
 import { MemorySubjectError } from "~/concepts/memories";
+import { checkMemoryDraft } from "~/concepts/memory-gate";
 import { MemoryLinkError } from "~/concepts/memory-links";
 import type { getSkill } from "~/concepts/skills";
 import { SOURCE_COVERAGE } from "~/concepts/sources";
@@ -879,7 +880,7 @@ export async function createServer(
     {
       title: "Save a memory",
       description:
-        "Save one durable claim another session can act on: an insight, a fact, a preference, a reference, or a decision a person explicitly chose or approved. Default session learnings to insight. For a decision, lead with the applicable rule and name who decided and where. Title the claim in one sentence; put conclusion, evidence, and pointers back in the body. One memory per claim, not a session digest. A reusable procedure others should follow is publish_skill instead.",
+        "Save a claim only when a future agent will act better because of it; saving nothing is the default. One durable claim per memory: an insight, a fact, a preference, a reference, or a decision a person explicitly chose or approved. Default session learnings to insight. Title the claim in one sentence; put conclusion, evidence, and pointers back in the body. When it corrects an existing memory, pass relates with kind supersedes so the older one leaves search. Where work stands belongs in a to-do, and a reusable procedure in publish_skill. The server refuses a status snapshot, a restatement of an existing memory and generic advice, and says what to do instead.",
       inputSchema: saveMemoryInput,
       outputSchema: saveMemoryOutput,
     },
@@ -894,6 +895,24 @@ export async function createServer(
         input.title,
         project ?? null,
       );
+      // The no-op gate, ADR-0025: a status snapshot, a restatement or
+      // generic advice is refused before anything is written.
+      const supersedes = (input.relates ?? [])
+        .filter((relation) => relation.kind === "supersedes")
+        .map((relation) => relation.id);
+      const refusal = checkMemoryDraft(
+        {
+          type: routed.routed.type ?? input.type,
+          title: input.title,
+          body: input.body,
+          supersedes,
+        },
+        await store.memories.restating(
+          { title: input.title, body: input.body },
+          similar.map((hit) => hit.id),
+        ),
+      );
+      if (refusal) return toolError(refusal.message);
       let memory;
       try {
         memory = await store.memories.save({
@@ -930,6 +949,7 @@ export async function createServer(
       });
       // The receipt is a closed, cached schema, so the links it made are
       // left to fetch rather than a text block Claude Code would drop.
+      const held = await heldSupersedes(store, memory.id, supersedes);
       return {
         ...result,
         content: [
@@ -937,6 +957,7 @@ export async function createServer(
           ...(similar.length > 0
             ? [{ type: "text" as const, text: SIMILAR_NUDGE }]
             : []),
+          ...held,
         ],
       };
     },
@@ -947,7 +968,7 @@ export async function createServer(
     {
       title: "Edit or link a memory",
       description:
-        "Change an existing memory's title, body, type, tags, or project, or link it to another memory with relates. Send only fields you are changing; project: null clears the project. Content edits keep the previous wording in history. A link-only call does not edit the claim. MCP links are model suggestions; supersedes hides the older memory from search only after a person confirms it in the console. A core memory (type core, which get_brief returns first) changes only through patch, never body; a result over its cap is refused, naming the lines to move into their own memories.",
+        "Change an existing memory's title, body, type, tags, or project, or link it to another memory with relates. Send only fields you are changing; project: null clears the project. Content edits keep the previous wording in history. A link-only call does not edit the claim. A supersedes link takes the older memory out of search and the brief at once, unless the owner stated it and you did not: that one waits for the owner to confirm it in the console. A core memory (type core, which get_brief returns first) changes only through patch, never body; a result over its cap is refused, naming the lines to move into their own memories.",
       inputSchema: editMemoryInput,
       outputSchema: editMemoryOutput,
     },
@@ -1010,7 +1031,14 @@ export async function createServer(
         const deferral = await store.memories.vectorDeferral(
           id.slice("memory:".length),
         );
-        return textResult({
+        const held = await heldSupersedes(
+          store,
+          id,
+          (relates ?? [])
+            .filter((relation) => relation.kind === "supersedes")
+            .map((relation) => relation.id),
+        );
+        const edited = textResult({
           ...document,
           metadata: {
             ...document.metadata,
@@ -1039,6 +1067,7 @@ export async function createServer(
           },
           ...consoleUrl(caller, id),
         });
+        return { ...edited, content: [...edited.content, ...held] };
       } catch (error) {
         if (
           error instanceof MemoryLinkError ||
@@ -1475,9 +1504,10 @@ async function fetchMemory(
 ): Promise<FetchedDocument | null> {
   const memory = await store.memories.get(memoryId);
   if (memory === null) return null;
-  const [files, promoted] = await Promise.all([
+  const [files, promoted, publication] = await Promise.all([
     store.memories.attachments([memoryId]),
     store.memories.promotedInto(memoryId),
+    store.memories.publication(memoryId),
   ]);
   return {
     id,
@@ -1495,8 +1525,16 @@ async function fetchMemory(
       source_client: memory.sourceClient,
       source_session: memory.sourceSession,
       source_session_name: memory.sourceSessionName,
+      provenance: memory.provenance,
       created_at: memory.createdAt,
       updated_at: memory.updatedAt,
+      last_used_at: memory.lastUsedAt,
+      // Out of search and the brief, and why; still readable here. ADR-0025.
+      in_search: publication.inSearch,
+      ...(publication.supersededBy.length > 0 && {
+        superseded_by: publication.supersededBy,
+      }),
+      ...(publication.unused && { unused: true }),
       links: (await store.memories.links(memoryId)).map(
         ({ kind, id, title, confirmed, asserted_by }) => ({
           kind,
@@ -1993,10 +2031,47 @@ export const PROGRESS_NUDGE: string = nudges.claim_todo;
 /**
  * Appended to a `save_memory` result that listed similar memories. The save
  * has already happened; `edit_memory` can assert a link without changing
- * content. Only a person's confirmation can unpublish a superseded claim.
+ * content. Supersede comes first, because a correction saved beside the
+ * claim it corrects leaves both in search. ADR-0025.
  * The text lives in JSON so `evals/run.mjs` sends the same string.
  */
 export const SIMILAR_NUDGE: string = nudges.save_memory;
+
+/**
+ * One text block per `supersedes` link that did not take effect because the
+ * older memory is owner-stated and this one is not: an agent's inference
+ * never replaces what the owner said. The link stays as a suggestion a
+ * person can confirm in the console. ADR-0025.
+ */
+async function heldSupersedes(
+  store: TenantStore,
+  from: string,
+  targets: readonly string[],
+): Promise<{ type: "text"; text: string }[]> {
+  const held: { type: "text"; text: string }[] = [];
+  if (targets.length === 0) return held;
+  const links = await store.memories.links(from.slice("memory:".length), true);
+  for (const target of targets) {
+    const publication = await store.memories.publication(
+      target.slice("memory:".length),
+    );
+    if (publication.supersededBy.some((successor) => successor.id === from))
+      continue;
+    const removed = links.some(
+      (link) =>
+        link.kind === "supersedes" &&
+        link.id === target &&
+        link.removed_at !== null,
+    );
+    held.push({
+      type: "text",
+      text: removed
+        ? `${target} stays in search: a person removed this supersedes link before, and that removal stands.`
+        : `${target} is owner-stated, so it stays in search: an agent's inference does not replace what the owner said. The supersedes link waits for the owner to confirm it in the console. If the owner stated this correction, ask them to confirm it there.`,
+    });
+  }
+  return held;
+}
 
 /**
  * The console page that opens this item, as `{ url }`, so a model can give a

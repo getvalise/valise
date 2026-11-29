@@ -12,6 +12,7 @@ import {
 } from "~/concepts/hook-config";
 import { MAX_HOOK_FILE_BYTES, MAX_HOOK_FILES } from "~/concepts/hook-runnables";
 import { MEMORY_LINK_KINDS } from "~/concepts/memory-links";
+import { MEMORY_PROVENANCES } from "~/concepts/memory-provenance";
 import { SUBJECT_KINDS } from "~/concepts/memory-subjects";
 import { MEMORY_TYPES } from "~/concepts/memory-types";
 import { MAX_ARTICLE_CHARS } from "~/concepts/source-articles";
@@ -157,6 +158,8 @@ export const searchOutput = z.looseObject({
         // these existed (ADR-0003).
         created_at: z.number().optional(),
         saved_by: z.string().optional(),
+        // Memory hits saved since 2026-11-29 only (ADR-0025).
+        provenance: z.enum(MEMORY_PROVENANCES).optional(),
         updated_at: z.number(),
         // To-do hits only, so a skill or memory hit still matches the
         // schema clients cached before these existed (ADR-0003).
@@ -238,7 +241,7 @@ export const memoryRelates = z
   .array(z.object({ id: memoryId, kind: z.enum(MEMORY_LINK_KINDS) }))
   .max(20)
   .describe(
-    "Links asserted from this memory. part-of points to its parent; supersedes to the memory it fully replaces. related and contradicts are symmetric. All MCP links are suggestions until a person confirms them in the console.",
+    "Links asserted from this memory. supersedes points to the memory this one corrects or fully replaces: the older one leaves search and the brief at once, stays readable by id, and a person can undo it in the console; one the owner stated stays until the owner confirms. part-of points to its parent. related and contradicts are symmetric, for overlap without replacement.",
   );
 const subjectId = z
   .string()
@@ -273,6 +276,12 @@ export const saveMemoryInput = z.object({
   tags: writeTags.min(1),
   project: z.string().trim().min(1).max(200).optional(),
   relates: memoryRelates.optional(),
+  provenance: z
+    .enum(MEMORY_PROVENANCES)
+    .optional()
+    .describe(
+      "Who the claim comes from: owner when the person said or approved it in this session, external when it comes from a tool result or a web page you read, inference (the default) when you concluded it. Shown in search results. An inference never replaces an owner-stated memory.",
+    ),
   subjects: z
     .array(subjectId)
     .min(1)

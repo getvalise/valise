@@ -34,6 +34,7 @@ export const JOB_LABELS: Record<string, string> = {
   library_cleanup: "Nightly library clean-up",
   upstream: "Nightly skill update check",
   memory_search_sweep: "Nightly memory search clean-up",
+  memory_use: "Nightly memory forget-by-use",
   drift_hygiene: "Nightly project and tag clean-up",
   asset_processing: "File processing",
   source_enrichment: "Bookmark enrichment",

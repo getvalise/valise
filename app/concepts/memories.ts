@@ -1,4 +1,9 @@
 import { memoryProjectionStatements } from "~/search/memory";
+import {
+  ownerStatedMemorySql,
+  unpublishedMemorySql,
+  unusedMemorySql,
+} from "~/search/memory-source";
 import { docKey } from "~/search/project";
 import { type HitProvenance, readProvenance } from "~/search/provenance";
 import { search } from "~/search/query";
@@ -17,6 +22,7 @@ import {
   memoryLinkBatch,
   memoryLinkStatements,
 } from "./memory-links";
+import { DEFAULT_PROVENANCE, type MemoryProvenance } from "./memory-provenance";
 import type { ListWindow } from "./pagination";
 
 export type Provenance = {
@@ -53,6 +59,10 @@ export type ConsoleMemory = {
   sourceClient: string;
   sourceSession: string | null;
   sourceSessionName: string | null;
+  /** NULL on memories saved before 2026-11-29. ADR-0025. */
+  provenance: MemoryProvenance | null;
+  /** Unix seconds of the newest fetch the nightly fold has seen. */
+  lastUsedAt: number | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -67,6 +77,8 @@ export type MemoryDraft = {
   relates?: MemoryRelation[];
   /** Raw subject ids (`sub_…`). Each must be a live subject of this user. */
   subjects?: string[];
+  /** Who the claim comes from; `inference` when omitted. ADR-0025. */
+  provenance?: MemoryProvenance;
 };
 
 /** A subject named on save was missing, foreign or deleted; nothing was written. */
@@ -111,8 +123,8 @@ export async function saveMemory(
       `INSERT INTO memories (
           memory_id, user_id, memory_type, title, body, tags_json, project,
           source_agent, source_client, source_session, source_session_name,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          provenance, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       provenance.userId,
@@ -125,6 +137,7 @@ export async function saveMemory(
       provenance.client,
       provenance.session,
       provenance.sessionName ?? null,
+      input.provenance ?? DEFAULT_PROVENANCE,
       createdAt,
       createdAt,
     ),
@@ -250,6 +263,39 @@ export async function similarMemories(
   }));
 }
 
+/**
+ * Live memories the no-op gate compares a save against: the similar hits by
+ * id, with their bodies, and any memory whose title or body matches exactly,
+ * superseded or unused ones included, since restating those is a restatement
+ * too. ADR-0025.
+ */
+export async function restatementCandidates(
+  db: D1Database,
+  userId: string,
+  draft: { title: string; body: string },
+  similarIds: readonly string[],
+): Promise<{ id: string; title: string; body: string }[]> {
+  const { results } = await db
+    .prepare(`SELECT memory_id, COALESCE(title, '') AS title, body FROM memories
+      WHERE user_id = ? AND deleted_at IS NULL
+        AND (memory_id IN (SELECT value FROM json_each(?))
+          OR lower(trim(COALESCE(title, ''))) = lower(trim(?))
+          OR trim(body) = trim(?))
+      ORDER BY updated_at DESC, memory_id LIMIT 6`)
+    .bind(
+      userId,
+      JSON.stringify(similarIds.map((id) => id.slice("memory:".length))),
+      draft.title,
+      draft.body,
+    )
+    .all<{ memory_id: string; title: string; body: string }>();
+  return results.map((row) => ({
+    id: docKey("memory", row.memory_id),
+    title: row.title,
+    body: row.body,
+  }));
+}
+
 export async function countMemories(
   db: D1Database,
   userId: string,
@@ -277,7 +323,7 @@ export async function listMemories(
     filters,
     `SELECT memory_id, memory_type, title, body, tags_json, project,
               source_agent, source_client, source_session, source_session_name,
-              created_at, updated_at`,
+              provenance, last_used_at, created_at, updated_at`,
     `ORDER BY ${usageOrder(filters.sort)} updated_at DESC, memory_id
        LIMIT ? OFFSET ?`,
   )
@@ -437,13 +483,64 @@ export async function getMemory(
     .prepare(
       `SELECT memory_id, memory_type, title, body, tags_json, project,
               source_agent, source_client, source_session, source_session_name,
-              created_at, updated_at
+              provenance, last_used_at, created_at, updated_at
          FROM memories
         WHERE memory_id = ? AND user_id = ? AND deleted_at IS NULL`,
     )
     .bind(id, userId)
     .first<MemoryRow>();
   return row === null ? null : consoleMemory(row);
+}
+
+/** Why a live memory is out of search and the brief, if it is. ADR-0025. */
+export type MemoryPublication = {
+  /** The live memories whose `supersedes` link is in effect, oldest first. */
+  supersededBy: { id: string; title: string }[];
+  /** Not fetched or edited for ninety days. */
+  unused: boolean;
+  /** Published to search and the brief: none of the reasons to withhold it. */
+  inSearch: boolean;
+};
+
+export async function memoryPublication(
+  db: D1Database,
+  userId: string,
+  id: string,
+): Promise<MemoryPublication> {
+  const [successors, unused] = await db.batch<{
+    memory_id?: string;
+    title?: string | null;
+    unused?: number;
+    unpublished?: number;
+  }>([
+    db
+      .prepare(`SELECT successor.memory_id, successor.title
+        FROM memories m
+        JOIN memory_links l ON l.to_memory_id = m.memory_id
+          AND l.kind = 'supersedes' AND l.removed_at IS NULL
+        JOIN memories successor ON successor.memory_id = l.from_memory_id
+          AND successor.deleted_at IS NULL AND successor.user_id = m.user_id
+       WHERE m.memory_id = ? AND m.user_id = ?
+         AND (l.confirmed_at IS NOT NULL OR NOT ${ownerStatedMemorySql("m")}
+           OR successor.provenance = 'owner')
+       ORDER BY l.created_at, l.link_id`)
+      .bind(id, userId),
+    db
+      .prepare(
+        `SELECT ${unusedMemorySql("m")} AS unused,
+                ${unpublishedMemorySql("m")} AS unpublished FROM memories m
+          WHERE m.memory_id = ? AND m.user_id = ?`,
+      )
+      .bind(id, userId),
+  ]);
+  return {
+    supersededBy: successors.results.map((row) => ({
+      id: docKey("memory", row.memory_id ?? ""),
+      title: row.title ?? "",
+    })),
+    unused: (unused.results[0]?.unused ?? 0) !== 0,
+    inSearch: (unused.results[0]?.unpublished ?? 1) === 0,
+  };
 }
 
 /**
@@ -678,6 +775,8 @@ type MemoryRow = {
   source_client: string;
   source_session: string | null;
   source_session_name: string | null;
+  provenance: MemoryProvenance | null;
+  last_used_at: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -694,6 +793,8 @@ function consoleMemory(row: MemoryRow): ConsoleMemory {
     sourceClient: row.source_client,
     sourceSession: row.source_session,
     sourceSessionName: row.source_session_name,
+    provenance: row.provenance,
+    lastUsedAt: row.last_used_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

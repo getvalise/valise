@@ -169,6 +169,7 @@ describe("author labels", () => {
         title: "Pelican caching needs a warm start",
         created_at: expect.any(Number),
         saved_by: `${SESSION} · Claude Code`,
+        provenance: "inference",
       },
     ]);
   });

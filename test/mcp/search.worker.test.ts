@@ -160,7 +160,11 @@ describe("the MCP endpoint", () => {
     expect(first.content).toHaveLength(1);
 
     const sameProject = await memory("Eval runs need a fresh store", "valise");
-    const restated = await memory("Eval runs need a fresh store", "valise");
+    // The same title again would be refused as a restatement (ADR-0025).
+    const restated = await memory(
+      "Eval runs need a fresh store, twice over",
+      "valise",
+    );
     expect(
       (restated.structuredContent.similar as { id: string }[]).map(
         (hit) => hit.id,
