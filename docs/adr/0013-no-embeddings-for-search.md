@@ -645,3 +645,29 @@ call, the fallbacks and the hits are unchanged.
 - `test/d1/vector-candidates.worker.test.ts` holds the FTS read until the
   query embedding is requested, so a search that runs the stages in sequence
   fails.
+
+## Amendment, 2026-11-30: every rerank candidate sends at most 2 KiB of body
+
+Jev billed 22,171 to 26,497 input tokens per batch of 30 between 2026-11-23
+and 2026-11-30 (`spend_daily`, category `rerank`), against 7,175 per search
+when the 2026-10-18 amendment measured it. Only files and bookmarks were cut,
+to an 8 KiB passage plus the lexical snippet (ADR-0015, amendment of
+2026-10-21); every other candidate went whole, up to its 16 KiB projection
+cap. Replaying a week of logged queries on 2026-11-29 put transcripts at 21
+of 29 FTS candidates per search and 93% of the characters, 13,702 each.
+Tokens per batch held at 22k to 26k whatever the mix, so batches were filling
+Jev's context rather than being read whole.
+
+`rerankText()` in `app/search/rerank.ts` now sends every candidate as its
+title, its lexical snippet when FTS found it, and `RERANK_BODY_BYTES` (2048)
+of body, for every concept. Candidate depth, the union, batches of 30 and the
+fallbacks are unchanged.
+
+- Recall was not measured. The owner chose, on 2026-11-30, to judge the cap
+  by production tokens per batch alone rather than pay for a recall sweep
+  with `evals/retrieval/rerank.mjs`. A candidate whose deciding text lies past
+  its snippet and first 2 KiB now ranks on less than it did.
+- The before and after tokens per batch are recorded on
+  todo:tdo_96191a55-c12f-4d81-982d-51473107a0c6.
+- The replay ran against production D1 and overloaded it. Any rerun goes to
+  a local restore or staging.

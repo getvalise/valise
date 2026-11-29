@@ -1243,7 +1243,9 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   `extracted_content_indexed` and the bounded extraction descriptor. Generated
   suggestions do not enter search until accepted. Reranking bounds asset text
   to an 8 KiB passage/prefix plus the lexical matched snippet, rather than
-  sending complete extracted documents per candidate.
+  sending complete extracted documents per candidate. Since 2026-11-30 every
+  concept is cut to 2 KiB after the snippet (ADR-0013, amendment of
+  2026-11-30).
 - 2026-10-23, semantic delivery. Reuse ADR-0013's bge-m3 model, the existing
   1024-dimensional Vectorize index, D1 delivery ledger and minute maintenance.
   Reserve `a:<tenant namespace>` alongside the existing head/history partitions;
