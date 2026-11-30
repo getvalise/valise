@@ -6,6 +6,7 @@ import {
   googleSignInEnabled,
   requireSameOriginAction,
 } from "~/console/context.server";
+import { LegalFooter } from "~/features/legal/legal-page";
 import { sendVerificationEmail, verificationToken } from "~/lib/email.server";
 import { googleSignInPath } from "~/lib/google.server";
 import { hashPassword } from "~/lib/password.server";
@@ -223,6 +224,7 @@ export default function Join({ loaderData }: Route.ComponentProps) {
       <p className="muted">
         Already have an account? <a href="/login">Sign in</a>.
       </p>
+      <LegalFooter />
     </section>
   );
 }

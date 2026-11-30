@@ -39,6 +39,14 @@ done
 curl -fsS --max-time 20 "$origin/login" | grep -q 'rel="stylesheet"' \
   || fail "the login page does not link a stylesheet"
 
+# The stores link to these signed out; a redirect to /login would fail review.
+for path in /privacy /terms /support; do
+  status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$origin$path")
+  [ "$status" = "200" ] || fail "$path answered $status, expected 200"
+done
+curl -fsS --max-time 20 "$origin/privacy" | grep -q 'including the Limited Use' \
+  || fail "/privacy does not carry the Limited Use statement"
+
 # MCP is mounted and refuses an unauthenticated call rather than 404ing,
 # which is what a Worker deployed without its OAuth provider would do.
 status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' \
@@ -55,4 +63,4 @@ node -e '
       !metadata.authorization_servers?.includes(origin)) process.exit(1);
 ' "$metadata" "$origin" || fail "OAuth resource metadata names the wrong origin"
 
-echo "smoke: $origin is serving health, the stylesheet, and MCP"
+echo "smoke: $origin is serving health, the stylesheet, the legal pages, and MCP"

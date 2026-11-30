@@ -10,7 +10,8 @@ unconfirmed.
 
 The work is to-do `todo:tdo_1cf6306c-d4c2-455d-9a14-8eea7054a1dd`. The privacy
 page it depends on is `todo:tdo_0f44f7bd-4bb3-4760-a311-2722eb39145e` in project
-`valise-website`. How the extension connects, stores tokens and revokes is
+`valise-website`, served at https://app.valise.run/privacy
+(`docs/operations/legal-pages.md`). How the extension connects, stores tokens and revokes is
 `docs/operations/chrome-capture.md`.
 
 ## Account
@@ -52,9 +53,11 @@ That brings three obligations:
   the Chrome Web Store User Data Policy, including the Limited Use
   requirements"
   ([limited-use](https://developer.chrome.com/docs/webstore/program-policies/limited-use),
-  2022-11-01). The page is `getvalise.dev/privacy`, which answered 404 on
-  2026-11-29; `todo:tdo_0f44f7bd-4bb3-4760-a311-2722eb39145e` owns it, and its
-  facts come from `chrome-capture.md`.
+  2022-11-01). The page is https://app.valise.run/privacy, served by the
+  Worker without sign-in; it carries that sentence verbatim under "The Chrome
+  extension", and `scripts/smoke.sh` checks it is there. Its extension facts
+  come from `chrome-capture.md`; `legal-pages.md` maps every claim to its
+  file.
 - Limited Use: data is used only for the single purpose, never sold, used for
   ads or credit decisions, and read by a person only with consent, for
   security, or for legal compliance. Transport must be HTTPS
@@ -140,7 +143,7 @@ matches the three Limited Use prohibitions above.
 | `name`, `description` | At most 75 and 132 characters. | [prepare](https://developer.chrome.com/docs/webstore/prepare) (2023-10-16) | 14 and 130 |
 | Detailed description | Required; no documented length limit (unconfirmed); no keyword spam. | [listing-requirements](https://developer.chrome.com/docs/webstore/program-policies/listing-requirements) (2024-07-10) | Draft below |
 | Category, language | Required. | [cws-dashboard-listing](https://developer.chrome.com/docs/webstore/cws-dashboard-listing) | Productivity, English |
-| Homepage, support URL | Optional. | same | `https://getvalise.dev`; support URL to choose |
+| Homepage, support URL | Optional. | same | `https://getvalise.dev`; https://app.valise.run/support |
 
 A blank description, a missing icon or no screenshots is a rejection
 ([listing-requirements](https://developer.chrome.com/docs/webstore/program-policies/listing-requirements)).
@@ -229,8 +232,9 @@ Detailed description draft:
 1. Register the developer account: $5, 2-Step Verification, verified contact
    email, publisher name, trader or non-trader declaration.
 2. Verify `getvalise.dev` in Search Console for the official URL (optional).
-3. Publish `getvalise.dev/privacy` with the Limited Use statement
-   (`todo:tdo_0f44f7bd-4bb3-4760-a311-2722eb39145e`).
+3. Approve and merge the privacy page, filling its `[OWNER: …]` placeholders
+   (`todo:tdo_0f44f7bd-4bb3-4760-a311-2722eb39145e`), then enter
+   https://app.valise.run/privacy as the privacy policy URL.
 4. Create a reviewer account on app.valise.run with a password sign-in and
    sample captures.
 5. Create the item, upload the ZIP from `npm run package:extension`, fill the listing, privacy practices and

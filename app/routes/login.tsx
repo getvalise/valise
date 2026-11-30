@@ -7,6 +7,7 @@ import {
   passwordSession,
   requireSameOriginAction,
 } from "~/console/context.server";
+import { LegalFooter } from "~/features/legal/legal-page";
 import { googleSignInPath } from "~/lib/google.server";
 import type { Route } from "./+types/login";
 
@@ -124,6 +125,7 @@ export default function Login({ loaderData }: Route.ComponentProps) {
           </a>
         </>
       ) : null}
+      <LegalFooter />
     </section>
   );
 }

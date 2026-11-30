@@ -97,10 +97,14 @@ function fakeBuild(head) {
     join(directory, "curl"),
     `#!/bin/sh
 for a in "$@"; do last="$a"; done
-case "$*" in *%{http_code}*) printf 401; exit 0;; esac
+case "$*" in
+  *%{http_code}*/privacy|*%{http_code}*/terms|*%{http_code}*/support) printf 200; exit 0;;
+  *%{http_code}*) printf 401; exit 0;;
+esac
 case "$last" in
   */health) echo '{"ok": true}';;
   */login) echo '<link rel="stylesheet">';;
+  */privacy) echo 'including the Limited Use requirements.';;
   */oauth-protected-resource/mcp) echo '{"resource_name":"Valise","resource":"https://app.valise.run/mcp","authorization_servers":["https://app.valise.run"]}';;
 esac
 `,

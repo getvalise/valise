@@ -9,6 +9,10 @@ export default [
   route("join/:code", "routes/join.tsx"),
   route("verify-email/:token", "routes/verify-email.tsx"),
   route("reset-password/:token", "routes/reset-password.tsx"),
+  // Public, signed out: what the stores link to. docs/operations/legal-pages.md.
+  route("privacy", "routes/privacy.tsx"),
+  route("terms", "routes/terms.tsx"),
+  route("support", "routes/support.tsx"),
   route("people", "routes/people.tsx"),
   route("account", "routes/account.tsx"),
   route("onboarding", "routes/onboarding.tsx"),
