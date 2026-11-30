@@ -169,12 +169,12 @@ keep 7 daily and 4 weekly snapshots, 11 instead of 30.
   Before, only kept snapshots counted. A snapshot left by the lock could then
   lose an original older than the lock, and stay complete yet unrestorable.
 - Self-hosts get the same defaults from `scripts/self-host.mjs`.
-- The Bucket Lock rules still hold `snapshots/` and `originals/` for 30 days.
-  R2 refuses every delete younger than that, so about 30 snapshots remain and
-  nothing is saved until the rules are shortened. Shortening them leaves the
-  weekly snapshots older than the new limit deletable by a bad deploy or a
-  broad token. Whether to shorten them is the owner's decision, asked on
-  2026-11-30 and not yet made.
+- The Bucket Lock rules stay at 30 days on `snapshots/` and `originals/`,
+  owner decision of 2026-11-30. R2 refuses every delete younger than that,
+  so about 30 snapshots remain and the saving takes effect only if the lock
+  is shortened later. Shortening it would leave weekly snapshots older than
+  the new limit deletable by a bad deploy or a broad token. The revisit is a
+  backlog to-do, for about 100 users.
 
 ## Consequences
 
