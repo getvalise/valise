@@ -62,7 +62,10 @@ export class BackupWorkflow extends WorkflowEntrypoint<
       return await runBackup(this.env, steps, event.payload, {
         source,
         migrations: MIGRATIONS,
-        keep: keepCount(this.env.VALISE_BACKUP_KEEP),
+        keep: keepCount(
+          this.env.VALISE_BACKUP_KEEP,
+          this.env.VALISE_BACKUP_WEEKLY,
+        ),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

@@ -87,7 +87,8 @@ export function selfHostConfig(source, installation, resources) {
       VALISE_RERANK: backend,
       GOOGLE_CLIENT_ID: "none",
       VALISE_BACKUP_CRON: backups,
-      VALISE_BACKUP_KEEP: "30",
+      VALISE_BACKUP_KEEP: "7",
+      VALISE_BACKUP_WEEKLY: "4",
     },
     secrets: {
       required: [

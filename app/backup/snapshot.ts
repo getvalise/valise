@@ -69,8 +69,11 @@ export type BackupRequest = { snapshot: string; startedAt: string };
 export type BackupBuild = {
   source: BackupSource;
   migrations: Migration[];
-  keep: number;
+  keep: Retention;
 };
+
+/** How many daily and weekly complete snapshots retention keeps. ADR-0019. */
+export type Retention = { daily: number; weekly: number };
 
 type Value = string | number | null;
 
@@ -664,14 +667,46 @@ async function tryDelete(bucket: R2Bucket, key: string) {
   }
 }
 
+/** Monday of the UTC week a snapshot's name dates it to, or null. */
+function weekOf(name: string): string | null {
+  const day = Date.parse(
+    name.slice("snapshot-".length, "snapshot-".length + 10),
+  );
+  if (Number.isNaN(day)) return null;
+  const monday = day - ((new Date(day).getUTCDay() + 6) % 7) * 86_400_000;
+  return new Date(monday).toISOString().slice(0, 10);
+}
+
 /**
- * Keep the newest `keep` complete snapshots and never the newest one, then
- * drop originals no kept snapshot names and this run's staging.
+ * The complete snapshots retention keeps, newest first: the newest `daily`
+ * (always at least the newest one), then the newest snapshot of each of the
+ * `weekly` most recent UTC weeks that no daily snapshot falls in.
+ */
+export function keptSnapshots(complete: string[], keep: Retention) {
+  const newest = [...complete].sort().reverse();
+  const kept = newest.slice(0, Math.max(1, keep.daily));
+  const weeks = new Set(kept.map(weekOf));
+  let weekly = 0;
+  for (const name of newest.slice(kept.length)) {
+    if (weekly >= keep.weekly) break;
+    const week = weekOf(name);
+    if (week === null || weeks.has(week)) continue;
+    weeks.add(week);
+    kept.push(name);
+    weekly++;
+  }
+  return kept;
+}
+
+/**
+ * Keep the snapshots `keptSnapshots` names, then drop originals no remaining
+ * snapshot names and this run's staging. A snapshot whose delete the bucket
+ * lock refused still has its manifest, so its originals stay with it.
  */
 export async function retain(
   env: Pick<BackupBindings, "BACKUPS">,
   snapshot: string,
-  keep: number,
+  keep: Retention,
   now: number,
 ) {
   const { prefixes } = await listAll(env.BACKUPS, {
@@ -687,10 +722,11 @@ export async function retain(
   for (const name of names)
     if (await env.BACKUPS.head(snapshotKey(name, "manifest.json")))
       complete.push(name);
-  const kept = complete.slice(0, Math.max(1, keep));
+  const kept = keptSnapshots(complete, keep);
+  const remaining = [...kept];
   let deleted = 0;
   let locked = 0;
-  for (const name of complete.slice(kept.length)) {
+  for (const name of complete.filter((name) => !kept.includes(name))) {
     const { objects } = await listAll(env.BACKUPS, {
       prefix: `snapshots/${name}/`,
     });
@@ -704,10 +740,13 @@ export async function retain(
         removable = false;
     // The manifest goes last, so a snapshot stays complete or disappears.
     if (removable && (await tryDelete(env.BACKUPS, manifest))) deleted++;
-    else locked++;
+    else {
+      locked++;
+      remaining.push(name);
+    }
   }
   const referenced = new Set<string>();
-  for (const name of kept) {
+  for (const name of remaining) {
     const manifest = await readJson<Manifest>(
       env.BACKUPS,
       snapshotKey(name, "manifest.json"),
@@ -807,8 +846,23 @@ export async function runBackup(
   return { snapshot, ...published, bytes: sql.bytes, retention };
 }
 
-/** `VALISE_BACKUP_KEEP`, 1–365 complete snapshots, default 30. */
-export function keepCount(value: string | undefined): number {
-  const keep = Number(value ?? 30);
-  return Number.isInteger(keep) && keep >= 1 && keep <= 365 ? keep : 30;
+/**
+ * `VALISE_BACKUP_KEEP` daily snapshots, 1–365, default 7, and
+ * `VALISE_BACKUP_WEEKLY` weekly ones, 0–104, default 4. Owner decision of
+ * 2026-11-30, ADR-0019.
+ */
+export function keepCount(
+  daily: string | undefined,
+  weekly: string | undefined,
+): Retention {
+  const within = (
+    value: string | undefined,
+    min: number,
+    max: number,
+    fallback: number,
+  ) => {
+    const n = Number(value ?? fallback);
+    return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+  };
+  return { daily: within(daily, 1, 365, 7), weekly: within(weekly, 0, 104, 4) };
 }

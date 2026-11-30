@@ -58,7 +58,8 @@ engine, so a retried or resumed run continues where it stopped:
    complete; nothing writes it before verification passes.
 7. `retention` keeps the newest `VALISE_BACKUP_KEEP` complete snapshots (30 by
    default), never deletes the newest complete one, and removes originals that
-   no kept snapshot names.
+   no kept snapshot names. Since the amendment of 2026-11-30 it keeps 7 daily
+   and 4 weekly snapshots.
 
 The coverage list is `scripts/recovery-policy.mjs`. `backup.mjs`, its restore
 rehearsal and the Workflow import the same `TABLES`, `OMITTED`, `checkTables`
@@ -148,6 +149,32 @@ is running now; a job that has never reported has no line, and if every cron
 stops, nothing reports, as the paragraph below says of the backup alert.
 `test/ui/job-alerts.spec.ts` walks it at 1280 and 390 pixels with a failed
 backup, a stale drain, an account's long error and another account's job.
+
+## Amendment, 2026-11-30: 7 daily and 4 weekly snapshots
+
+Thirty daily snapshots kept 90 objects and 14.0 GB in production
+`valise-backups` on 2026-11-29, about 467 MB per snapshot for a 0.916 GB D1:
+an unchanged library adds only its SQL, so the SQL is most of each snapshot.
+That is about 15 GB of R2 per GB of D1. Owner decision of 2026-11-30, from
+the cost model's options (todo:tdo_89e35608-a512-4eb9-99ce-2ce795c75c33):
+keep 7 daily and 4 weekly snapshots, 11 instead of 30.
+
+- `keptSnapshots()` in `app/backup/snapshot.ts` keeps the newest
+  `VALISE_BACKUP_KEEP` (now 7) complete snapshots, then the newest snapshot of
+  each of the `VALISE_BACKUP_WEEKLY` (4) most recent UTC weeks, Monday to
+  Sunday, that no daily snapshot falls in. The week comes from the date in the
+  snapshot's name. The newest snapshot is always kept.
+- An original stays while any snapshot that still has its manifest names it,
+  including a snapshot outside the policy whose delete the lock refused.
+  Before, only kept snapshots counted. A snapshot left by the lock could then
+  lose an original older than the lock, and stay complete yet unrestorable.
+- Self-hosts get the same defaults from `scripts/self-host.mjs`.
+- The Bucket Lock rules still hold `snapshots/` and `originals/` for 30 days.
+  R2 refuses every delete younger than that, so about 30 snapshots remain and
+  nothing is saved until the rules are shortened. Shortening them leaves the
+  weekly snapshots older than the new limit deletable by a bad deploy or a
+  broad token. Whether to shorten them is the owner's decision, asked on
+  2026-11-30 and not yet made.
 
 ## Consequences
 

@@ -109,7 +109,7 @@ Each step retries three times with backoff and resumes where it stopped.
 | `originals` | Copies each original named by `objects` or `skill_versions.files_json` to `originals/<sha256>`. R2 refuses bytes that do not match the D1 checksum. A missing or resized source fails the run. |
 | `store`, `verify` | Copies the SQL and source config under `snapshots/<name>/`, then rehashes the SQL and checks every original's stored size and SHA-256. |
 | `publish` | Writes `manifest.json`, the mark of a complete snapshot, and records the run complete in `backup_runs`. |
-| `retention` | Keeps the newest `VALISE_BACKUP_KEEP` complete snapshots (default 30) and always the newest one, drops originals no kept snapshot names, and clears staging. |
+| `retention` | Keeps the newest `VALISE_BACKUP_KEEP` complete snapshots (default 7) and the newest of each of the `VALISE_BACKUP_WEEKLY` (4) earlier UTC weeks, always the newest one, drops originals no remaining snapshot names, and clears staging. A delete the lock refuses is retried on a later run. |
 
 The bucket is `valise-backups` in production and `<app>-<suffix>-backups` for a
 self-host. Two Bucket Lock rules retain `snapshots/` and `originals/` for 30
