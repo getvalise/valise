@@ -1,7 +1,6 @@
 import {
   Link,
   type ShouldRevalidateFunctionArgs,
-  useActionData,
   useSearchParams,
 } from "react-router";
 import { type BackupStatus, backupStatus } from "~/backup/monitor";
@@ -11,11 +10,7 @@ import {
   parseActivityFilters,
   type RunSort,
 } from "~/concepts/activity";
-import { parseCapUsd } from "~/concepts/memory-review-limits";
-import {
-  requireConsoleAdmin,
-  requireSameOriginAction,
-} from "~/console/context.server";
+import { requireConsoleAdmin } from "~/console/context.server";
 import {
   type EvalCaseRow,
   type EvalCell,
@@ -27,7 +22,6 @@ import {
 } from "~/console/evals.server";
 import { Components } from "~/features/workbench/components";
 import { Logs } from "~/features/workbench/logs";
-import { ReviewCosts } from "~/features/workbench/review-costs";
 import { Spend } from "~/features/workbench/spend";
 import type { Route } from "./+types/workbench";
 
@@ -46,9 +40,8 @@ import type { Route } from "./+types/workbench";
  *   committed `evals/fixtures/runs-index.sample.json`. ADR-0003 made that
  *   text the product.
  * - Costs: estimated spend per account over 30 days, with System and
- *   Unattributed rows (`docs/design/spend.md`), above each account's daily
- *   money caps on memory review and candidate ranking, the one control here
- *   that writes. ADR-0012, 2026-11-04.
+ *   Unattributed rows (`docs/design/spend.md`). The memory review's money
+ *   caps, once the one control here that wrote, went with it (ADR-0025).
  *
  * Only the tab being looked at costs a query. Logs reads D1; evals is read on
  * the server so one condition and one case's history, not every run, cross
@@ -79,15 +72,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
         tab === "evals"
           ? readEvals(url.searchParams.get("on"), url.searchParams.get("case"))
           : null,
-      ...(tab === "costs"
-        ? await (async () => {
-            const [costs, spend] = await Promise.all([
-              actor.admin.listReviewCosts(),
-              actor.admin.readSpend(),
-            ]);
-            return { costs, spend };
-          })()
-        : { costs: null, spend: null }),
+      spend: tab === "costs" ? await actor.admin.readSpend() : null,
     };
   }
   const filters = parseActivityFilters(url);
@@ -103,54 +88,8 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     call: callId ? await actor.store.activity.call(callId) : null,
     runSort,
     evals: null,
-    costs: null,
     spend: null,
   };
-}
-
-/** The one write on the workbench: an account's review cost caps. Admins only. */
-export async function action({ context, request }: Route.ActionArgs) {
-  requireSameOriginAction(request);
-  const actor = await requireConsoleAdmin(context, request);
-  const form = await request.formData();
-  if (form.get("intent") !== "review-caps")
-    throw new Response("Unknown workbench action.", { status: 400 });
-  const userId = String(form.get("user") ?? "");
-  if (!/^[\w-]{1,80}$/.test(userId))
-    throw new Response("Invalid user id.", { status: 400 });
-  const reviewMicrousd = parseCapUsd(String(form.get("reviewUsd") ?? ""));
-  const rankingMicrousd = parseCapUsd(String(form.get("rankingUsd") ?? ""));
-  if (reviewMicrousd === null || rankingMicrousd === null)
-    return {
-      refused: {
-        userId,
-        message:
-          "Enter each cap in dollars from $0.001 to $5.00, with at most six decimal places.",
-      },
-    };
-  // A cap someone else changed since this page loaded is not overwritten (P2).
-  const current = (await actor.admin.listReviewCosts()).find(
-    (account) => account.userId === userId,
-  );
-  if (
-    current &&
-    (String(current.reviewMicrousd) !== form.get("wasReview") ||
-      String(current.rankingMicrousd) !== form.get("wasRanking"))
-  )
-    return {
-      refused: {
-        userId,
-        message: "These caps changed elsewhere. Reload the page and try again.",
-      },
-    };
-  if (
-    !(await actor.admin.setReviewCaps(userId, {
-      reviewMicrousd,
-      rankingMicrousd,
-    }))
-  )
-    throw new Response("Not found", { status: 404 });
-  return { saved: userId };
 }
 
 /**
@@ -191,7 +130,6 @@ const TAB_LABELS: Record<Tab, string> = {
 
 export default function Workbench({ loaderData }: Route.ComponentProps) {
   const [params] = useSearchParams();
-  const result = useActionData<typeof action>();
   const requested = params.get("tab");
   const tab: Tab = TABS.includes(requested as Tab)
     ? (requested as Tab)
@@ -227,15 +165,6 @@ export default function Workbench({ loaderData }: Route.ComponentProps) {
       ) : null}
       {tab === "costs" && loaderData.spend ? (
         <Spend open={params.get("spend")} read={loaderData.spend} />
-      ) : null}
-      {tab === "costs" && loaderData.costs ? (
-        <ReviewCosts
-          accounts={loaderData.costs}
-          refused={
-            result && "refused" in result ? (result.refused ?? null) : null
-          }
-          saved={result && "saved" in result ? (result.saved ?? null) : null}
-        />
       ) : null}
     </ApplicationShell>
   );

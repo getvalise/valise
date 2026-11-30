@@ -18,10 +18,7 @@ import {
   parseMemoryId,
   parseMemoryLinkEdit,
 } from "~/console/forms.server";
-import {
-  openOwnerQuestions,
-  waitingQuestions,
-} from "~/console/memory-sections.server";
+import { openOwnerQuestions } from "~/console/memory-sections.server";
 import { fileSize, MAX_OBJECT_BYTES, ObjectRefused } from "~/r2/objects";
 import type { Route } from "../routes/+types/memories";
 
@@ -89,7 +86,6 @@ export async function loader({ context, request }: Route.LoaderArgs) {
       memory: filters.project ? cores.project : cores.global,
       editing: params.get("core") === "edit",
     },
-    waiting: await waitingQuestions(actor.store),
     questions: await openOwnerQuestions(actor.store),
     links: opened
       ? await memoriesStore.links(opened.slice("memory:".length), true)
@@ -101,16 +97,6 @@ export async function loader({ context, request }: Route.LoaderArgs) {
           selected.id.slice("memory:".length),
         )
       : [],
-    // One indexed count for the pane's review line (J-B).
-    reviewCount: selected
-      ? ((
-          await actor.env.DB.prepare(
-            "SELECT COUNT(*) AS n FROM memory_review_sources WHERE user_id = ? AND memory_id = ?",
-          )
-            .bind(actor.user.userId, selected.id.slice("memory:".length))
-            .first<{ n: number }>()
-        )?.n ?? 0)
-      : 0,
     linkTargets: opened
       ? (await memoriesStore.linkTargets(opened.slice("memory:".length)))
           .targets

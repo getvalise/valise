@@ -174,16 +174,14 @@ describe("tenant-bound store", () => {
     url.searchParams.set("open", mine.id);
     const request = new Request(url, { headers: authenticated.headers });
     const args = { context, request, url, params: {}, pattern: "/memories" };
+    // The loader returns the list itself since Review left (ADR-0025).
     expect(await loader(args)).toMatchObject({
-      tab: "all",
-      list: {
-        detail: null,
-        links: [],
-        files: [],
-        revisions: [],
-        memories: [{ title: "member" }],
-        vocabulary: { projects: ["member"] },
-      },
+      detail: null,
+      links: [],
+      files: [],
+      revisions: [],
+      memories: [{ title: "member" }],
+      vocabulary: { projects: ["member"] },
     });
     const write = new Request(url, {
       method: "POST",

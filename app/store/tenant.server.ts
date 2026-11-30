@@ -70,7 +70,6 @@ import { readRecallGate, recall, recordRecallInjection } from "~/search/recall";
 import { vectorDeferral } from "~/search/vector-outbox";
 import { activityStore, fileStore, hookStore } from "./activity.server";
 import { libraryStore } from "./library.server";
-import { reviewStore, subjectStore } from "./review.server";
 import {
   controlDatabase,
   type TenantStorage,
@@ -79,6 +78,7 @@ import {
 import { rankedSearch } from "./search.server";
 import { skillStore } from "./skills.server";
 import { sourceStore } from "./sources.server";
+import { subjectStore } from "./subjects.server";
 import { todoStore } from "./todos.server";
 import { transcriptStore } from "./transcripts.server";
 
@@ -328,7 +328,6 @@ function memoryStore(
     activity: activityStore(data, userId),
     hooks: hookStore(data, userId, provenance),
     files: fileStore(data, userId),
-    review: reviewStore(data, userId, provenance),
     subjects: subjectStore(data, userId, provenance),
     /** Drift hygiene's merge log, undo and the owner's questions. */
     tidy: Object.freeze({

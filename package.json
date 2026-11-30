@@ -36,7 +36,7 @@
     "oauth:roundtrip": "node scripts/oauth-roundtrip.mjs",
     "test:d1": "vitest run --config vitest.d1.config.ts",
     "test:mcp": "vitest run --config vitest.mcp.config.ts",
-    "test:clients": "node --test test/ui-server.test.mjs test/self-host.test.mjs test/deploy-head.test.mjs test/backup.test.mjs test/raindrop.test.mjs test/build-stages.test.mjs test/verify-lock.test.mjs test/recovery-drill.test.mjs test/evals/writeback.test.mjs test/evals/memory-review-context.test.mjs test/worktrees.test.mjs test/prod-read.test.mjs test/dev-setup.test.mjs test/package-openai-plugin.test.mjs && vitest run --config vitest.clients.config.ts",
+    "test:clients": "node --test test/ui-server.test.mjs test/self-host.test.mjs test/deploy-head.test.mjs test/backup.test.mjs test/raindrop.test.mjs test/build-stages.test.mjs test/verify-lock.test.mjs test/recovery-drill.test.mjs test/evals/writeback.test.mjs test/worktrees.test.mjs test/prod-read.test.mjs test/dev-setup.test.mjs test/package-openai-plugin.test.mjs && vitest run --config vitest.clients.config.ts",
     "test:ui": "playwright test",
     "cf-typegen": "wrangler types && react-router typegen",
     "evals:trends": "node evals/trends.mjs",

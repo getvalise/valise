@@ -74,14 +74,14 @@ test("with nothing metered, every account, System and Unattributed read $0.00", 
   for (const id of ["local", "(system)", "(unattributed)"])
     await expect(row(page, id).locator("td").nth(1)).toHaveText("$0.00");
   await expect(table(page).locator("tfoot")).toContainText("$0.00");
-  // The caps the table leads to are still below it.
+  // The memory review's caps that sat below it were removed (ADR-0025).
   await expect(
     page.getByRole("heading", { name: "Memory review caps" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 for (const width of [1280, 320]) {
-  test(`at ${width}px an admin finds the costliest account and opens it to its caps`, async ({
+  test(`at ${width}px an admin finds the costliest account and opens it`, async ({
     page,
     baseURL,
   }) => {
@@ -169,12 +169,8 @@ for (const width of [1280, 320]) {
       width + 1,
     );
 
-    // From the account to its cap on the same tab.
-    await detail
-      .getByRole("link", { name: "Review caps for ada@example.org" })
-      .click();
-    await expect(page).toHaveURL(/#caps-usr_spend_a$/);
-    await expect(page.locator("#caps-usr_spend_a")).toBeInViewport();
+    // No per-account cap applies since the memory review's went (ADR-0025).
+    await expect(detail).toContainText("No per-account cap applies.");
 
     // System has no cap; it says where its cost comes from instead.
     await goto(page, `${costs}&spend=(system)`);
@@ -274,10 +270,6 @@ test("a failed read shows unavailable, never $0, and a quiet meter is flagged st
       "Spend is unavailable",
     );
     await expect(section).not.toContainText("$0.00");
-    // The caps still load and still save.
-    await expect(
-      page.getByRole("heading", { name: "Memory review caps" }),
-    ).toBeVisible();
   } finally {
     localSql(
       baseURL!,

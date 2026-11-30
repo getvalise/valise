@@ -67,7 +67,7 @@ async function writeSummary(page: Page, body: string) {
   await expect(section.getByText(body)).toBeVisible();
 }
 
-test("subjects preserve original memories, summary provenance and the existing Review view", async ({
+test("subjects preserve original memories and summary provenance", async ({
   page,
 }) => {
   await goto(page, "/memories");
@@ -85,16 +85,12 @@ test("subjects preserve original memories, summary provenance and the existing R
     page.getByRole("heading", { name: "Supporting memories (1 confirmed)" }),
   ).toBeVisible();
   await writeSummary(page, "Test synthesis supported by an original memory.");
-  await page
-    .getByRole("navigation", { name: "Memories sections" })
-    .getByRole("link", { name: "Review" })
-    .click();
-  await expect(page).toHaveURL(/tab=review/);
+  // The nightly review's Review section was removed (ADR-0025).
   await expect(
-    page.getByText("Nightly upkeep adds summaries that only add", {
-      exact: false,
-    }),
-  ).toBeVisible();
+    page
+      .getByRole("navigation", { name: "Memories sections" })
+      .getByRole("link", { name: "Review" }),
+  ).toHaveCount(0);
 });
 
 test("mobile subject actions remain reachable", async ({ page }) => {

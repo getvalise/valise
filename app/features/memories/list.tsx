@@ -75,7 +75,6 @@ export function MemoryList({
           vocabulary={loaderData.vocabulary}
           links={loaderData.links}
           subjects={loaderData.subjects}
-          reviewCount={loaderData.reviewCount}
           linkTargets={loaderData.linkTargets}
         />
       </Modal>

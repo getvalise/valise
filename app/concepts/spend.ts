@@ -39,7 +39,7 @@ export const PRICES = {
     label: "@cf/baai/bge-m3: $0.0118/M input tokens, one token per byte",
     readOn: "2026-11-08",
   },
-  /** TypeSafe's catalog for Jev 1.14, as `memory-review-ranking.ts` reads it. */
+  /** TypeSafe's catalog for Jev 1.14, as the retired review ranking read it. */
   jev: {
     microusdPerUnit: 0.042,
     label: "TypeSafe Jev 1.14: $0.042/M input tokens",
@@ -103,7 +103,7 @@ const CATEGORY_INFO: Record<string, CategoryInfo> = {
     label: "Memory review",
     unit: "calls",
     price:
-      "The reservation made before each call at the chosen model's list price (memory-review-model.ts), not what the provider reported.",
+      "The reservation made before each call at the chosen model's list price, not what the provider reported. The nightly review was retired on 2026-11-30 (ADR-0025); its earlier days stay here.",
   },
   review_ranking: {
     label: "Review ranking",

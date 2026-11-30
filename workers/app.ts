@@ -309,11 +309,8 @@ export default {
         );
       }
       ctx.waitUntil(job("asset_processing", maintainAssetProcessing, MINUTE));
-      // The nightly memory review (ADR-0012) no longer runs: its saved model
-      // was retired on 2026-11-20 and its twelve working nights added only
-      // rollups. `overnightMemoryReview` stays until its removal to-do; the
-      // scheduler sends it no work and it sends no model calls. Owner
-      // decision of 2026-11-29, ADR-0012 amendment.
+      // The nightly memory review (ADR-0012) stopped on 2026-11-29 and its
+      // code was removed on 2026-11-30 (ADR-0025, todo:tdo_8b319d1b).
       ctx.waitUntil(
         job("source_enrichment", maintainSourceEnrichment, MINUTE).then(
           (report) => {

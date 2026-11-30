@@ -440,3 +440,38 @@ in mid-sentence. Run over the 191 memories agents saved in the 30 days to
 2026-11-29, it refused 7: 5 status snapshots and 2 copies of one test
 fixture, and no generic advice. Core memories skip the gate; the cap is
 theirs.
+
+## Amendment, 2026-11-30: the old review removed, in two steps
+
+`todo:tdo_8b319d1b-6e62-423d-ad92-1ec208d0b3c0`.
+
+Step one removes the code and deploys like any change. It removes:
+
+- the review concepts: `memory-review*.ts`, `memory-lessons.ts`,
+  `memory-reflection.ts`
+- the Review section on Memories, and the memory pane's "Memory review"
+  line
+- the workbench's review cost caps, until then its only write
+- the review store, and the review scripts and their tests
+
+Memory subjects, which shared a file with the review store, move to
+`app/store/subjects.server.ts`. `/memories?tab=review` now lands on all
+memories.
+
+Step two is the `-- valise:by-hand` migration. It drops the review's
+triggers on `memories` and `memory_links` first. It then drops the twelve
+tables, children before the groups they reference, because D1 enforces
+foreign keys. It runs only after step one serves, so no deployed code reads
+a dropped table. Had it shipped with the code, production would have run
+the old code against dropped tables in the time between the owner's
+`npm run db:migrate:prod` and the deploy.
+
+Migration 0062 is not part of it, although the list above names it. 0062
+adds `memory_subjects.deleted_at`, which Subjects use. The
+`memories_review_project` index on `memories` stays too.
+
+The proposals and the rollups' provenance stay in every backup snapshot
+taken before step two. The recovery policy lists the dropped tables as
+retired, so the new code still verifies and restores those snapshots and
+skips the retired rows. Snapshots are kept for 30 days, so step two also
+ships a read-only export the owner runs before migrating.

@@ -13,7 +13,6 @@ import {
   requireConsoleActor,
   requireSameOriginAction,
 } from "~/console/context.server";
-import { waitingQuestions } from "~/console/memory-sections.server";
 import { MemorySections } from "~/features/memories/sections";
 import type { Route } from "./+types/memories.tidy";
 
@@ -27,7 +26,6 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const tidy = await actor.store.tidy.read();
   return {
     ...tidy,
-    waiting: await waitingQuestions(actor.store),
   };
 }
 
@@ -81,18 +79,12 @@ const longDay = (seconds: number) =>
 const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 
 export default function Tidy({ loaderData }: Route.ComponentProps) {
-  const { merges, questions, lastRun, waiting } = loaderData;
+  const { merges, questions, lastRun } = loaderData;
   return (
     <ApplicationShell
       title="Memories"
       lede="Each night, spellings of one project or tag fold into the one used most, across memories, to-dos and sources. Undo puts a merge back and keeps the two apart from then on."
-      sections={
-        <MemorySections
-          current="tidy"
-          questions={questions.length}
-          waiting={waiting}
-        />
-      }
+      sections={<MemorySections current="tidy" questions={questions.length} />}
     >
       <RunStatus run={lastRun} />
       {questions.length > 0 ? (
