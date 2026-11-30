@@ -1601,7 +1601,7 @@ test("Workflow drill: the scheduled backup's R2 snapshot pulls, verifies and res
               name,
               sha256,
             })),
-            keep: 30,
+            keep: { daily: 30, weekly: 0 },
           },
         );
         // Rerunning a published run's steps is a no-op, not a second copy.
@@ -1616,7 +1616,7 @@ test("Workflow drill: the scheduled backup's R2 snapshot pulls, verifies and res
               name,
               sha256,
             })),
-            keep: 30,
+            keep: { daily: 30, weekly: 0 },
           },
         );
         return result;
