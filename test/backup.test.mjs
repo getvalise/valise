@@ -53,6 +53,60 @@ const bytesFor = (key) =>
       : key.includes("obj_member")
         ? legacy
         : payload;
+/** The one session log the drills put in R2; `trn_lost` has none. */
+const transcriptLog = {
+  key: "transcripts/local/claude-code/laptop/sess-log.jsonl",
+  body: `${JSON.stringify({ type: "transcript", transcript_id: "trn_log" })}\n${JSON.stringify({ type: "turn", position: 0, kind: "human", tool_name: null, text: "Where did the kestrelwing go?", at: 1, hash: "h0" })}\n`,
+};
+
+/** Put the session log into one bucket of a drill's local state. */
+async function putTranscriptLog(wrangler, root, bucket, config) {
+  const file = join(root, "transcript-log");
+  await writeFile(file, transcriptLog.body);
+  await wrangler([
+    "r2",
+    "object",
+    "put",
+    `${bucket}/${transcriptLog.key}`,
+    "--config",
+    config,
+    "--local",
+    "--file",
+    file,
+  ]);
+}
+
+/** The restored log reads back, and search finds the session by its turn. */
+async function assertRestoredTranscripts({
+  wrangler,
+  stage,
+  root,
+  destination,
+}) {
+  await stage("destination-transcripts", async () => {
+    const file = join(root, "download-log");
+    await wrangler([
+      "r2",
+      "object",
+      "get",
+      `recovery-destination/${transcriptLog.key}`,
+      "--config",
+      destination,
+      "--local",
+      "--file",
+      file,
+    ]);
+    assert.equal(await readFile(file, "utf8"), transcriptLog.body);
+    const [hits] = await readD1Batch(wrangler, destination, root, [
+      "SELECT d.doc_key FROM search_docs_fts f JOIN search_docs d ON d.id=f.rowid WHERE search_docs_fts MATCH 'kestrelwing' AND d.user_id='local'",
+    ]);
+    assert.deepEqual(
+      hits.map((row) => row.doc_key),
+      ["transcript:trn_log"],
+    );
+  });
+}
+
 const asset = "ast_00000000-0000-4000-8000-000000000001";
 const memberAsset = "ast_00000000-0000-4000-8000-000000000002";
 
@@ -110,6 +164,9 @@ async function fixture({ embeddedNul = false } = {}) {
     INSERT INTO sessions(session_id,user_id,created_at,expires_at) VALUES('old-session','local',1,9999999999);
     INSERT INTO bearer_tokens(token_id,user_id,label,token_digest,created_at) VALUES('old-token','local','old bearer','old-digest',1);
     INSERT INTO invites(invite_id,code,created_by,created_at) VALUES('inv_a','old-invite','local',1);
+    INSERT INTO transcripts(transcript_id,user_id,client,device,session_id,title,turn_count,chain_hash,source_agent,source_client,created_at,updated_at,log_version,prompts,tool_calls,errors) VALUES
+      ('trn_log','local','claude-code','laptop','sess-log','Kestrel session',1,'chain','drill','console',1,2,1,1,0,0),
+      ('trn_lost','local','claude-code','laptop','sess-lost','Lost session',1,'chain','drill','console',1,2,1,1,0,0);
   `);
   // Wrangler's D1 SQL exporter emits an unparseable quoted literal for NUL.
   // Test recovery's byte handling in the direct SQLite drill, not in the
@@ -1218,7 +1275,12 @@ test("restore retries a transient R2 failure, never a D1 import, and still check
     const flaky = fresh({ failPuts: 1 });
     const result = await restoreWith(flaky);
     assert.equal(result.originals, manifest.originals.length);
-    assert.equal(flaky.calls.put, manifest.originals.length + 1);
+    // Originals and session logs are put; only originals are read back.
+    const logs = JSON.parse(
+      await readFile(join(dir, "transcripts.json"), "utf8"),
+    ).logs.length;
+    assert.equal(result.transcriptLogs, logs);
+    assert.equal(flaky.calls.put, manifest.originals.length + logs + 1);
     assert.equal(flaky.calls.get, manifest.originals.length);
     assert.deepEqual(flaky.calls.waits, [1]);
     assert.equal(flaky.calls.import, 1);
@@ -1340,6 +1402,7 @@ async function seedSource({ wrangler, stage, root, config, db }) {
         file,
       ]);
     }
+    await putTranscriptLog(wrangler, root, "recovery-source", config);
   });
 }
 
@@ -1458,6 +1521,8 @@ test("Wrangler fresh-install drill: D1 export + original R2 bytes → new D1/R2,
     );
     assert.equal(result.search, "rebuilt");
     assert.equal(result.originals, 4);
+    assert.equal(result.transcriptLogs, 1);
+    assert.equal(result.transcriptLogsMissing, 1);
     assert.match(result.memoryReviews, /^disabled;/);
     const { batch, query } = await assertRestored({
       wrangler,
@@ -1528,6 +1593,7 @@ test("Wrangler fresh-install drill: D1 export + original R2 bytes → new D1/R2,
         table,
       );
     await assertRestoredOriginals({ wrangler, stage, root, destination, db });
+    await assertRestoredTranscripts({ wrangler, stage, root, destination });
     await assert.rejects(
       restore({
         dir: snapshot,
@@ -1625,9 +1691,17 @@ test("Workflow drill: the scheduled backup's R2 snapshot pulls, verifies and res
       }
     });
     assert.equal(run.originals, 4);
+    // The minute job's copy of the log, beside the snapshot.
+    await putTranscriptLog(wrangler, root, "recovery-backups", config);
     const pulled = join(root, "pulled");
     const result = await stage("pull", () =>
-      pull({ snapshot, dir: pulled, config, target: "--local", run: wrangler }),
+      pull({
+        snapshot,
+        dir: pulled,
+        config,
+        target: "--local",
+        run: wrangler,
+      }),
     );
     assert.equal(result.rehearsed, true);
     const manifest = await verifySnapshot(pulled);
@@ -1647,8 +1721,11 @@ test("Workflow drill: the scheduled backup's R2 snapshot pulls, verifies and res
       }),
     );
     assert.equal(restored.originals, 4);
+    assert.equal(restored.transcriptLogs, 1);
+    assert.equal(restored.transcriptLogsMissing, 1);
     await assertRestored({ wrangler, stage, root, destination, db });
     await assertRestoredOriginals({ wrangler, stage, root, destination, db });
+    await assertRestoredTranscripts({ wrangler, stage, root, destination });
     console.log(
       `Workflow drill: scheduled-backup steps wrote ${TABLES.length} classified tables and 4 originals to local R2; pull verified and rehearsed it; restore into fresh D1/R2 matched rows, tenant FTS and checksums.`,
     );

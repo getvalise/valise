@@ -54,6 +54,26 @@ export function originals(db) {
   ).map((entry) => ({ ...entry, file: `files/${digest(entry.key)}` }));
 }
 
+/**
+ * The R2 key of every session log the snapshot's `transcripts` rows name.
+ * Logs are copied beside the snapshot, not in it (ADR-0022, amendment of
+ * 2026-11-30); a snapshot from before logs existed names none.
+ */
+export function transcriptLogKeys(db) {
+  const columns = db.prepare("PRAGMA table_info(transcripts)").all();
+  if (!columns.some((column) => column.name === "log_version")) return [];
+  return db
+    .prepare(
+      `SELECT user_id, client, device, session_id FROM transcripts
+        WHERE log_version IS NOT NULL ORDER BY transcript_id`,
+    )
+    .all()
+    .map(
+      (row) =>
+        `transcripts/${row.user_id}/${row.client}/${row.device}/${row.session_id}.jsonl`,
+    );
+}
+
 export function restoredRow(table, row) {
   const result = { ...row };
   if (table === "users") {
@@ -145,7 +165,8 @@ export function restoredRow(table, row) {
 
 function validateProcessingHistory(db) {
   const bad = db
-    .prepare(`SELECT 1 FROM asset_processing p LEFT JOIN assets a
+    .prepare(
+      `SELECT 1 FROM asset_processing p LEFT JOIN assets a
       ON a.asset_id = p.asset_id AND a.user_id = p.user_id WHERE a.asset_id IS NULL
     UNION ALL SELECT 1 FROM asset_processing_outputs o
       LEFT JOIN asset_processing p ON p.processing_id = o.processing_id AND p.asset_id = o.asset_id AND p.user_id = o.user_id
@@ -158,7 +179,8 @@ function validateProcessingHistory(db) {
       ON o.processing_id = d.processing_id AND o.user_id = d.user_id WHERE o.processing_id IS NULL
     UNION ALL SELECT 1 FROM asset_processing_admissions r JOIN asset_processing p USING(processing_id)
       WHERE r.user_id <> p.user_id OR r.attempts <> p.attempts
-    LIMIT 1`)
+    LIMIT 1`,
+    )
     .get();
   if (bad)
     throw new Error(
@@ -221,7 +243,11 @@ function recoveryRows(source, table) {
 }
 
 /** Reuse the actual application's projection/reindex code, not a SQL copy. */
-export async function recoverySql(source, schema) {
+/**
+ * `readLog(key)` returns a session log's text or null; without it, sessions
+ * whose turns are in R2 are left out of the rebuilt search index.
+ */
+export async function recoverySql(source, schema, readLog) {
   const db = new DatabaseSync(":memory:");
   try {
     db.exec("PRAGMA foreign_keys=OFF");
@@ -257,6 +283,18 @@ export async function recoverySql(source, schema) {
     }
     await reindex({
       DB: { prepare, batch: (batch) => Promise.all(batch.map((s) => s.run())) },
+      ...(readLog
+        ? {
+            BUNDLES: {
+              async get(key) {
+                const text = await readLog(key);
+                return text === null
+                  ? null
+                  : { etag: "recovery", text: async () => text };
+              },
+            },
+          }
+        : {}),
     });
     for (const row of db.prepare("SELECT * FROM search_docs").all())
       statements.push(insert("search_docs", row));

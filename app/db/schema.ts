@@ -2458,6 +2458,11 @@ export const transcripts = sqliteTable(
     prompts: integer("prompts"),
     toolCalls: integer("tool_calls"),
     errors: integer("errors"),
+    /**
+     * `updated_at` as of the last copy of the session's log to the backups
+     * bucket; 0 before the first. ADR-0022, amendment of 2026-11-30.
+     */
+    logBackedUpAt: integer("log_backed_up_at").notNull().default(0),
   },
   (table) => [
     uniqueIndex("transcripts_session").on(
@@ -2473,6 +2478,13 @@ export const transcripts = sqliteTable(
     index("transcripts_unmoved")
       .on(table.updatedAt)
       .where(sql`${table.logVersion} IS NULL`),
+    // Only sessions whose log changed since its last copy, so the minute
+    // backup job reads what it owes, not the table.
+    index("transcripts_log_backup")
+      .on(table.logBackedUpAt)
+      .where(
+        sql`${table.logVersion} IS NOT NULL AND ${table.updatedAt} > ${table.logBackedUpAt}`,
+      ),
   ],
 );
 

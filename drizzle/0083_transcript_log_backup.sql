@@ -1,0 +1,2 @@
+ALTER TABLE `transcripts` ADD `log_backed_up_at` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE INDEX `transcripts_log_backup` ON `transcripts` (`log_backed_up_at`) WHERE "transcripts"."log_version" IS NOT NULL AND "transcripts"."updated_at" > "transcripts"."log_backed_up_at";

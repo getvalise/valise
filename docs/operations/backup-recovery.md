@@ -38,6 +38,7 @@ by that drill.
 | Asset admission receipts | Preserve usage windows and spent attempts, including deleted-original receipts; invalidate live leases without refunding usage. |
 | Users | IDs, roles, plans, emails, verification status and password hashes. Content never changes owner or collapses into `local`. |
 | Hook configuration | Each tenant's stored document. |
+| Transcripts | The session rows, counts and named ids are in the snapshot. Each session's turns are its R2 log, copied beside the snapshot rather than in it (below); a log behind its row, or missing, makes the writer resend that session. |
 | Vector snapshots | Historical generation stamps, not delivery acknowledgements. |
 | Deployment configuration | Source Wrangler config, resource identities, migration filenames/hashes and Git revision when available. Secrets are not exported. |
 
@@ -135,6 +136,25 @@ npx wrangler r2 bucket lock list valise-backups
 `scripts/first-deploy.sh` does the same for a self-host. Workflows and runs of
 this length need the Workers Paid plan.
 
+### Transcript logs
+
+A session's turns live only in its log, `transcripts/<user>/<client>/<device>/<session id>.jsonl`
+in the bundles bucket. The log is rewritten on every append, so it is not an
+original. The minute job `transcript_log_backup` copies each changed log to the
+same key in `valise-backups`. A new session goes on the next tick, a changed one
+once it has been quiet an hour, or a day after its last copy if it never pauses.
+`transcripts/` there has no lock rule, and each copy replaces the last. ADR-0022,
+amendment of 2026-11-30.
+
+`pull` and `capture` fetch the log of every session the snapshot's rows name,
+eight at a time, into `transcripts/` beside the snapshot and list them in
+`transcripts.json`, with the ones R2 lacked under `missing`. `restore` puts them
+into the new bundles bucket before the SQL import and rebuilds transcript
+search from them. It reports `transcriptLogs` and `transcriptLogsMissing`. A
+snapshot without `transcripts.json`, such as one pulled before 2026-11-30,
+restores the rows with no logs. Each of those sessions is then resent by its
+writer from the machine, which keeps Claude Code sessions for 30 days.
+
 ### Status and alerts
 
 The admin workbench shows, on every tab, when the last complete snapshot
@@ -163,8 +183,9 @@ node scripts/backup.mjs pull snapshot-2026-10-26T03-23-00.000Z-… \
   /secure/restore/snapshot-… --config wrangler.jsonc --remote
 ```
 
-`pull` downloads `manifest.json`, `database.sql`, `wrangler-source.jsonc` and
-every original into the directory layout `capture` writes, then runs `verify`.
+`pull` downloads `manifest.json`, `database.sql`, `wrangler-source.jsonc`,
+every original and every transcript log into the directory layout `capture`
+writes, then runs `verify`.
 When this checkout's migrations match the manifest it also rehearses the
 restore: row transformations, foreign keys and the search projection rebuild.
 Otherwise it names the `codeRevision` to check out first. Then follow

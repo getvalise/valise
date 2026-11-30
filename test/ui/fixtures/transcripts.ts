@@ -1,5 +1,3 @@
-import { localSql } from "./asset-processing";
-
 /**
  * Synthetic sessions shaped like the real ones: three quarters tool calls in
  * runs of one to a dozen, a failed call now and then, idle stretches, and
@@ -43,10 +41,6 @@ const RUN = [
   ["Write", "file_path: /repo/docs/design/transcripts.md"],
   ["mcp__plugin_valise_valise__search", "query: transcript console contract"],
 ] as const;
-
-function quote(text: string) {
-  return `'${text.replaceAll("'", "''")}'`;
-}
 
 /** One session's turns, deterministic from its seed. */
 export function syntheticTurns(
@@ -169,29 +163,47 @@ export type SyntheticSession = {
   mention?: string[];
 };
 
+/**
+ * Writes each session through the app's own append path (`/__dev/transcripts`),
+ * so its turns land in the R2 log every reader uses, then dates and titles it.
+ */
 export async function seedTranscripts(
   baseURL: string,
   user: string,
   sessions: SyntheticSession[],
 ) {
-  const sql: string[] = [];
-  sessions.forEach((session, index) => {
-    const turns = syntheticTurns(
-      index + 7,
-      session.start,
-      session.prompts,
-      session.mention,
-    );
-    sql.push(
-      `INSERT INTO transcripts (transcript_id,user_id,client,device,session_id,cwd,git_branch,project,model,title,turn_count,chain_hash,first_at,last_at,source_agent,source_client,created_at,updated_at)
-       VALUES (${quote(session.id)},${quote(user)},${quote(session.client ?? "claude-code")},${quote(session.device ?? "laptop")},${quote(`session-${session.id}`)},'/repo','main',${session.project === null ? "NULL" : quote(session.project ?? "valise")},'claude-fable-5-1',${quote(session.title)},${turns.length},'',${turns[0].at},${turns.at(-1)?.at ?? session.start},'cli','cli',${session.start},${session.start});`,
-    );
-    turns.forEach((turn, position) => {
-      sql.push(
-        `INSERT INTO transcript_turns (transcript_id,position,kind,text,tool_name,at,hash)
-         VALUES (${quote(session.id)},${position},'${turn.kind}',${quote(turn.text)},${turn.tool ? quote(turn.tool) : "NULL"},${turn.at},'h${position}');`,
-      );
-    });
+  const response = await fetch(`${baseURL}/__dev/transcripts`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      user,
+      sessions: sessions.map((session, index) => ({
+        id: session.id,
+        title: session.title,
+        at: session.start,
+        client: session.client ?? "claude-code",
+        device: session.device ?? "laptop",
+        sessionId: `session-${session.id}`,
+        cwd: "/repo",
+        gitBranch: "main",
+        project:
+          session.project === null ? null : (session.project ?? "valise"),
+        model: "claude-fable-5-1",
+        from: 0,
+        turns: syntheticTurns(
+          index + 7,
+          session.start,
+          session.prompts,
+          session.mention,
+        ).map((turn) => ({
+          kind: turn.kind,
+          text: turn.text,
+          toolName: turn.tool ?? null,
+          at: turn.at,
+        })),
+      })),
+    }),
   });
-  await localSql(baseURL, sql.join("\n"));
+  if (!response.ok)
+    throw new Error(`seeding transcripts failed: ${await response.text()}`);
 }

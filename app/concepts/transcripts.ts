@@ -14,9 +14,9 @@ export {
  * Transcripts: the distilled conversation of one agent session, sent by the
  * Valise CLI as it happens or imported from a local store. One D1 row per
  * session; the turns are read from a JSON lines log in R2, one line per
- * turn (ADR-0022, amendment of 2026-11-29). `transcript_turns` is still
- * written beside it, so backups cover the turns, and a session not yet
- * moved is read from it until its next write or the move drain. A turn is a human message, an assistant text, the
+ * turn (ADR-0022, amendments of 2026-11-29 and 2026-11-30); a minute job
+ * copies changed logs to the backups bucket. A turn is a human message, an
+ * assistant text, the
  * assistant's thinking, text the client put in front of the model that
  * nobody typed (`system`: the system prompt, instruction files, hook
  * context, reminders), a tool call with a one-line argument summary, a tool
@@ -103,7 +103,7 @@ export type Transcript = {
   sourceClient: string;
   createdAt: number;
   updatedAt: number;
-  /** 1 once the turns live in the R2 log; null while in `transcript_turns`. */
+  /** 1: the turns live in the R2 log. Every session has been moved since 2026-11-30. */
   logVersion: number | null;
   /** Counts kept at write time; null on a session not yet moved to R2. */
   prompts: number | null;
@@ -167,6 +167,11 @@ export function transcriptLines(
 }
 
 export type TranscriptEnv = { DB: D1Database; BUNDLES: R2Bucket };
+/** What reading a session's turns needs: recovery passes a reader over files. */
+export type TranscriptReadEnv = {
+  DB: D1Database;
+  BUNDLES: Pick<R2Bucket, "get">;
+};
 
 /** Ids a session's turns name, kept per session; more are not stored. */
 export const MAX_MENTIONS = 500;
@@ -190,18 +195,11 @@ type HeldLog = {
  * needs and a page read does not.
  */
 async function heldLog(
-  env: TranscriptEnv,
+  env: TranscriptReadEnv,
   transcript: Transcript,
   verify: boolean,
 ): Promise<HeldLog> {
   const key = mirrorKey(transcript);
-  if (transcript.logVersion === null) {
-    const [turns, mirror] = await Promise.all([
-      legacyTurns(env.DB, transcript.transcriptId),
-      env.BUNDLES.head(key),
-    ]);
-    return { turns, etag: mirror?.etag ?? null, intact: true };
-  }
   const object = await env.BUNDLES.get(key);
   const etag = object?.etag ?? null;
   const turns =
@@ -213,14 +211,6 @@ async function heldLog(
     (!verify || (await chainOf(turns)) === transcript.chainHash)
   )
     return { turns, etag, intact: true };
-  // Until `transcript_turns` is dropped it still holds every committed turn,
-  // so a lost or short log is read, and on the next write rewritten, from it.
-  const rows = await legacyTurns(env.DB, transcript.transcriptId);
-  if (
-    rows.length === transcript.turnCount &&
-    (await chainOf(rows)) === transcript.chainHash
-  )
-    return { turns: rows, etag, intact: true };
   return { turns: verify ? [] : turns, etag, intact: false };
 }
 
@@ -307,13 +297,6 @@ async function commit(
     /** Every id is rewritten; otherwise only `freshMentions` are added. */
     rebuild: boolean;
     freshMentions: readonly string[];
-    /**
-     * `transcript_turns` is still written beside the log, so backups keep
-     * covering the turns until the owner decides how logs are backed up
-     * (ADR-0022, amendment of 2026-11-29): rows from `deleteFrom` on go,
-     * `insert` is added. Null `deleteFrom` deletes nothing.
-     */
-    rows: { deleteFrom: number | null; insert: readonly TranscriptTurn[] };
   },
 ): Promise<boolean> {
   const db = env.DB;
@@ -333,15 +316,6 @@ async function commit(
     ...(options.head === null
       ? []
       : [countGuard(db, row.transcriptId, options.guard)]),
-    ...(options.head !== null && options.rows.deleteFrom !== null
-      ? [
-          db
-            .prepare(
-              "DELETE FROM transcript_turns WHERE transcript_id = ? AND position >= ?",
-            )
-            .bind(row.transcriptId, options.rows.deleteFrom),
-        ]
-      : []),
     db
       .prepare(
         `INSERT INTO transcripts (
@@ -395,22 +369,6 @@ async function commit(
          SELECT ?, value FROM json_each(?)`,
       )
       .bind(row.transcriptId, JSON.stringify(mentions)),
-    ...options.rows.insert.map((turn) =>
-      db
-        .prepare(
-          `INSERT INTO transcript_turns (transcript_id, position, kind, text, tool_name, at, hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          row.transcriptId,
-          turn.position,
-          turn.kind,
-          turn.text,
-          turn.toolName,
-          turn.at,
-          turn.hash,
-        ),
-    ),
     projectionStatement(
       db,
       projectTranscript(row, all),
@@ -567,10 +525,6 @@ export async function appendTranscript(
         guard,
         rebuild,
         freshMentions: derived(added).mentions,
-        rows: {
-          deleteFrom: rebuild ? kept : null,
-          insert: added,
-        },
       });
     } catch (error) {
       const current = await readTranscript(db, provenance.userId, transcriptId);
@@ -612,26 +566,12 @@ export async function readTranscriptBySession(
   );
 }
 
-/** Every committed turn of a session, from its log or, not yet moved, D1. */
+/** Every committed turn of a session, from its log. */
 export async function readTranscriptTurns(
-  env: TranscriptEnv,
+  env: TranscriptReadEnv,
   transcript: Transcript,
 ): Promise<TranscriptTurn[]> {
   return (await heldLog(env, transcript, false)).turns;
-}
-
-async function legacyTurns(
-  db: D1Database,
-  transcriptId: string,
-): Promise<TranscriptTurn[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT position, kind, text, tool_name AS toolName, at, hash
-         FROM transcript_turns WHERE transcript_id = ? ORDER BY position`,
-    )
-    .bind(transcriptId)
-    .all<TranscriptTurn>();
-  return results;
 }
 
 /** What the console's session list narrows by. Every field is optional. */
@@ -674,10 +614,7 @@ function filterSql(userId: string, filter: TranscriptFilter) {
     }
   }
   if (filter.errors) {
-    where.push(
-      `(errors > 0 OR (log_version IS NULL AND EXISTS (SELECT 1 FROM transcript_turns t
-         WHERE t.transcript_id = transcripts.transcript_id AND t.kind IN ('tool_error', 'api_error'))))`,
-    );
+    where.push("errors > 0");
   }
   if (filter.ids) {
     where.push(
@@ -767,15 +704,6 @@ export async function readTranscriptTurnPage(
 ): Promise<TranscriptTurn[] | null> {
   const transcript = await readTranscript(env.DB, userId, transcriptId);
   if (transcript === null) return null;
-  if (transcript.logVersion === null) {
-    const { results } = await env.DB.prepare(
-      `SELECT position, kind, text, tool_name AS toolName, at, hash
-         FROM transcript_turns WHERE transcript_id = ? ORDER BY position LIMIT ? OFFSET ?`,
-    )
-      .bind(transcriptId, limit, offset)
-      .all<TranscriptTurn>();
-    return results;
-  }
   return (await readTranscriptTurns(env, transcript)).slice(
     offset,
     offset + limit,
@@ -1021,50 +949,76 @@ function optional(
   return text(value, field, max);
 }
 
-/** Sessions moved from `transcript_turns` to R2 per minute, and their byte budget. */
-export const MOVE_SESSIONS = 20;
-export const MOVE_BYTES = 8 * 1024 * 1024;
+/** Logs copied to the backups bucket per minute, and their byte budget. */
+export const LOG_BACKUP_SESSIONS = 50;
+export const LOG_BACKUP_BYTES = 32 * 1024 * 1024;
+/** A changed log is copied once it has been quiet this long... */
+export const LOG_BACKUP_QUIET_SECONDS = 3600;
+/** ...or once its last copy is this old, for a session that never pauses. */
+export const LOG_BACKUP_MAX_AGE_SECONDS = 86_400;
 
 /**
- * One minute of the move to R2: writes each not-yet-moved session's log
- * from its `transcript_turns` rows, then commits the row with its counts
- * and named ids, in the same guarded batch a write uses. The rows stay
- * until the owner decides how logs are backed up; dropping them is the
- * by-hand step after that (ADR-0022, amendment of 2026-11-29). A session a
- * writer appends to meanwhile wins: the guard or the conditional put
- * refuses the move, and the write moved it anyway.
+ * One minute of the transcript log backup: copies each changed log from
+ * `BUNDLES` to the same key in `BACKUPS`, then records the row's
+ * `updated_at` as copied. The copy sits outside the daily snapshot, so on a
+ * restore a log can be ahead of its row, which the read slices, or behind
+ * it, which asks the writer to resend. ADR-0022, amendment of 2026-11-30.
  */
-export async function moveTranscriptsToR2(env: TranscriptEnv) {
+export async function backupTranscriptLogs(
+  env: TranscriptEnv & { BACKUPS?: R2Bucket },
+  now: number = nowSeconds(),
+) {
+  const backups = env.BACKUPS;
+  if (!backups) return { copied: 0, missing: 0, left: 0 };
   const { results } = await env.DB.prepare(
-    `${SELECT_SQL} WHERE log_version IS NULL ORDER BY updated_at DESC LIMIT ?`,
+    `SELECT transcript_id AS transcriptId, user_id AS userId, client, device,
+            session_id AS sessionId, updated_at AS updatedAt
+       FROM transcripts
+      WHERE log_version IS NOT NULL AND updated_at > log_backed_up_at
+        AND (updated_at <= ? OR log_backed_up_at <= ?)
+      ORDER BY log_backed_up_at LIMIT ?`,
   )
-    .bind(MOVE_SESSIONS)
-    .all<Transcript>();
-  let moved = 0;
-  let skipped = 0;
+    .bind(
+      now - LOG_BACKUP_QUIET_SECONDS,
+      now - LOG_BACKUP_MAX_AGE_SECONDS,
+      LOG_BACKUP_SESSIONS,
+    )
+    .all<{
+      transcriptId: string;
+      userId: string;
+      client: string;
+      device: string;
+      sessionId: string;
+      updatedAt: number;
+    }>();
+  let copied = 0;
+  let missing = 0;
   let bytes = 0;
-  for (const transcript of results) {
-    if (bytes >= MOVE_BYTES) break;
-    const log = await heldLog(env, transcript, false);
-    const row: Transcript = { ...transcript };
-    try {
-      const committed = await commit(env, row, log.turns, {
-        head: transcript,
-        etag: log.etag,
-        guard: transcript.turnCount,
-        rebuild: true,
-        freshMentions: [],
-        rows: { deleteFrom: null, insert: [] },
+  for (const row of results) {
+    if (bytes >= LOG_BACKUP_BYTES) break;
+    const key = mirrorKey(row);
+    const object = await env.BUNDLES.get(key);
+    if (object === null) {
+      // Nothing to copy; a later write rewrites the log and the row.
+      missing++;
+    } else {
+      const body = await object.arrayBuffer();
+      await backups.put(key, body, {
+        httpMetadata: { contentType: "application/x-ndjson" },
+        sha256: await crypto.subtle.digest("SHA-256", body),
       });
-      if (committed) moved++;
-      else skipped++;
-    } catch {
-      skipped++;
+      bytes += body.byteLength;
+      copied++;
     }
-    bytes += log.turns.reduce((sum, turn) => sum + turn.text.length, 0);
+    await env.DB.prepare(
+      "UPDATE transcripts SET log_backed_up_at = ? WHERE transcript_id = ?",
+    )
+      .bind(row.updatedAt, row.transcriptId)
+      .run();
   }
   const left = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM transcripts WHERE log_version IS NULL",
+    `SELECT COUNT(*) AS n FROM transcripts
+      WHERE log_version IS NOT NULL AND updated_at > log_backed_up_at`,
   ).first<{ n: number }>();
-  return { moved, skipped, left: left?.n ?? 0 };
+  return { copied, missing, left: left?.n ?? 0 };
 }
