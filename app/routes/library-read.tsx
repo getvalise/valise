@@ -5,6 +5,7 @@ import { assetRef } from "~/concepts/assets";
 import { authorSlug } from "~/concepts/authors";
 import { FETCH_EXTRACTOR } from "~/concepts/source-fetch";
 import { sourceIdOf, sourceRef } from "~/concepts/sources";
+import { X_EXTRACTOR } from "~/concepts/x-posts";
 import {
   requireConsoleActor,
   requireSameOriginAction,
@@ -157,9 +158,11 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
               <Markdown>{article.markdown}</Markdown>
             </ReaderBody>
             <ReaderFooter>
-              {article.extractor === FETCH_EXTRACTOR
-                ? "Fetched from the page by Valise"
-                : `Extracted from the page at capture by ${article.extractor}`}{" "}
+              {article.extractor === X_EXTRACTOR
+                ? "Read by Valise from X's embed of the post"
+                : article.extractor === FETCH_EXTRACTOR
+                  ? "Fetched from the page by Valise"
+                  : `Extracted from the page at capture by ${article.extractor}`}{" "}
               on{" "}
               {new Date(article.createdAt * 1000).toLocaleDateString("en-GB", {
                 day: "numeric",
@@ -169,7 +172,9 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
               })}
               .{" "}
               {article.truncated
-                ? "The text was cut at 200,000 characters; the rest is in the original. "
+                ? article.extractor === X_EXTRACTOR
+                  ? "X's embed gives only the start of a long post; the rest is on X. "
+                  : "The text was cut at 200,000 characters; the rest is in the original. "
                 : ""}
               Images are links, so reading loads nothing from the original site.{" "}
               {archive

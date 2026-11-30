@@ -4,7 +4,20 @@ import {
   MAX_ARTICLE_CHARS,
   MIN_ARTICLE_WORDS,
 } from "~/concepts/source-articles";
-import { articleInput, extractPage } from "~/concepts/source-fetch";
+import {
+  articleInput,
+  extractPage,
+  type Fetcher,
+} from "~/concepts/source-fetch";
+import type { ImageCapture } from "~/concepts/source-images";
+import {
+  fetchXPost,
+  type XPost,
+  xPostArticle,
+  xPostAuthor,
+  xPostTitle,
+  xStatusOf,
+} from "~/concepts/x-posts";
 import type { Provenance } from "./memories";
 import { type Source, saveSource } from "./sources";
 
@@ -55,31 +68,63 @@ export type Capture = {
   pasted?: string;
 };
 
+/** What a capture may do beyond saving: keep images, and undo that. */
+export type CaptureImages = {
+  keep: (urls: readonly string[]) => Promise<ImageCapture[]>;
+  discard: (assetId: string) => Promise<unknown>;
+};
+
 /**
  * Saves a phone capture as a bookmark, so the same URL again revises it. The
- * caller has checked the URL with `savableUrl`. Throws `SourceRefused`.
+ * caller has checked the URL with `savableUrl`. An X status link without a
+ * pasted article is read from X's embed endpoints here, with its photos, so
+ * the post is in Library when the Shortcut answers (`x-posts.ts`). Throws
+ * `SourceRefused`, after removing any image it fetched for the refused save.
  */
 export async function captureBookmark(
   env: { DB: D1Database } & AllowanceSettings,
   capture: Capture,
   provenance: Provenance,
-): Promise<{ source: Source; pasted: Pasted }> {
+  options: { images?: CaptureImages; fetcher?: Fetcher } = {},
+): Promise<{ source: Source; pasted: Pasted; post: XPost | null }> {
   const pasted = await pastedArticle(capture.pasted ?? "");
-  const source = await saveSource(
-    env,
-    {
-      kind: "bookmark",
-      title: capture.title?.trim() || pasted.title || titleOf(capture.url),
-      url: capture.url,
-      notes: capture.notes ?? "",
-      tags: capture.tags ?? [],
-      ...(pasted.authors.length ? { authors: pasted.authors } : {}),
-      // No article row leaves the page to Valise's own fetch.
-      ...(pasted.article ? { article: pasted.article } : {}),
-    },
-    provenance,
-  );
-  return { source, pasted };
+  const status = pasted.article ? null : xStatusOf(capture.url);
+  const post = status ? await fetchXPost(status, options.fetcher) : null;
+  const images =
+    post?.images.length && options.images
+      ? await options.images.keep(post.images)
+      : [];
+  const authors = post ? [xPostAuthor(post)] : pasted.authors;
+  const article = pasted.article ?? (post ? xPostArticle(post) : null);
+  try {
+    const source = await saveSource(
+      env,
+      {
+        kind: "bookmark",
+        title:
+          capture.title?.trim() ||
+          (post ? xPostTitle(post) : null) ||
+          pasted.title ||
+          titleOf(capture.url),
+        url: capture.url,
+        notes: capture.notes ?? "",
+        tags: capture.tags ?? [],
+        ...(authors.length ? { authors } : {}),
+        // No article row leaves the page to Valise's own fetch.
+        ...(article ? { article } : {}),
+        addAssetIds: images.flatMap((image) =>
+          "assetId" in image ? [image.assetId] : [],
+        ),
+      },
+      provenance,
+    );
+    return { source, pasted, post };
+  } catch (error) {
+    for (const image of images)
+      if ("created" in image && image.created)
+        await options.images?.discard(image.assetId);
+    throw error;
+  }
 }
 
 export function savableUrl(value: string): boolean {

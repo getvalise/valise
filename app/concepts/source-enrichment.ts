@@ -25,6 +25,7 @@ import {
   summaryCostMicrousd,
 } from "~/concepts/summary-model";
 import { readVocabulary } from "~/concepts/vocabulary";
+import { fetchXPost, xPostArticle, xStatusOf } from "~/concepts/x-posts";
 import { nowSeconds } from "~/r2/objects";
 import { capBody } from "~/search/project";
 import {
@@ -343,7 +344,19 @@ export async function enrichSource(
     .first();
   // A captured article, detected or not, is what the owner's browser saw;
   // Valise fetches only for sources that never had one, and only once.
-  if (!article && !fetchedBefore && fetchableUrl(source.url)) {
+  const xStatus = xStatusOf(source.url);
+  if (!article && !fetchedBefore && xStatus) {
+    // An X post is read from X's embed endpoints, whatever its length.
+    const post = await fetchXPost(xStatus, fetcher);
+    fetchStatus = post ? "fetched" : "fetch_failed";
+    if (post) {
+      const input = xPostArticle(post);
+      statements.push(
+        articleInsert(env.DB, sourceId, source.revision, userId, input, now),
+      );
+      article = { ...input, revision: source.revision, createdAt: now };
+    }
+  } else if (!article && !fetchedBefore && fetchableUrl(source.url)) {
     const fetched = await fetchArticle(source.url ?? "", fetcher);
     fetchStatus = fetched.status;
     if (fetched.status === "fetched") {

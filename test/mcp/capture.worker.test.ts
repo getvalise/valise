@@ -6,6 +6,7 @@ import { enrichSource } from "~/concepts/source-enrichment";
 import { PASTE_EXTRACTOR } from "~/concepts/source-paste";
 import { readSource, sourceIdOf } from "~/concepts/sources";
 import { mintBearerToken, revokeBearerToken } from "~/concepts/tokens";
+import { syndicationToken, X_EXTRACTOR } from "~/concepts/x-posts";
 import { handleCapture } from "../../workers/capture";
 
 /**
@@ -19,6 +20,7 @@ const words = (count: number) =>
   Array.from({ length: count }, (_, at) => `hedgerow${at}`).join(" ");
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const table of [
     "search_docs",
     "source_articles",
@@ -26,6 +28,8 @@ afterEach(async () => {
     "source_revision_assets",
     "source_revisions",
     "sources",
+    "assets",
+    "objects",
     "mcp_calls",
     "bearer_token_grants",
     "bearer_token_scopes",
@@ -135,6 +139,77 @@ describe("POST /capture", () => {
       fetcher,
     ).catch(() => null);
     expect(fetcher).toHaveBeenCalled();
+  });
+
+  it("reads an X post from X's embed at save time, with its photo", async () => {
+    const id = "2126429712964866271";
+    const syndication = `https://cdn.syndication.twimg.com/tweet-result?id=${id}&token=${syndicationToken(id)}&lang=en`;
+    const photo = "https://pbs.twimg.com/media/dawn.jpg?name=large";
+    const routes: Record<string, () => Response> = {
+      [syndication]: () =>
+        Response.json({
+          __typename: "Tweet",
+          created_at: "2026-11-27T21:35:25.000Z",
+          text: "Petrels at dawn, counted from the ferry.",
+          display_text_range: [0, 40],
+          entities: {},
+          user: { name: "Pat Petrel", screen_name: "petrel" },
+          mediaDetails: [
+            {
+              type: "photo",
+              media_url_https: "https://pbs.twimg.com/media/dawn.jpg",
+            },
+          ],
+        }),
+      "https://pbs.twimg.com/robots.txt": () =>
+        new Response("User-agent: *\nDisallow:"),
+      [photo]: () =>
+        new Response(new Uint8Array(2048).fill(7), {
+          headers: { "content-type": "image/jpeg" },
+        }),
+    };
+    const http = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) =>
+        (routes[String(input)] ?? (() => new Response("", { status: 404 })))(),
+      );
+    const { token } = await mint();
+    const link = `https://x.com/petrel/status/${id}?a=1&s=12`;
+    const response = await capture({ url: link }, token);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      title: "@petrel: Petrels at dawn, counted from the ferry.",
+      article: true,
+      message:
+        'Saved "@petrel: Petrels at dawn, counted from the ferry." with the post from X.',
+    });
+    const sourceId = sourceIdOf(String(body.id)) ?? "";
+    const source = await readSource(env.DB, "local", sourceId);
+    expect(source).toMatchObject({
+      authors: ["Pat Petrel (@petrel)"],
+      published: Date.parse("2026-11-27T21:35:25.000Z") / 1000,
+    });
+    expect(source?.assets).toHaveLength(1);
+    expect(await readSourceArticle(env.DB, "local", sourceId)).toMatchObject({
+      detected: true,
+      extractor: X_EXTRACTOR,
+      text: "Petrels at dawn, counted from the ferry.",
+    });
+    // x.com itself is never asked, nor the embed host's robots.txt.
+    const asked = http.mock.calls.map(([input]) => String(input));
+    expect(asked.some((url) => url.startsWith("https://x.com/"))).toBe(false);
+    expect(asked).not.toContain("https://cdn.syndication.twimg.com/robots.txt");
+
+    // Shared again: the same photo bytes are linked already, nothing new.
+    const again = await capture({ url: link }, token);
+    expect(again.status).toBe(200);
+    expect((await readSource(env.DB, "local", sourceId))?.assets).toHaveLength(
+      1,
+    );
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS n FROM assets").first("n"),
+    ).toBe(1);
   });
 
   it("revises the bookmark when the same URL is saved again", async () => {

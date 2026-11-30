@@ -131,6 +131,11 @@ curl -sS https://app.valise.run/capture \
 - With fewer words, or none, the link only; Valise fetches the page itself
   within a few minutes, without your login, so a paywalled page keeps the
   link and title.
+- An X post link with no article: Valise reads the post from X's embed
+  during the save, with its author, date and up to four photos, extractor
+  `valise-x-embed-1`. A long post keeps its first 280 characters; the rest
+  needs the Chrome extension on a signed-in tab. ADR-0015, amendment of
+  2026-11-30.
 
 ## Link-only saves from a browser
 

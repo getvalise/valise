@@ -445,7 +445,7 @@ export async function extractPage(html: string): Promise<{
   };
 }
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   const named: Record<string, string> = {
     amp: "&",
     lt: "<",
