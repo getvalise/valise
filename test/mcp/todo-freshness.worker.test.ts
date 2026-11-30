@@ -2,6 +2,7 @@ import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { callMcp } from "./fixture-worker";
+import { settleCoordinator } from "./settle-coordinator";
 
 const db = env.DB;
 
@@ -328,7 +329,7 @@ describe("freshness on list_ready and search", () => {
     );
 
     // The coordinator mirrors state into D1 on its alarm.
-    await runDurableObjectAlarm(env.TODO_COORDINATOR.getByName("todos:local"));
+    await settleCoordinator(env.TODO_COORDINATOR.getByName("todos:local"));
     const status = await tool("list_ready", {
       project: "valise",
       activity: true,

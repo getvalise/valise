@@ -1,11 +1,8 @@
-import {
-  env,
-  runDurableObjectAlarm,
-  runInDurableObject,
-} from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { CAPTURE_NUDGE, PROGRESS_NUDGE } from "~/mcp/tools";
 import { callMcp } from "./fixture-worker";
+import { settleCoordinator } from "./settle-coordinator";
 
 const db = env.DB;
 
@@ -87,7 +84,7 @@ describe("todo claiming", () => {
         id.slice("todo:".length),
       );
     });
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await settleCoordinator(stub);
     const ready = await tool("list_ready", {});
     expect(ready.structuredContent).toMatchObject({ todos: [{ id }] });
 
@@ -120,7 +117,7 @@ describe("todo claiming", () => {
       "alice",
     );
     const stub = env.TODO_COORDINATOR.getByName("todos:local");
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await settleCoordinator(stub);
 
     const afterMirror = await db
       .prepare(
@@ -281,7 +278,7 @@ describe("todo claiming", () => {
     );
     expect(blocked.isError).not.toBe(true);
     const stub = env.TODO_COORDINATOR.getByName("todos:local");
-    await runDurableObjectAlarm(stub);
+    await settleCoordinator(stub);
     expect((await tool("list_ready", {})).structuredContent?.todos).toEqual([]);
     // An agent finds it without knowing the id, blocker and all.
     expect(
@@ -304,7 +301,7 @@ describe("todo claiming", () => {
     const reclaimed = await tool("claim_todo", { id, ttl_seconds: 60 }, "bob");
     expect(reclaimed.isError).not.toBe(true);
     expect(token(reclaimed)).toBeGreaterThan(token(first));
-    await runDurableObjectAlarm(stub);
+    await settleCoordinator(stub);
 
     const fetched = await tool("fetch", { id });
     expect(fetched.structuredContent?.metadata).toMatchObject({
@@ -398,7 +395,7 @@ describe("todo claiming", () => {
     );
     expect(released.isError, text(released)).not.toBe(true);
     expect(released.structuredContent).toMatchObject({ expires_at: null });
-    await runDurableObjectAlarm(stub);
+    await settleCoordinator(stub);
 
     expect(
       (await tool("list_ready", { project: "valise" })).structuredContent
@@ -437,7 +434,7 @@ describe("todo claiming", () => {
       "bob",
     );
     expect(bare.isError, text(bare)).not.toBe(true);
-    await runDurableObjectAlarm(stub);
+    await settleCoordinator(stub);
     expect(
       (await tool("list_ready", { project: "valise" })).structuredContent
         ?.todos,
@@ -459,7 +456,7 @@ describe("todo claiming", () => {
       expect(refused.isError).toBe(true);
       expect(text(refused)).toContain("Missing or invalid: release.");
     }
-    await runDurableObjectAlarm(env.TODO_COORDINATOR.getByName("todos:local"));
+    await settleCoordinator(env.TODO_COORDINATOR.getByName("todos:local"));
     expect(
       (await tool("fetch", { id })).structuredContent?.metadata,
     ).toMatchObject({ state: "claimed", lease_holder: "alice" });

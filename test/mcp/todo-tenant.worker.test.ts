@@ -6,6 +6,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { createTodo } from "~/concepts/todos";
 import { TodoCoordinator } from "~/do/todo-coordinator";
+import { settleCoordinator } from "./settle-coordinator";
 
 type Stub = DurableObjectStub<TodoCoordinator>;
 const stubs: Stub[] = [];
@@ -132,7 +133,7 @@ describe("coordinator tenant identity", () => {
         expect(
           await owner.stub.claim(owner.id, "shared-agent", 600),
         ).toMatchObject({ ok: true, token: 1 });
-        await runDurableObjectAlarm(owner.stub);
+        await settleCoordinator(owner.stub);
         if (cached) await seedForeignCache(other.stub, owner.id);
         const before = await snapshot(owner.id);
 
@@ -162,7 +163,7 @@ describe("coordinator tenant identity", () => {
       const owner = await fixture();
       const other = await fixture();
       await owner.stub.claim(owner.id, "shared-agent", 600);
-      await runDurableObjectAlarm(owner.stub);
+      await settleCoordinator(owner.stub);
       await seedForeignCache(other.stub, owner.id, true);
       await runInDurableObject(other.stub, async (_instance, state) => {
         if (queued) {
@@ -199,7 +200,7 @@ describe("coordinator tenant identity", () => {
       ok: true,
       token: 1,
     });
-    await runDurableObjectAlarm(bob.stub);
+    await settleCoordinator(bob.stub);
     const bobBefore = await snapshot(bob.id);
 
     expect(
@@ -228,7 +229,7 @@ describe("coordinator tenant identity", () => {
         alice.id,
       );
     });
-    expect(await runDurableObjectAlarm(alice.stub)).toBe(true);
+    await settleCoordinator(alice.stub);
     await alice.stub.resetForDevelopment();
     expect(
       await alice.stub.claim(alice.id, "restored-agent", 60),
@@ -239,7 +240,7 @@ describe("coordinator tenant identity", () => {
     expect(
       await alice.stub.complete(alice.id, "restored-agent", 4, "done"),
     ).toMatchObject({ ok: true });
-    await runDurableObjectAlarm(alice.stub);
+    await settleCoordinator(alice.stub);
     expect((await snapshot(alice.id)).todo).toMatchObject({
       state: "done",
       fencing_token: 4,
