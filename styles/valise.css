@@ -2590,6 +2590,17 @@
     font-size: 0.85em;
   }
 
+  /* A published page opens from its card, not only from its details. */
+  .library-page-open {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    min-height: 24px;
+    font-size: 0.875rem;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   .library-upload .library-upload-results {
     padding-left: calc(var(--space-unit) * 5);
     overflow-wrap: anywhere;

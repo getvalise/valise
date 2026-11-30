@@ -88,7 +88,8 @@ export function fileKind(contentType: string): string {
   if (contentType.startsWith("image/")) return "Image";
   if (contentType.includes("presentation")) return "Presentation";
   if (contentType.includes("spreadsheet")) return "Spreadsheet";
-  if (contentType === "text/html") return "Saved page";
+  // Not "page": that word is the published page beside it, ADR-0026.
+  if (contentType === "text/html") return "HTML";
   if (contentType.startsWith("text/")) return "Text";
   return "Document";
 }

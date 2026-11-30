@@ -191,3 +191,48 @@ the Lutonhof page opening privately from `pages.valise.run`.
   types.
 - **A listing of public pages.** The owner chose unlisted links on
   2026-11-29. Forced by: wanting a gallery or a profile page.
+
+## Amendments
+
+### 2026-11-30: a Pages tab in Library
+
+The owner found pages hard to find: an HTML file sat among every other
+document, and its page state showed only as a badge on its row. Library now
+has a third tab, Pages, beside Bookmarks and Documents, at
+`/library?view=pages`.
+
+User job. See every HTML file in one place, which of them are published, and
+open one.
+
+Default populated view. Every ready HTML file of the owner's, published or
+not, one card per file, newest first, thirty per page with the Documents
+tab's keyset paging (`pagesAfter`). The tab label counts them like the other
+two, "Pages (n)", with "+" when there is a next page. The search, project and
+tag filters apply. A published file's card shows its "Public page" or
+"Private page" badge and an Open page link; an unpublished one shows neither.
+The file kind on every document card reads "HTML", no longer "Saved page",
+so the word page means a published page only.
+
+Primary action. Open page on the card, which opens the page in a new tab:
+the public link, or for a private page `/library/page/:assetId`, which
+signs a view. Publishing stays where it was: the Page control in the file's
+details, which now opens on this tab and returns to it after a change.
+
+Secondary details. The card's details pane, as on Documents: folder, Page
+control, processing. Folder grouping is a Documents action, so cards on this
+tab have no selection box.
+
+Failure states. No HTML files: "No HTML files in this view. Upload one, then
+publish it as a page from its details." A details link to an HTML file not
+on the current page opens the fallback pane, which now carries the Page
+control too, so a file that is not its folder's first file can be published.
+
+Loading budget. One more D1 query per Library load, the same
+`listAssetsPage` the attach picker uses, filtered by `content_type =
+'text/html'`, plus the page rows for its thirty ids in the existing
+`readPagesFor` read.
+
+Evidence boundary. Browser usability: a Playwright spec that uploads an HTML
+file and a text file, finds only the HTML file on the Pages tab, publishes it
+privately from there, opens it from its card, and turns it off; screenshots at
+1280 and 390. Data integrity and serving are unchanged from the decision.
