@@ -274,7 +274,7 @@ export class ValiseClient {
       bytes,
       title,
       ...labelled,
-      description: `Chrome HTML snapshot (inert-dom-v4), captured ${snapshot.capturedAt}. Original URL: ${page.href}. Scripts and form fields omitted; the stylesheet, images and fonts the page used are kept beside it in this folder. This file is the archive original; the extracted article, when one was found, is on the linked source.`,
+      description: `Chrome HTML snapshot (inert-dom-v4), captured ${snapshot.capturedAt}. Original URL: ${page.href}. Scripts, fonts and form fields omitted; the stylesheet and images the page used are kept beside it in this folder. This file is the archive original; the extracted article, when one was found, is on the linked source.`,
     });
     let stored = 0;
     let missed = snapshot.skipped ?? 0;

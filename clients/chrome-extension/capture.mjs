@@ -26,10 +26,6 @@ export async function capturePage() {
     avif: "image/avif",
     svg: "image/svg+xml",
     ico: "image/x-icon",
-    woff2: "font/woff2",
-    woff: "font/woff",
-    ttf: "font/ttf",
-    otf: "font/otf",
   };
   const extensions = {
     "image/png": "png",
@@ -41,20 +37,10 @@ export async function capturePage() {
     "image/svg+xml": "svg",
     "image/x-icon": "ico",
     "image/vnd.microsoft.icon": "ico",
-    "font/woff2": "woff2",
-    "font/woff": "woff",
-    "font/ttf": "ttf",
-    "font/otf": "otf",
-    "font/sfnt": "ttf",
-    "application/font-woff2": "woff2",
-    "application/font-woff": "woff",
-    "application/x-font-woff": "woff",
-    "application/x-font-ttf": "ttf",
-    "application/x-font-otf": "otf",
   };
   const resources = [];
   const stored = new Map();
-  const counters = { img: 0, font: 0 };
+  const counters = { img: 0 };
   let reserved = 0;
   let totalBytes = 0;
   let skipped = 0;
@@ -104,15 +90,8 @@ export async function capturePage() {
           .split(";")[0]
           .trim()
           .toLowerCase();
-        let extension = extensions[header];
-        // Font servers often answer application/octet-stream.
-        const named = /\.(woff2|woff|ttf|otf)$/i.exec(target.pathname);
-        if (
-          !extension &&
-          named &&
-          /^(application\/octet-stream)?$/.test(header)
-        )
-          extension = named[1].toLowerCase();
+        // Images only: fonts are not kept (ADR-0026, 2026-11-30).
+        const extension = extensions[header];
         if (!extension) throw new Error("not stored");
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (
@@ -122,11 +101,8 @@ export async function capturePage() {
         )
           throw new Error("not stored");
         totalBytes += bytes.byteLength;
-        const kind = contentTypes[extension].startsWith("font/")
-          ? "font"
-          : "img";
-        counters[kind]++;
-        const name = `${kind}-${String(counters[kind]).padStart(3, "0")}.${extension}`;
+        counters.img++;
+        const name = `img-${String(counters.img).padStart(3, "0")}.${extension}`;
         resources.push({
           name,
           contentType: contentTypes[extension],
@@ -143,10 +119,15 @@ export async function capturePage() {
     return pending;
   }
 
+  // A snapshot keeps no fonts: @font-face rules are left out of page.css, so
+  // no font is fetched and the page falls back to the viewer's own fonts.
+  // ADR-0026, amendment of 2026-11-30.
+  const fontFacePattern = /@font-face\s*\{[^}]*\}/gi;
   const urlPattern =
     /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)\s"']*))\s*\)/gi;
   /** CSS with every url() stored and rewritten to its file name. */
-  async function rewriteCss(css, base) {
+  async function rewriteCss(source, base) {
+    const css = source.replace(fontFacePattern, "");
     const found = [...css.matchAll(urlPattern)];
     const names = await Promise.all(
       found.map((match) => {

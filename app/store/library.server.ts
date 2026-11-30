@@ -28,6 +28,7 @@ import {
   issueArchiveView,
   issueAssetDownload,
   listAssetsPage,
+  listAssetVersions,
   passageCitations,
   readAsset,
   readAssetExtraction,
@@ -68,9 +69,11 @@ import {
   type PageEnv,
   type PageVisibility,
   pageLink,
+  privatePageLink,
   readPage,
   readPagesFor,
   setPage,
+  snapshotSources,
 } from "~/concepts/pages";
 import { relatedLibraryItem } from "~/concepts/related-library";
 import type { Fetcher } from "~/concepts/source-fetch";
@@ -167,9 +170,30 @@ export function libraryStore(
     /** The public link, or the console route that opens a private page. */
     pageLink: (page: Page, appOrigin: string) =>
       pageLink(data, page, appOrigin),
-    /** A signed view of one of this tenant's pages. */
-    pageView: async (page: Page, appOrigin: string) =>
-      page.userId === userId ? issuePageView(data, page, appOrigin) : null,
+    /** Where the owner opens an HTML file as a page, shared or not. */
+    privatePageLink: (assetId: string, appOrigin: string, version?: number) =>
+      privatePageLink(assetId, appOrigin, version),
+    /**
+     * A signed view of one of this tenant's HTML files, the current version
+     * or the one named; null for anything else, a snapshot included.
+     */
+    pageView: async (assetId: string, appOrigin: string, version?: number) => {
+      const asset = await readAsset(db, userId, assetId);
+      if (asset === null || asset.contentType !== "text/html") return null;
+      if ((await snapshotSources(db, userId, [assetId])).size > 0) return null;
+      const versions = await listAssetVersions(db, userId, assetId);
+      const chosen =
+        version === undefined
+          ? versions[0]
+          : versions.find((row) => row.version === version);
+      return chosen
+        ? issuePageView(data, { assetId, version: chosen.version }, appOrigin)
+        : null;
+    },
+    /** The source each HTML file is a snapshot of, ADR-0026. */
+    snapshots: (assetIds: string[]) => snapshotSources(db, userId, assetIds),
+    /** A file's versions, newest first. */
+    versions: (assetId: string) => listAssetVersions(db, userId, assetId),
     issueDownload: async (asset: Asset, origin: string) =>
       (await owned(asset)) ? issueAssetDownload(data, asset, origin) : null,
     readObject: async (asset: Asset) =>

@@ -181,9 +181,10 @@ test("a batch is one folder; its file actions populate one pane and a reader at 
   await pane.getByRole("link", { name: "screen.bin", exact: true }).click();
   await expect(page).toHaveURL(/processing=ast_/);
   await expect(pane).toHaveCount(1);
+  // A type with no extractor offers nothing to process (ADR-0026, 2026-11-30).
   await expect(
     pane.getByRole("button", { name: "Process file", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   const id = new URL(page.url()).searchParams.get("processing")!;
   await localSql(
     baseURL!,

@@ -81,6 +81,15 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-11-30, an asset keeps versions. The asset was one immutable object;
+  it is now an append-only list of them in `asset_versions`, and
+  `assets.object_id` names the current one. Objects stay immutable. A new
+  version is an upload through the same PUT and verification, made with
+  `upload_asset`'s `version_of`; finalize appends the version, repoints the
+  asset and writes its projection in one batch. Deletion and expiry apply to
+  every version's object. An HTML file a source links is that source's
+  snapshot and is left out of the Documents and Pages lists. ADR-0026,
+  amendment of the same date, holds the contract and the data fold.
 - 2026-11-29, an HTML asset can carry a page. ADR-0026 adds `pages`, one
   row per published HTML asset, served with scripts in an opaque-origin
   sandbox from its own host; the asset's folder supplies the page's other

@@ -881,6 +881,12 @@ export const assets = sqliteTable(
      * version names it. No CHECK: adding one would rebuild the table.
      */
     purpose: text("purpose", { enum: ["hook"] }),
+    /**
+     * Set only on a pending upload of a new version: the asset whose bytes
+     * it replaces. Finalize appends the version to that asset and deletes
+     * this row, so a ready row never carries it. ADR-0026, 2026-11-30.
+     */
+    versionOf: text("version_of"),
     failure: text("failure"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -899,6 +905,37 @@ export const assets = sqliteTable(
       "assets_ready_object",
       sql`(${table.state} = 'ready') = (${table.objectId} IS NOT NULL)`,
     ),
+  ],
+);
+
+/**
+ * Append-only: every version of a file's bytes, the first included.
+ * `assets.object_id` is the current one. A trigger in
+ * drizzle/0085_asset_versions.sql writes version 1 when an asset first gets
+ * its object, whatever wrote it; a new version is appended by finalize in
+ * the batch that repoints the asset. ADR-0015 and ADR-0026, 2026-11-30.
+ */
+export const assetVersions = sqliteTable(
+  "asset_versions",
+  {
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.assetId, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    objectId: text("object_id")
+      .notNull()
+      .references(() => objects.objectId),
+    fileName: text("file_name").notNull(),
+    /** One line on what changed, as the uploader gave it. */
+    note: text("note").notNull().default(""),
+    sourceAgent: text("source_agent").notNull(),
+    sourceClient: text("source_client").notNull(),
+    sourceSession: text("source_session"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.assetId, table.version] }),
+    index("asset_versions_object").on(table.objectId),
   ],
 );
 

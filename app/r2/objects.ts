@@ -187,7 +187,11 @@ export async function readObject(
   const row = await env.DB.prepare(
     `SELECT o.object_id AS objectId, o.user_id AS userId, o.r2_key AS r2Key,
             o.name, o.content_type AS contentType, o.size, o.sha256,
-            o.created_at AS createdAt, a.expires_at AS expiresAt
+            o.created_at AS createdAt,
+            -- An earlier version's object expires with its file, ADR-0026.
+            COALESCE(a.expires_at, (SELECT f.expires_at FROM asset_versions v
+              JOIN assets f ON f.asset_id = v.asset_id
+              WHERE v.object_id = o.object_id LIMIT 1)) AS expiresAt
        FROM objects o
        LEFT JOIN assets a ON a.object_id = o.object_id
       WHERE o.object_id = ? AND o.user_id = ?`,

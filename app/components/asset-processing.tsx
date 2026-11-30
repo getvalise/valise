@@ -6,6 +6,7 @@ import {
   PROCESSING_SUPPORT,
   processingEligibility,
   processingEstimate,
+  processingFormat,
 } from "~/concepts/asset-formats";
 import type { AssetProcessingView } from "~/concepts/asset-processing";
 import type { Vocabulary } from "~/concepts/vocabulary";
@@ -51,6 +52,16 @@ export function AssetProcessing({
   });
   const [params, setParams] = useSearchParams();
   const revalidator = useRevalidator();
+  // A type with no extractor has nothing to process and nothing to say about
+  // it, on the row or in the pane. ADR-0026, amendment of 2026-11-30.
+  // A persisted queued, running or failed state still shows, and so does
+  // the file's own processing page, which is where the reason belongs.
+  if (
+    (compact || inPane) &&
+    !processingFormat(fileName, contentType) &&
+    (!processing || processing.state === "unprocessed")
+  )
+    return null;
   const details = compact && params.get("processing") === assetId;
   function pane(open: boolean, review = false) {
     const next = new URLSearchParams(params);

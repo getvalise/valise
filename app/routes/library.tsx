@@ -63,6 +63,7 @@ import { readAssetText } from "~/concepts/asset-processing";
 import {
   type Asset,
   AssetRefused,
+  type AssetVersion,
   assetIdOf,
   assetRef,
   MAX_ASSET_BYTES,
@@ -107,7 +108,12 @@ import {
 import { afterSave, tagsOf } from "~/console/forms.server";
 import { ExtractedText } from "~/features/library/extracted-text";
 import { LibraryNav } from "~/features/library/nav";
-import { PageControl, type PageState } from "~/features/library/page-control";
+import {
+  OpenPage,
+  PageMeta,
+  PageSharing,
+  type PageState,
+} from "~/features/library/page-control";
 import {
   articleExcerpt,
   fileKind,
@@ -314,9 +320,19 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const pages: Record<string, PageState> = {};
   for (const [assetId, page] of await library.pagesFor(htmlIds))
     pages[assetId] = library.pageLink(page, origin);
+  // A deep-linked snapshot opens in the fallback pane without sharing,
+  // ADR-0026; the lists already leave snapshots out.
+  const selectedSnapshot =
+    selectedAsset?.contentType === "text/html"
+      ? (await library.snapshots([selectedAsset.assetId])).has(
+          selectedAsset.assetId,
+        )
+      : false;
+  const historyAsset = assetIdOf(cursors.history ?? "");
   return {
     archived,
     pages,
+    selectedSnapshot,
     editing: params.get("edit") ?? undefined,
     expanded: params.get("details"),
     view,
@@ -368,10 +384,13 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     history: cursors.history
       ? {
           id: cursors.history,
-          revisions: await sourcesStore.revisions(
-            sourceIdOf(cursors.history) ?? "",
-            10,
-          ),
+          revisions: historyAsset
+            ? []
+            : await sourcesStore.revisions(
+                sourceIdOf(cursors.history) ?? "",
+                10,
+              ),
+          versions: historyAsset ? await library.versions(historyAsset) : [],
         }
       : null,
   };
@@ -945,13 +964,20 @@ export default function Library({ loaderData }: Route.ComponentProps) {
     >
       <div className="stack">
         <FolderContents data={loaderData} back={back} answer={answer} />
-        {focused.contentType === "text/html" && focused.state === "ready" ? (
-          <PageControl
-            action={back}
-            id={assetRef(focused.assetId)}
-            page={loaderData.pages[focused.assetId] ?? null}
-            title={focused.title}
-          />
+        {focused.contentType === "text/html" &&
+        focused.state === "ready" &&
+        !loaderData.selectedSnapshot ? (
+          <>
+            <div className="row library-actions">
+              <OpenPage assetId={focused.assetId} title={focused.title} />
+            </div>
+            <PageSharing
+              action={back}
+              id={assetRef(focused.assetId)}
+              page={loaderData.pages[focused.assetId] ?? null}
+              title={focused.title}
+            />
+          </>
         ) : null}
         <ExtractedText asset={focused} extracted={loaderData.extracted} />
         <AssetProcessing
@@ -1022,6 +1048,19 @@ export default function Library({ loaderData }: Route.ComponentProps) {
         focused?.assetId === asset.assetId ? processingPane : null
       }
       page={loaderData.pages[asset.assetId] ?? null}
+      asPage={view === "pages"}
+      beside={
+        view === "pages" && loaderData.selectedAsset?.assetId === asset.assetId
+          ? loaderData.members.filter(
+              (member) => member.assetId !== asset.assetId,
+            )
+          : []
+      }
+      versions={
+        loaderData.history?.id === assetRef(asset.assetId)
+          ? loaderData.history.versions
+          : null
+      }
     />
   );
   const filters: ListFilters = {
@@ -1314,7 +1353,7 @@ export default function Library({ loaderData }: Route.ComponentProps) {
             <Empty>
               {archived
                 ? "No archived HTML files in this view."
-                : "No HTML files in this view. Upload one, then publish it as a page from its details."}
+                : "No pages in this view. Upload an HTML file, or ask an agent to make one."}
             </Empty>
           ) : null}
           <LibraryPaging
@@ -1901,6 +1940,9 @@ function AssetCard({
   ticked = false,
   onTick,
   page,
+  asPage = false,
+  beside = [],
+  versions = null,
 }: {
   asset: Asset;
   archived: boolean;
@@ -1923,11 +1965,26 @@ function AssetCard({
   selectable?: boolean;
   ticked?: boolean;
   onTick?: (on: boolean) => void;
-  /** The file's published page, ADR-0026; null when it has none. */
+  /** The file's public link, ADR-0026; null when it is not shared. */
   page: PageState | null;
+  /** Rendered on the Pages tab: the page's row and pane, ADR-0026. */
+  asPage?: boolean;
+  /** On the Pages tab, the other files in the page's folder, when open. */
+  beside?: Asset[];
+  /** Its versions, newest first, while `?history=` names it. */
+  versions?: AssetVersion[] | null;
 }) {
   const id = assetRef(asset.assetId);
-  const back = libraryParam(listBack, "details", id);
+  // Opening a row drops another row's processing pane, so a file of the
+  // folder opened before cannot stay on screen beside this one.
+  const back = libraryParam(
+    processingPane
+      ? listBack
+      : libraryWithout(listBack, "processing", "review"),
+    "details",
+    id,
+  );
+  const isPage = asset.contentType === "text/html" && asset.state === "ready";
   const semantics = useId();
   const retention = useId();
   const field = (name: "title" | "description" | "tags") => ({
@@ -1979,7 +2036,7 @@ function AssetCard({
         </label>
       ) : null}
       <div className="library-file-heading">
-        {asset.objectId ? (
+        {asset.objectId && !asPage ? (
           <a
             className="library-thumbnail-link"
             href={href}
@@ -2009,35 +2066,44 @@ function AssetCard({
           >
             <h3>{folder?.title ?? asset.title}</h3>
           </Editable>
-          <p className="muted library-file-meta">
-            Folder · {folder?.count ?? 1}{" "}
-            {(folder?.count ?? 1) === 1 ? "file" : "files"} ·{" "}
-            {(folder?.count ?? 1) === 1
-              ? `${fileKind(asset.contentType)} · `
-              : ""}
-            {fileSize(folder?.size ?? asset.size ?? 0)}
-            {(folder?.count ?? 1) > 1 ? " total" : ""}
-            {page ? (
-              <>
-                {" · "}
-                <span className="library-page-badge">
-                  {page.visibility === "public"
-                    ? "Public page"
-                    : "Private page"}
-                </span>
-              </>
-            ) : null}
-          </p>
-          {page ? (
-            <a
-              className="library-page-open"
-              href={page.url}
-              rel="noopener"
-              target="_blank"
+          {asPage ? (
+            <PageMeta
+              kind={fileKind(asset.contentType)}
+              size={fileSize(asset.size ?? 0)}
+              version={asset.version}
             >
-              Open page
-              <span className="sr-only"> {asset.title}</span>
-            </a>
+              <Day
+                label="Updated"
+                seconds={asset.versionAt ?? asset.createdAt}
+              />
+              {page ? (
+                <>
+                  {" "}
+                  <span className="library-page-badge">Shared</span>
+                </>
+              ) : null}
+            </PageMeta>
+          ) : (
+            <p className="muted library-file-meta">
+              Folder · {folder?.count ?? 1}{" "}
+              {(folder?.count ?? 1) === 1 ? "file" : "files"} ·{" "}
+              {(folder?.count ?? 1) === 1
+                ? `${fileKind(asset.contentType)} · `
+                : ""}
+              {fileSize(folder?.size ?? asset.size ?? 0)}
+              {(folder?.count ?? 1) > 1 ? " total" : ""}
+              {" · "}
+              <Day label="Saved" seconds={asset.createdAt} />
+              {page ? (
+                <>
+                  {" "}
+                  <span className="library-page-badge">Shared</span>
+                </>
+              ) : null}
+            </p>
+          )}
+          {isPage ? (
+            <OpenPage assetId={asset.assetId} title={asset.title} />
           ) : null}
         </div>
       </div>
@@ -2084,15 +2150,41 @@ function AssetCard({
         {disclosed && !processingPane ? (
           <DetailPane closeHref={libraryBrowseHref(back)} title={asset.title}>
             <div className="stack">
-              {folderContents}
-              {asset.contentType === "text/html" && asset.state === "ready" ? (
-                <PageControl
-                  action={back}
-                  id={id}
-                  page={page}
-                  title={asset.title}
-                />
+              {asPage ? null : folderContents}
+              {isPage ? (
+                <>
+                  <PageMeta
+                    kind={fileKind(asset.contentType)}
+                    size={fileSize(asset.size ?? 0)}
+                    version={asset.version}
+                  >
+                    <Day
+                      label="Updated"
+                      seconds={asset.versionAt ?? asset.createdAt}
+                    />
+                  </PageMeta>
+                  <div className="row library-actions">
+                    <OpenPage
+                      assetId={asset.assetId}
+                      primary
+                      title={asset.title}
+                    />
+                    <Button asChild size="sm" variant="outline">
+                      <a download={asset.fileName} href={href}>
+                        <Icon name="download" />
+                        Download
+                      </a>
+                    </Button>
+                  </div>
+                  <PageSharing
+                    action={back}
+                    id={id}
+                    page={page}
+                    title={asset.title}
+                  />
+                </>
               ) : null}
+              <AssetVersions asset={asset} back={back} versions={versions} />
               <ExtractedText asset={asset} extracted={extracted} />
               <AssetProcessing
                 assetId={asset.assetId}
@@ -2172,6 +2264,33 @@ function AssetCard({
               >
                 {asset.project ? <ProjectChip project={asset.project} /> : null}
               </Editable>
+              {asPage && beside.length ? (
+                <details className="library-beside">
+                  <summary>
+                    {beside.length} {beside.length === 1 ? "file" : "files"}{" "}
+                    beside it
+                  </summary>
+                  <ul
+                    aria-label="Files beside this page"
+                    className="grid gap-1"
+                  >
+                    {beside.map((file) => (
+                      <li key={file.assetId}>
+                        <a
+                          download={file.fileName}
+                          href={`/files/${file.objectId}`}
+                        >
+                          {file.fileName}
+                        </a>
+                        <span className="muted">
+                          {" "}
+                          · {fileSize(file.size ?? 0)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
               <Form
                 action={back}
                 className="row library-retention"
@@ -2205,22 +2324,16 @@ function AssetCard({
                 </p>
               ) : null}
               <div className="row library-actions">
-                {asset.contentType === "text/html" ? (
+                {isPage ? null : (
                   <a
-                    className="button small"
-                    href={`/library/archive/${asset.assetId}`}
+                    className="button small gap-1.5"
+                    download={asset.fileName}
+                    href={href}
                   >
-                    Open archived page
+                    <Icon name="download" />
+                    Download
                   </a>
-                ) : null}
-                <a
-                  className="button small gap-1.5"
-                  download={asset.fileName}
-                  href={href}
-                >
-                  <Icon name="download" />
-                  Download
-                </a>
+                )}
                 <button className="ghost small" form={retention} type="submit">
                   Set
                 </button>
@@ -2306,7 +2419,12 @@ function SourceCard({
   maxBytes: number;
 }) {
   const id = sourceRef(source.sourceId);
-  const back = libraryParam(listBack, "details", id);
+  // A file's processing pane belongs to that file; opening this row drops it.
+  const back = libraryParam(
+    libraryWithout(listBack, "processing", "review"),
+    "details",
+    id,
+  );
   const semantics = useId();
   const field = (name: "title" | "url" | "notes" | "tags" | "authors") => ({
     action: back,
@@ -2330,8 +2448,17 @@ function SourceCard({
   const supporting = raindropSource(source)
     ? source.assets.filter((asset) => importBackupIds.includes(asset.assetId))
     : [];
+  // ADR-0026, amendment of 2026-11-30: a linked HTML file is the bookmark's
+  // snapshot, shown in its own section rather than among attached documents.
+  const snapshot =
+    source.assets.find(
+      (asset) =>
+        asset.available &&
+        asset.contentType === "text/html" &&
+        !supporting.includes(asset),
+    ) ?? null;
   const documents = source.assets.filter(
-    (asset) => !supporting.includes(asset),
+    (asset) => !supporting.includes(asset) && asset !== snapshot,
   );
   const disclosed =
     expanded ||
@@ -2367,7 +2494,7 @@ function SourceCard({
       <Editable {...field("title")} defaultValue={source.title} label="Title">
         <h3>{source.title}</h3>
       </Editable>
-      <SourceByline source={source} stars={stars} />
+      <SourceByline source={source} stars={stars} snapshot={!!snapshot} />
       <LibraryLabels
         project={source.project}
         tags={source.tags}
@@ -2413,6 +2540,7 @@ function SourceCard({
             title={source.title}
           >
             <div className="stack">
+              {snapshot ? <SnapshotSection snapshot={snapshot} /> : null}
               <SummarySection enrichment={enrichment} text={text} />
               {article ? (
                 <ArticleSection
@@ -2581,8 +2709,55 @@ function Day({ label, seconds }: { label: string; seconds: number }) {
       dateTime={iso}
       title={`${iso.slice(0, 16).replace("T", " ")} UTC`}
     >
-      {label} {publishedDate(iso)}
+      {label ? `${label} ` : ""}
+      {publishedDate(iso)}
     </time>
+  );
+}
+
+/**
+ * A bookmark's snapshot, ADR-0026: when the page was captured, how many files
+ * were kept, and the archive viewer, which renders it with no scripts.
+ */
+function SnapshotSection({ snapshot }: { snapshot: Source["assets"][number] }) {
+  return (
+    <DetailSection title="Snapshot">
+      <p className="m-0">
+        The full page as it looked
+        {snapshot.createdAt ? (
+          <>
+            {" "}
+            on <Day label="" seconds={snapshot.createdAt} />
+          </>
+        ) : null}
+        {snapshot.folderCount
+          ? `, ${snapshot.folderCount} ${snapshot.folderCount === 1 ? "file" : "files"}.`
+          : "."}
+      </p>
+      <div className="row library-actions">
+        <Button asChild size="sm">
+          <a
+            href={`/library/archive/${snapshot.assetId}`}
+            rel="noopener"
+            target="_blank"
+          >
+            View snapshot
+            <Icon name="external" size={12} />
+          </a>
+        </Button>
+        {snapshot.objectId ? (
+          <Button asChild size="sm" variant="outline">
+            <a
+              download={snapshot.fileName}
+              href={`/files/${snapshot.objectId}`}
+            >
+              <Icon name="download" />
+              Download
+            </a>
+          </Button>
+        ) : null}
+      </div>
+    </DetailSection>
   );
 }
 
@@ -2590,9 +2765,12 @@ function Day({ label, seconds }: { label: string; seconds: number }) {
 function SourceByline({
   source,
   stars,
+  snapshot = false,
 }: {
   source: Source;
   stars: 1 | 2 | 3 | null;
+  /** Whether a full-page snapshot belongs to it. */
+  snapshot?: boolean;
 }) {
   const article = source.article;
   const rest = [
@@ -2601,6 +2779,7 @@ function SourceByline({
       <Day key="published" label="Published" seconds={source.published} />
     ),
     <Day key="saved" label="Saved" seconds={source.createdAt} />,
+    snapshot ? <span key="snapshot">Snapshot</span> : null,
     stars ? <RatingStars key="stars" stars={stars} /> : null,
   ].filter(Boolean);
   const names = source.authors;
@@ -3316,6 +3495,77 @@ const REVISION_FIELDS: [string, (revision: SourceRevision) => string][] = [
   ["Project", (revision) => revision.project ?? ""],
   ["Attachments", (revision) => revision.assetIds.join("\n")],
 ];
+
+/**
+ * A file's versions, P14 and ADR-0026: one line, opening a table, newest
+ * first. Selecting an HTML version offers to open it as a page; any other
+ * type downloads it. Absent while the file has one version.
+ */
+function AssetVersions({
+  asset,
+  versions,
+  back,
+}: {
+  asset: Asset;
+  /** Newest first, while `?history=` names this file. */
+  versions: AssetVersion[] | null;
+  back: string;
+}) {
+  const navigate = useNavigate();
+  const closed = libraryWithout(back, "history");
+  const count = asset.version ?? 1;
+  return (
+    <VersionHistory
+      closeHref={closed}
+      count={count}
+      href={libraryParam(back, "history", assetRef(asset.assetId))}
+      lastSavedAt={asset.versionAt}
+      onClose={() =>
+        navigate(closed, { replace: true, preventScrollReset: true })
+      }
+      open={versions !== null}
+      title={asset.title}
+      versions={(versions ?? []).map((version) => ({
+        id: version.version,
+        label: `v${version.version}`,
+        savedAt: version.createdAt,
+        by: version.sourceAgent || version.sourceClient || null,
+        current: version.version === asset.version,
+        changed: version.note ? [version.note] : [],
+        content: (
+          <div className="grid gap-2">
+            <p className="m-0">
+              {version.fileName} · {fileSize(version.size)}
+            </p>
+            {version.note ? <p className="m-0">{version.note}</p> : null}
+            <p className="m-0">
+              {asset.contentType === "text/html" ? (
+                <a
+                  className="button small gap-1.5"
+                  href={`/library/page/${asset.assetId}?version=${version.version}`}
+                  rel="noopener"
+                  target="_blank"
+                >
+                  Open version {version.version}
+                  <Icon name="external" size={12} />
+                </a>
+              ) : (
+                <a
+                  className="button small gap-1.5"
+                  download={version.fileName}
+                  href={`/files/${version.objectId}`}
+                >
+                  <Icon name="download" />
+                  Download version {version.version}
+                </a>
+              )}
+            </p>
+          </div>
+        ),
+      }))}
+    />
+  );
+}
 
 /**
  * P14: the saved versions as one line, opening a table. `?history=` names

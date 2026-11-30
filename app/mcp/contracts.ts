@@ -1413,6 +1413,17 @@ export const uploadAssetInput = z.object({
     .describe(
       "A ready asset of yours: the new file joins the folder that asset is in, at most 100 files.",
     ),
+  version_of: assetId
+    .optional()
+    .describe(
+      "A ready file of yours: these bytes become its new version, of the same content type. Its id, folder, page link and earlier versions stay. Not with folder or expires_in_seconds.",
+    ),
+  version_note: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .describe("With version_of: one line on what changed in this version."),
 });
 
 /**
@@ -1438,6 +1449,10 @@ export const uploadAssetOutput = z.looseObject({
   sha256: z.string().optional(),
   max_bytes: z.number(),
   next: z.string(),
+  /** With version_of: the number the bytes become once stored. */
+  version: z.number().optional(),
+  /** For an HTML file: where its owner opens it as a page. */
+  page_url: z.string().optional(),
 });
 
 const assetRecord = z.looseObject({
@@ -1456,6 +1471,8 @@ const assetRecord = z.looseObject({
   updated_at: z.number(),
   finalized_at: z.number().nullable(),
   content_indexed: z.literal(false),
+  version: z.number().optional(),
+  versions: z.number().optional(),
 });
 
 export const updateAssetInput = z
@@ -1487,7 +1504,7 @@ export const updateAssetInput = z
       .enum(["public", "private", "off"])
       .optional()
       .describe(
-        "HTML files only: publish the file as a page that opens and runs in a browser. private opens only for the owner, signed in; public opens for anyone with the link; off takes the page down and kills its link. Scripts run sandboxed and may load only from the page's own folder and cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, esm.sh and Google Fonts.",
+        "HTML files only. Every HTML file already opens as a page for its owner, signed in. public shares it at a link anyone holding it can open; private stops sharing and kills that link (off means the same). Scripts run sandboxed and may load only from the page's own folder and cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, esm.sh and Google Fonts.",
       ),
   })
   .refine(
@@ -1518,7 +1535,7 @@ const folderSummary = z
     ),
   })
   .nullable();
-/** An HTML file's published page, ADR-0026; null when it has none. */
+/** An HTML file's page, ADR-0026: its public link, or the owner's console link; null for a snapshot. */
 export const pageSummary = z
   .looseObject({
     visibility: z.enum(["public", "private"]),

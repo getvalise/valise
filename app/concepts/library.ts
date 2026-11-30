@@ -132,19 +132,19 @@ async function purgeAsset(
   env: AssetEnv,
   asset: Pick<Asset, "assetId" | "userId" | "objectId">,
 ): Promise<void> {
-  const object =
-    asset.objectId === null
-      ? null
-      : await env.DB.prepare(
-          "SELECT r2_key FROM objects WHERE object_id = ? AND user_id = ?",
-        )
-          .bind(asset.objectId, asset.userId)
-          .first<{ r2_key: string }>();
-  await env.BUNDLES.delete(
-    [uploadKey(asset.userId, asset.assetId), object?.r2_key].filter(
-      (key): key is string => typeof key === "string",
-    ),
-  );
+  // Every version's object goes with the file, the current one included,
+  // ADR-0026.
+  const { results: objects } = await env.DB.prepare(
+    `SELECT object_id AS objectId, r2_key AS r2Key FROM objects
+      WHERE user_id = ? AND (object_id = ? OR object_id IN
+        (SELECT object_id FROM asset_versions WHERE asset_id = ?))`,
+  )
+    .bind(asset.userId, asset.objectId, asset.assetId)
+    .all<{ objectId: string; r2Key: string }>();
+  await env.BUNDLES.delete([
+    uploadKey(asset.userId, asset.assetId),
+    ...objects.map((object) => object.r2Key),
+  ]);
   await env.DB.batch([
     ...assetUnpublishStatements(env.DB, asset.assetId, asset.userId),
     assetVectorInvalidateStatement(env.DB, asset.userId, asset.assetId),
@@ -154,16 +154,15 @@ async function purgeAsset(
       asset.assetId,
       asset.userId,
     ),
+    // The versions go by cascade with the asset row, before their objects.
     env.DB.prepare(
       "DELETE FROM assets WHERE asset_id = ? AND user_id = ?",
     ).bind(asset.assetId, asset.userId),
-    ...(asset.objectId === null
-      ? []
-      : [
-          env.DB.prepare(
-            "DELETE FROM objects WHERE object_id = ? AND user_id = ?",
-          ).bind(asset.objectId, asset.userId),
-        ]),
+    ...objects.map((object) =>
+      env.DB.prepare(
+        "DELETE FROM objects WHERE object_id = ? AND user_id = ?",
+      ).bind(object.objectId, asset.userId),
+    ),
   ]);
 }
 

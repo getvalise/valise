@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Markdown } from "~/components/markdown";
 import { Button } from "~/components/ui/button";
+import { processingFormat } from "~/concepts/asset-formats";
 import type { readAssetText } from "~/concepts/asset-processing";
 import type { Asset } from "~/concepts/assets";
 import { withoutRemoteImages } from "~/features/library/presentation";
@@ -12,6 +13,9 @@ export function ExtractedText({
   asset: Asset;
   extracted: Awaited<ReturnType<typeof readAssetText>>;
 }) {
+  // No extractor for the type: nothing to explain. ADR-0026, 2026-11-30.
+  if (!extracted?.text && !processingFormat(asset.fileName, asset.contentType))
+    return null;
   return extracted?.text ? (
     <section aria-label="Extracted text" className="grid gap-3">
       <Button
