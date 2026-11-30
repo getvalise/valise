@@ -105,7 +105,7 @@ export async function captureBookmark(
           capture.title?.trim() ||
           (post ? xPostTitle(post) : null) ||
           pasted.title ||
-          titleOf(capture.url),
+          titleOfUrl(capture.url),
         url: capture.url,
         notes: capture.notes ?? "",
         tags: capture.tags ?? [],
@@ -135,7 +135,8 @@ export function savableUrl(value: string): boolean {
   }
 }
 
-function titleOf(url: string): string {
+/** The title a link saved without one gets: host and path. */
+export function titleOfUrl(url: string): string {
   const { hostname, pathname } = new URL(url);
   return `${hostname.replace(/^www\./, "")}${pathname === "/" ? "" : pathname}`;
 }

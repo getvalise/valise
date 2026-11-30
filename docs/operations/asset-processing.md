@@ -322,7 +322,8 @@ retain failed reports and the isolated local store for diagnosis.
 
 `maintainSourceEnrichment()` runs each minute beside file processing. It
 takes the two newest sources still owed an attempt, fetches a page only for a
-source with no captured article (robots.txt first, paywalls kept out), asks
+source with no captured article (paywalls kept out; robots.txt is not asked
+since 2026-11-30, because every page is one a person saved, ADR-0015), asks
 deepseek-v4.1-flash-1017 for a summary and key concepts from a 32 KiB prefix, splits the
 article into passages and publishes all of it in one batch with a
 `source_enrichments` row. That row records tokens and cost at list price

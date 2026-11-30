@@ -81,6 +81,53 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-11-30, Valise no longer asks robots.txt for a page a person saved.
+  Owner decision, after the X embed amendment below: "i think we need to
+  accept that pretty much all of this is user initiated, not blank
+  scraping, so that rule does not make sense anymore." Every page Valise
+  fetches is one somebody saved, imports included, read once on their
+  behalf the way a link preview is. `fetchArticle` and `captureImages` stop
+  asking robots.txt; what stays is public host names only, three redirects,
+  the 3 MiB page and per-image caps, the eight-second timeouts, the
+  `ValiseBot` user agent, no cookies or credentials, and keeping nothing from
+  a page that declares itself paywalled. `robots_disallowed` stays a fetch
+  status for rows recorded before this date. A source whose newest attempt
+  was such a refusal is owed one more attempt, and a refusal does not count
+  as its one fetch; the attempt writes a newer row, so it is owed once. On
+  2026-11-30 production held 281 such sources. Their `enrichment_due_at` is
+  null, so the drain reaches them only when a by-hand migration makes them
+  due; until then a save that changes them does.
+
+  Saving an X post bookmark again fills it. Before this, only the
+  Shortcut's `/capture` and `/save` read the post during the save, and the
+  drain had spent its one fetch, so an MCP save of an empty X bookmark
+  changed nothing. `save_source` now reads the post on any bookmark save of
+  an X status link that brings no article, when neither the save nor the
+  bookmark has notes and the bookmark has no detected article. It links the
+  post's photos with `sources:write` alone, as `/capture` already does:
+  the URLs come from X's embed, not from the client, which is what
+  `images` and its `assets:write` guard. A title that only restates the
+  link (`x.com/<handle>/status/<id>`) gives way to `@handle: first line`.
+  Notes are the guard on both paths, the drain's included: the 220
+  browser-captured posts in `x-bookmarks` hold the whole post in their
+  notes, and the embed's first 280 characters would stand in for it.
+
+  Interaction contract. User job: have a saved page's text without
+  thinking about how it was fetched. Default populated view: unchanged; the
+  pane's fetch line for an old refusal now says Valise stopped asking
+  robots.txt on 30 Nov 2026. Primary action: save; an agent saving an empty
+  X bookmark again gets it filled in the reply. Disclosed details: the fetch
+  line reports the newest fetch, so a retried source no longer shows its
+  refusal. Failure states: unchanged (paywalled, not an article, fetch
+  failed); an X post that cannot be read leaves the save as it was.
+  Loading budget: one page fetch fewer per source (no robots.txt request);
+  an X save adds the same two embed requests and four image fetches as
+  `/capture`. Evidence boundary: D1 tests (a page whose robots.txt
+  disallows is fetched; a refused source is fetched once more, then not
+  again; the X notes guard) and MCP tests (an empty X bookmark saved again
+  is filled with title, author, date, article and one photo; a filled one
+  and one with notes ask X nothing), with every remote host a double.
+
 - 2026-11-30, X posts are read from X's embed endpoints. Owner decision,
   in the session that found the iPhone saved
   `x.com/fmzakari/status/2126429712964866271` with no text: a bookmark of an

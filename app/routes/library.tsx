@@ -145,7 +145,7 @@ import type { Route } from "./+types/library";
  */
 
 const COVERAGE =
-  "Search covers metadata, source notes and authors, bookmark summaries and key concepts, article text captured by the Chrome extension or fetched once by Valise (robots.txt respected, paywalled pages not kept), and processed file text (up to 1 MiB, by passage). Unsupported or unprocessed files have metadata-only search.";
+  "Search covers metadata, source notes and authors, bookmark summaries and key concepts, article text captured by the Chrome extension or fetched once by Valise (paywalled pages not kept), and processed file text (up to 1 MiB, by passage). Unsupported or unprocessed files have metadata-only search.";
 
 /** Seconds; the empty value keeps a file until it is deleted. */
 const RETENTION = [
@@ -2922,9 +2922,9 @@ const FETCH_NOTES: Record<FetchStatus, { alone: string; saved: string }> = {
   },
   robots_disallowed: {
     alone:
-      "The site's robots.txt asks not to be fetched, so Valise did not fetch it.",
+      "Valise did not fetch the page because the site's robots.txt asked it not to. It stopped asking on 30 Nov 2026 and fetches a saved page once more.",
     saved:
-      "Valise did not fetch the page, as its robots.txt asks. The text here is what was saved with the bookmark.",
+      "Valise did not fetch the page because the site's robots.txt asked it not to; it stopped asking on 30 Nov 2026. The text here is what was saved with the bookmark.",
   },
   fetch_failed: {
     alone: "Valise could not fetch the page; title and notes only.",

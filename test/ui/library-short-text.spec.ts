@@ -2,9 +2,10 @@ import { localSql } from "./fixtures/asset-processing";
 import { expect, goto, mcp, test } from "./fixtures/session";
 
 /**
- * A post saved with its text, from a site whose robots.txt refuses Valise:
- * the pane reads the text, says why there is no summary, and does not
- * present the saved text as content Valise could not get. Synthetic post.
+ * A post saved with its text, whose one fetch robots.txt refused before
+ * Valise stopped asking on 2026-11-30: the pane reads the text, says why
+ * there is no summary, and does not present the saved text as content
+ * Valise could not get. Synthetic post.
  */
 test("shows a short saved post as itself, with the robots.txt refusal beside it, at desktop and 320px", async ({
   page,
@@ -37,7 +38,7 @@ test("shows a short saved post as itself, with the robots.txt refusal beside it,
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
     await expect(
       pane.getByText(
-        `Shown whole rather than summarised: ${text.length} characters. Valise did not fetch the page, as its robots.txt asks. The text here is what was saved with the bookmark.`,
+        `Shown whole rather than summarised: ${text.length} characters. Valise did not fetch the page because the site's robots.txt asked it not to; it stopped asking on 30 Nov 2026. The text here is what was saved with the bookmark.`,
         { exact: true },
       ),
     ).toBeVisible();
