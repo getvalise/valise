@@ -11,14 +11,14 @@ import {
   fetchableUrl,
   fetchFollowing,
   readBytesCapped,
-  robotsAllow,
 } from "~/concepts/source-fetch";
 import { fileSize, sha256Hex } from "~/r2/objects";
 
 /**
  * A bookmark's images, fetched by Valise from URLs its client saw on the
  * page, such as an X post's photos. Each is fetched once per save as
- * ValiseBot, robots.txt asked first, and kept as an ordinary asset linked
+ * ValiseBot, for the person saving, without asking robots.txt (owner
+ * decision of 2026-11-30), and kept as an ordinary asset linked
  * to the bookmark. An image the owner already holds, byte for byte, is
  * linked rather than stored again, so a rerun capture adds nothing.
  * ADR-0015, amendment of 2026-10-30 (images).
@@ -91,8 +91,6 @@ async function captureOne(
   const url = fetchableUrl(raw);
   if (!url) return { refused: "not a public http(s) URL" };
   if (cap <= 0) return { refused: "too_large" };
-  if (!(await robotsAllow(url, fetcher)))
-    return { refused: "the site's robots.txt asks not to be fetched" };
   const response = await fetchFollowing(
     url,
     Object.keys(IMAGE_TYPES).join(", "),

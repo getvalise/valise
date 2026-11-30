@@ -114,10 +114,11 @@ export async function readSourceEnrichment(
       `SELECT enrichment_id AS enrichmentId, revision, article_revision AS articleRevision,
               state, summary, concepts_json AS conceptsJson,
               suggested_tags_json AS suggestedJson, dismissed_tags_json AS dismissedJson,
-              -- The page is fetched at most once; a later retry still reports it.
+              -- The page is fetched once (twice after a robots.txt refusal);
+              -- a later attempt reports the newest fetch.
               COALESCE(fetch_status, (SELECT f.fetch_status FROM source_enrichments f
                 WHERE f.source_id = source_enrichments.source_id AND f.user_id = source_enrichments.user_id
-                  AND f.fetch_status IS NOT NULL ORDER BY f.created_at LIMIT 1)) AS fetchStatus,
+                  AND f.fetch_status IS NOT NULL ORDER BY f.created_at DESC, f.rowid DESC LIMIT 1)) AS fetchStatus,
               COALESCE(json_array_length(passages_json, '$.passages'), 0) AS passages,
               images_linked AS imagesLinked, images_read AS imagesRead,
               model, input_tokens AS inputTokens, output_tokens AS outputTokens,
@@ -164,8 +165,19 @@ function stringList(json: string): string[] {
  * holding most rows, the user index scanned every enrichment per source,
  * 0.9M rows a tick, every minute (2026-11-08).
  */
+/**
+ * Unix seconds of the owner's decision of 2026-11-30 to stop asking
+ * robots.txt. A source robots.txt refused before it is owed one attempt made
+ * after it, whatever that attempt does, so it is owed once and cannot loop.
+ */
+export const ROBOTS_DROPPED_AT = 1796036893;
+const ROBOTS_RETRY = `(EXISTS (SELECT 1 FROM source_enrichments r
+    WHERE r.source_id = s.source_id AND +r.user_id = s.user_id AND r.fetch_status = 'robots_disallowed')
+  AND NOT EXISTS (SELECT 1 FROM source_enrichments r
+    WHERE r.source_id = s.source_id AND +r.user_id = s.user_id AND r.created_at >= ${ROBOTS_DROPPED_AT}))`;
+
 const WAITING = `s.archived_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM source_enrichments e
+  AND (${ROBOTS_RETRY} OR NOT EXISTS (SELECT 1 FROM source_enrichments e
     WHERE e.source_id = s.source_id AND +e.user_id = s.user_id
       AND (e.state != 'failed' OR e.created_at > unixepoch() - 86400)
       AND NOT (e.state = 'skipped' AND e.error_code IS NULL AND s.notes != '')
@@ -174,7 +186,7 @@ const WAITING = `s.archived_at IS NULL
         WHERE ra.source_id = s.source_id AND ra.revision = s.revision AND a.state = 'ready'
           AND a.content_type IN (${SUMMARY_IMAGE_TYPES.map((type) => `'${type}'`).join(", ")}))
       AND COALESCE(e.article_revision, -1) >= COALESCE((SELECT MAX(sa.revision) FROM source_articles sa
-        WHERE sa.source_id = s.source_id AND sa.user_id = s.user_id AND sa.detected = 1), -1))
+        WHERE sa.source_id = s.source_id AND sa.user_id = s.user_id AND sa.detected = 1), -1)))
   AND (SELECT COUNT(*) FROM source_enrichments f
     WHERE f.source_id = s.source_id AND +f.user_id = s.user_id AND f.state = 'failed') < 3`;
 
@@ -338,15 +350,18 @@ export async function enrichSource(
   let article = await readSourceArticle(env.DB, userId, sourceId);
   let fetchStatus: FetchStatus | null = null;
   const fetchedBefore = await env.DB.prepare(
-    "SELECT 1 FROM source_enrichments WHERE source_id = ? AND user_id = ? AND fetch_status IS NOT NULL",
+    // A robots.txt refusal, recorded before 2026-11-30, was not a fetch.
+    "SELECT 1 FROM source_enrichments WHERE source_id = ? AND user_id = ? AND fetch_status IS NOT NULL AND fetch_status != 'robots_disallowed'",
   )
     .bind(sourceId, userId)
     .first();
   // A captured article, detected or not, is what the owner's browser saw;
   // Valise fetches only for sources that never had one, and only once.
   const xStatus = xStatusOf(source.url);
-  if (!article && !fetchedBefore && xStatus) {
-    // An X post is read from X's embed endpoints, whatever its length.
+  // An X post is read from X's embed endpoints, whatever its length, unless
+  // its notes already hold it: a browser capture keeps a long post whole,
+  // and the embed's first 280 characters would stand in for it.
+  if (!article && !fetchedBefore && xStatus && !source.notes.trim()) {
     const post = await fetchXPost(xStatus, fetcher);
     fetchStatus = post ? "fetched" : "fetch_failed";
     if (post) {
@@ -356,7 +371,12 @@ export async function enrichSource(
       );
       article = { ...input, revision: source.revision, createdAt: now };
     }
-  } else if (!article && !fetchedBefore && fetchableUrl(source.url)) {
+  } else if (
+    !article &&
+    !fetchedBefore &&
+    !xStatus &&
+    fetchableUrl(source.url)
+  ) {
     const fetched = await fetchArticle(source.url ?? "", fetcher);
     fetchStatus = fetched.status;
     if (fetched.status === "fetched") {

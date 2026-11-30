@@ -2,6 +2,7 @@ import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { McpScope } from "~/auth/scopes";
 import { mintBearerToken } from "~/concepts/tokens";
+import { syndicationToken } from "~/concepts/x-posts";
 
 /**
  * ADR-0015's dogfood checks through the Worker's own MCP path, one bearer
@@ -407,6 +408,99 @@ describe("save_source", () => {
     );
   });
 
+  it("fills an X post bookmark saved with no text when it is saved again", async () => {
+    const id = "2126429712964866271";
+    const link = `https://x.com/petrel/status/${id}?s=12`;
+    const routes: Record<string, () => Response> = {
+      [`https://cdn.syndication.twimg.com/tweet-result?id=${id}&token=${syndicationToken(id)}&lang=en`]:
+        () =>
+          Response.json({
+            __typename: "Tweet",
+            created_at: "2026-11-27T21:35:25.000Z",
+            text: "Petrels at dawn, counted from the ferry.",
+            entities: {},
+            user: { name: "Pat Petrel", screen_name: "petrel" },
+            mediaDetails: [
+              {
+                type: "photo",
+                media_url_https: "https://pbs.twimg.com/media/dawn.jpg",
+              },
+            ],
+          }),
+      "https://pbs.twimg.com/media/dawn.jpg?name=large": () =>
+        new Response(new Uint8Array(2048).fill(9), {
+          headers: { "content-type": "image/jpeg" },
+        }),
+    };
+    // The first save happened while X could not be read: link only.
+    const http = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("", { status: 404 }));
+    const empty = ok(
+      await tool(
+        "save_source",
+        { kind: "bookmark", title: `x.com/petrel/status/${id}`, url: link },
+        ["sources:write"],
+      ),
+    ) as { id: string; revision: number };
+    expect(empty.revision).toBe(1);
+
+    http.mockImplementation(async (input) =>
+      (routes[String(input)] ?? (() => new Response("", { status: 404 })))(),
+    );
+    const filled = ok(
+      await tool(
+        "save_source",
+        { kind: "bookmark", title: `x.com/petrel/status/${id}`, url: link },
+        ["sources:write"],
+      ),
+    ) as {
+      id: string;
+      revision: number;
+      title: string;
+      authors: string[];
+      assets: unknown[];
+      article: { extractor: string } | null;
+      published_at: number | null;
+    };
+    expect(filled).toMatchObject({
+      id: empty.id,
+      revision: 2,
+      title: "@petrel: Petrels at dawn, counted from the ferry.",
+      authors: ["Pat Petrel (@petrel)"],
+      article: expect.objectContaining({ extractor: "valise-x-embed-1" }),
+      published_at: Date.parse("2026-11-27T21:35:25.000Z") / 1000,
+    });
+    expect(filled.assets).toHaveLength(1);
+
+    // Filled now: saving again reads nothing more from X.
+    const asked = http.mock.calls.length;
+    ok(
+      await tool(
+        "save_source",
+        { kind: "bookmark", title: "Petrels", url: link },
+        ["sources:write"],
+      ),
+    );
+    expect(http.mock.calls.length).toBe(asked);
+
+    // A browser capture whose notes hold the post is left alone.
+    const captured = ok(
+      await tool(
+        "save_source",
+        {
+          kind: "bookmark",
+          title: "@petrel: long post",
+          url: "https://x.com/petrel/status/77",
+          notes: "The whole long post, as the signed-in browser saw it.",
+        },
+        ["sources:write"],
+      ),
+    ) as { article: unknown };
+    expect(captured.article ?? null).toBeNull();
+    expect(http.mock.calls.length).toBe(asked);
+  });
+
   it("fetches a bookmark's images into linked files once, within the account's limits", async () => {
     await member();
     const png = (size: number) => {
@@ -465,7 +559,8 @@ describe("save_source", () => {
       null,
       "larger than the 1 MB this bookmark has left for images",
       "not a PNG, JPEG, GIF or WebP image (text/html)",
-      "the site's robots.txt asks not to be fetched",
+      // robots.txt is not asked (2026-11-30); the image is simply missing.
+      "the image could not be fetched",
     ]);
     expect(first.assets).toEqual([
       expect.objectContaining({
@@ -474,7 +569,7 @@ describe("save_source", () => {
       }),
     ]);
     expect(http).not.toHaveBeenCalledWith(
-      "https://shy.example/p.jpg",
+      "https://shy.example/robots.txt",
       expect.anything(),
     );
 

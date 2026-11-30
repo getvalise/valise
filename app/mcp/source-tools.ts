@@ -3,6 +3,7 @@ import { assetIdOf, assetRef } from "~/concepts/assets";
 import { ListCursorError } from "~/concepts/list-cursor";
 import type { SourceArticleSummary } from "~/concepts/source-articles";
 import type { ImageCapture } from "~/concepts/source-images";
+import { titleOfUrl } from "~/concepts/source-paste";
 import {
   publishedSeconds,
   SOURCE_COVERAGE,
@@ -11,6 +12,13 @@ import {
   sourceIdOf,
   sourceRef,
 } from "~/concepts/sources";
+import {
+  fetchXPost,
+  xPostArticle,
+  xPostAuthor,
+  xPostTitle,
+  xStatusOf,
+} from "~/concepts/x-posts";
 import { toolHints } from "~/mcp/annotations";
 import {
   listSourcesInput,
@@ -55,7 +63,7 @@ export function registerSourceTools(server: McpServer, store: TenantStore) {
       title: "Save a Valise source",
       annotations: toolHints("save_source"),
       description:
-        "Keep a bookmark, a document, an image, or a reference as a durable knowledge source that any client can find with search type source: a URL, your notes on it, and uploaded files by asset id. Valise fetches a page at most once, only without a saved article and only where robots.txt allows, so write what matters in notes. To change a source, pass its id and the revision you last read; a stale revision is refused, never overwritten. Saving a bookmark again at the same URL without an id adds a revision to the one already saved, or changes nothing if nothing differs; images already linked are not kept twice. With check: true and a url it saves nothing and lists your sources already saved at that URL, with any archived page, and your most used projects and tags. Save when the person asks, or on your own only when the conversation has discussed a page at length and search shows it is not saved yet. A claim or lesson is save_memory instead.",
+        "Keep a bookmark, a document, an image, or a reference as a durable knowledge source that any client can find with search type source: a URL, your notes on it, and uploaded files by asset id. Valise fetches a page at most once, only without a saved article, so write what matters in notes; an X post saved without notes gets the post's text, author, date and photos. To change a source, pass its id and the revision you last read; a stale revision is refused, never overwritten. Saving a bookmark again at the same URL without an id adds a revision to the one already saved, or changes nothing if nothing differs; images already linked are not kept twice. With check: true and a url it saves nothing and lists your sources already saved at that URL, with any archived page, and your most used projects and tags. Save when the person asks, or on your own only when the conversation has discussed a page at length and search shows it is not saved yet. A claim or lesson is save_memory instead.",
       inputSchema: saveSourceInput,
       outputSchema: saveSourceOutput,
     },
@@ -87,47 +95,76 @@ export function registerSourceTools(server: McpServer, store: TenantStore) {
       const assetIds = input.asset_ids?.map((id) => assetIdOf(id) ?? id);
       let images: ImageCapture[] = [];
       try {
-        if (input.images?.length) {
-          const head =
-            sourceId !== undefined
-              ? await store.sources.get(sourceId)
-              : input.kind === "bookmark" && input.url
-                ? await store.sources.liveBookmarkAt(input.url)
-                : null;
-          if ((input.kind ?? head?.kind) !== "bookmark")
-            return toolError("images are kept for bookmarks only.");
+        const head =
+          sourceId !== undefined
+            ? await store.sources.get(sourceId)
+            : input.kind === "bookmark" && input.url
+              ? await store.sources.liveBookmarkAt(input.url)
+              : null;
+        const kind = input.kind ?? head?.kind;
+        if (input.images?.length && kind !== "bookmark")
+          return toolError("images are kept for bookmarks only.");
+        const linked = async () =>
+          assetIds
+            ? await store.library.assets(assetIds)
+            : (head?.assets ?? []);
+        if (input.images?.length)
           images = await store.sources.captureImages(
             input.images,
-            assetIds
-              ? await store.library.assets(assetIds)
-              : (head?.assets ?? []),
+            await linked(),
           );
-        }
+        // An X post bookmark with no text of its own reads the post, on every
+        // save, so saving an empty one again fills it (ADR-0015, 2026-11-30).
+        const url = input.url ?? head?.url ?? null;
+        const status = kind === "bookmark" ? xStatusOf(url) : null;
+        const post =
+          status &&
+          !input.article &&
+          !(input.notes ?? head?.notes ?? "").trim() &&
+          !(head && (await store.sources.article(head.sourceId))?.detected)
+            ? await fetchXPost(status)
+            : null;
+        if (post?.images.length && !input.images?.length)
+          images = await store.sources.captureImages(
+            post.images,
+            await linked(),
+          );
+        const urlTitle = url ? titleOfUrl(url) : null;
         const source = await store.sources.save({
           sourceId,
           expectedRevision: input.expected_revision,
           kind: input.kind,
-          title: input.title,
+          // A title that only restates the link gives way to the post's.
+          title:
+            post && (input.title ?? head?.title ?? urlTitle) === urlTitle
+              ? xPostTitle(post)
+              : input.title,
           url: input.url,
           notes: input.notes,
           project: input.project,
           tags: input.tags,
-          authors: input.authors,
-          article: input.article && {
-            detected: input.article.detected,
-            markdown: input.article.markdown,
-            text: input.article.text,
-            truncated: input.article.truncated ?? false,
-            wordCount: input.article.word_count,
-            pageWordCount: input.article.page_word_count,
-            extractor: input.article.extractor,
-            published: input.article.published ?? null,
-            siteName: input.article.site_name ?? null,
-            canonicalUrl: input.article.canonical_url ?? null,
-            leadImage: input.article.lead_image ?? null,
-            description: input.article.description ?? null,
-            language: input.article.language ?? null,
-          },
+          authors:
+            input.authors ??
+            (post && !head?.authors.length ? [xPostAuthor(post)] : undefined),
+          article: input.article
+            ? {
+                detected: input.article.detected,
+                markdown: input.article.markdown,
+                text: input.article.text,
+                truncated: input.article.truncated ?? false,
+                wordCount: input.article.word_count,
+                pageWordCount: input.article.page_word_count,
+                extractor: input.article.extractor,
+                published: input.article.published ?? null,
+                siteName: input.article.site_name ?? null,
+                canonicalUrl: input.article.canonical_url ?? null,
+                leadImage: input.article.lead_image ?? null,
+                description: input.article.description ?? null,
+                language: input.article.language ?? null,
+              }
+            : post
+              ? xPostArticle(post)
+              : undefined,
           assetIds,
           addAssetIds: images.flatMap((image) =>
             "assetId" in image ? [image.assetId] : [],

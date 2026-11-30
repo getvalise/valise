@@ -6,9 +6,12 @@ import {
 
 /**
  * Valise's own fetch of a bookmarked page, for sources that arrived without
- * an article: imports, and saves from clients that do not extract. It asks
- * robots.txt first, reads at most 3 MiB, follows at most three redirects, and
- * keeps nothing from a page that declares itself paywalled. What the Chrome
+ * an article: imports, and saves from clients that do not extract. Every
+ * such page is one a person saved, so it is read once on their behalf, the
+ * way a link preview is, and robots.txt is not asked (owner decision of
+ * 2026-11-30; it was asked until then). It reads at most 3 MiB, follows at
+ * most three redirects, and keeps nothing from a page that declares itself
+ * paywalled. What the Chrome
  * extension captured while the owner was logged in stays the snapshot for
  * paywalled pages; Valise never sends cookies or credentials. ADR-0015,
  * amendment of 2026-10-29 (bookmarks).
@@ -17,21 +20,19 @@ import {
 /**
  * The fetcher's version: bumped when what it fetches or keeps changes, so the
  * user agent and the extractor name stored on each article move together. The
- * agent names the product and version only, not an install or a repository;
- * robots.txt rules match on `ValiseBot`.
+ * agent names the product and version only, not an install or a repository.
  */
 const FETCH_VERSION = 1;
 export const FETCH_USER_AGENT = `ValiseBot/${FETCH_VERSION}`;
 const MAX_PAGE_BYTES = 3 * 1024 * 1024;
-const MAX_ROBOTS_BYTES = 256 * 1024;
 const PAGE_TIMEOUT_MS = 8000;
-const ROBOTS_TIMEOUT_MS = 4000;
 export const FETCH_EXTRACTOR = `valise-fetch-${FETCH_VERSION}`;
 
 export type FetchStatus =
   | "fetched"
   | "not_article"
   | "paywalled"
+  /** Recorded before 2026-11-30 only, when robots.txt was asked first. */
   | "robots_disallowed"
   | "fetch_failed";
 
@@ -95,7 +96,6 @@ export async function fetchArticle(
   });
   const url = fetchableUrl(raw);
   if (!url) return empty("fetch_failed");
-  if (!(await robotsAllow(url, fetcher))) return empty("robots_disallowed");
   const response = await fetchFollowing(
     url,
     "text/html,application/xhtml+xml",
@@ -220,73 +220,6 @@ async function readCapped(response: Response, cap: number): Promise<string> {
     if (at >= cap) break;
   }
   return new TextDecoder().decode(bytes);
-}
-
-/** Longest-match Allow/Disallow for our agent's group, else `*`. 5xx and timeouts disallow. */
-export async function robotsAllow(
-  url: URL,
-  fetcher: Fetcher = fetch,
-): Promise<boolean> {
-  let body: string;
-  try {
-    const response = await fetcher(`${url.origin}/robots.txt`, {
-      headers: { "user-agent": FETCH_USER_AGENT },
-      signal: AbortSignal.timeout(ROBOTS_TIMEOUT_MS),
-    });
-    if (response.status >= 500) return false;
-    if (!response.ok) return true;
-    body = await readCapped(response, MAX_ROBOTS_BYTES);
-  } catch {
-    return false;
-  }
-  return robotsAllows(body, url.pathname + url.search);
-}
-
-export function robotsAllows(robots: string, path: string): boolean {
-  type Group = { agents: string[]; rules: [boolean, string][] };
-  const groups: Group[] = [];
-  let current: Group | null = null;
-  let lastWasAgent = false;
-  for (const raw of robots.split(/\r?\n/)) {
-    const line = raw.replace(/#.*/, "").trim();
-    const match = line.match(/^([A-Za-z-]+)\s*:\s*(.*)$/);
-    if (!match) continue;
-    const field = match[1].toLowerCase();
-    const value = match[2].trim();
-    if (field === "user-agent") {
-      if (!current || !lastWasAgent) {
-        current = { agents: [], rules: [] };
-        groups.push(current);
-      }
-      current.agents.push(value.toLowerCase());
-      lastWasAgent = true;
-    } else if ((field === "allow" || field === "disallow") && current) {
-      if (value) current.rules.push([field === "allow", value]);
-      lastWasAgent = false;
-    } else lastWasAgent = false;
-  }
-  const named = groups.filter((g) =>
-    g.agents.some((a) => a !== "*" && "valisebot".includes(a)),
-  );
-  const ours = named.length
-    ? named
-    : groups.filter((g) => g.agents.includes("*"));
-  let best: [boolean, number] = [true, -1];
-  for (const group of ours)
-    for (const [allow, pattern] of group.rules) {
-      const anchored = pattern.endsWith("$");
-      const body = (anchored ? pattern.slice(0, -1) : pattern)
-        .split("*")
-        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-        .join(".*");
-      const regex = new RegExp(`^${body}${anchored ? "$" : ""}`);
-      if (
-        regex.test(path) &&
-        (pattern.length > best[1] || (pattern.length === best[1] && allow))
-      )
-        best = [allow, pattern.length];
-    }
-  return best[0];
 }
 
 const SKIP =

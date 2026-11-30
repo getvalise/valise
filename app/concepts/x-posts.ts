@@ -13,10 +13,10 @@ import {
 /**
  * An X post, read for a bookmark of its status URL from the two endpoints
  * X serves embedded posts from: the syndication JSON behind embeds, then
- * oEmbed. x.com itself answers ValiseBot with a script shell, and both embed
- * hosts disallow every bot in robots.txt; the owner decided on 2026-11-30
- * that a save a person started reads the one post anyway, one request per
- * save, never a crawl. Both endpoints give a long post's first 280
+ * oEmbed. x.com itself answers ValiseBot with a script shell. Both embed
+ * hosts disallow bots in robots.txt, which Valise does not ask for a page a
+ * person saved (owner decision of 2026-11-30): one post per save, never a
+ * crawl. Both endpoints give a long post's first 280
  * characters only, and the article says so. ADR-0015, amendment of
  * 2026-11-30 (X posts).
  */

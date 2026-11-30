@@ -12,6 +12,7 @@ import {
   enrichSource,
   ITEM_CEILING_MICROUSD,
   maintainSourceEnrichment,
+  ROBOTS_DROPPED_AT,
   readSourceEnrichment,
   SOURCE_IMAGE_INSTRUCTIONS,
   SOURCE_SUMMARY_INSTRUCTIONS,
@@ -21,7 +22,6 @@ import {
   extractPage,
   FETCH_EXTRACTOR,
   fetchableUrl,
-  robotsAllows,
 } from "~/concepts/source-fetch";
 import {
   deleteSource,
@@ -170,20 +170,6 @@ describe("fetching a bookmarked page", () => {
       expect(fetchableUrl(bad)).toBeNull();
   });
 
-  it("follows the longest robots.txt rule for our agent, else for *", () => {
-    const robots =
-      "User-agent: *\nDisallow: /private\nAllow: /private/open\n\nUser-agent: GPTBot\nDisallow: /";
-    expect(robotsAllows(robots, "/private/x")).toBe(false);
-    expect(robotsAllows(robots, "/private/open/x")).toBe(true);
-    expect(robotsAllows(robots, "/blog")).toBe(true);
-    expect(robotsAllows("User-agent: ValiseBot\nDisallow: /", "/a")).toBe(
-      false,
-    );
-    expect(robotsAllows("User-agent: *\nDisallow: /*.pdf$", "/a.pdf")).toBe(
-      false,
-    );
-  });
-
   it("cuts the article out of the page chrome and reads its metadata", async () => {
     const { article: page, paywalled } = await extractPage(article());
     expect(paywalled).toBe(false);
@@ -218,7 +204,6 @@ describe("source enrichment", () => {
   it("fetches once, keeps the article, summarises, splits and records cost", async () => {
     const source = await bookmark("https://example.org/hedgerows");
     const { calls, fetcher } = site({
-      "https://example.org/robots.txt": { body: "User-agent: *\nAllow: /" },
       "https://example.org/hedgerows": { body: article(80) },
     });
     const enriched = await enrichSource(
@@ -227,10 +212,8 @@ describe("source enrichment", () => {
       source.sourceId,
       fetcher,
     );
-    expect(calls).toEqual([
-      "https://example.org/robots.txt",
-      "https://example.org/hedgerows",
-    ]);
+    // robots.txt is not asked: the page is one a person saved.
+    expect(calls).toEqual(["https://example.org/hedgerows"]);
     expect(enriched).toMatchObject({
       state: "ready",
       fetchStatus: "fetched",
@@ -287,7 +270,7 @@ describe("source enrichment", () => {
     expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
       attempted: 0,
     });
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
 
     // Edits, archive, reindex and delete keep the extra rows in step.
     const edited = await saveSource(
@@ -310,29 +293,64 @@ describe("source enrichment", () => {
     ).toBe(0);
   });
 
-  it("keeps nothing from a paywalled page or one robots.txt disallows", async () => {
+  it("keeps nothing from a paywalled page, and fetches one robots.txt disallows", async () => {
     const paid = await bookmark("https://paper.example/story");
-    const blocked = await bookmark("https://shy.example/post");
+    const shy = await bookmark("https://shy.example/post");
     const { calls, fetcher } = site({
-      "https://paper.example/robots.txt": { body: "" },
       "https://paper.example/story": { status: 402, body: "subscribe" },
       "https://shy.example/robots.txt": {
         body: "User-agent: *\nDisallow: /",
       },
+      "https://shy.example/post": { body: article(80) },
     });
     expect(
       await enrichSource(bindings, "local", paid.sourceId, fetcher),
     ).toMatchObject({ state: "skipped", fetchStatus: "paywalled" });
     expect(
-      await enrichSource(bindings, "local", blocked.sourceId, fetcher),
-    ).toMatchObject({ state: "skipped", fetchStatus: "robots_disallowed" });
-    expect(calls).not.toContain("https://shy.example/post");
+      await enrichSource(bindings, "local", shy.sourceId, fetcher),
+    ).toMatchObject({ state: "ready", fetchStatus: "fetched" });
+    expect(calls).toEqual([
+      "https://paper.example/story",
+      "https://shy.example/post",
+    ]);
     expect(await readSourceArticle(db, "local", paid.sourceId)).toBeNull();
-    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("fetches once more a source robots.txt refused, then never again", async () => {
+    const source = await bookmark("https://shy.example/essay");
+    await db
+      .prepare(
+        `INSERT INTO source_enrichments (enrichment_id, user_id, source_id, revision,
+           state, fetch_status, concepts_json, input_tokens, output_tokens, cost_microusd, created_at)
+         VALUES ('sen_robots', 'local', ?, 1, 'skipped', 'robots_disallowed', '[]', 0, 0, 0, ${ROBOTS_DROPPED_AT - 86400 * 30}),
+                ('sen_later', 'local', ?, 1, 'skipped', NULL, '[]', 0, 0, 0, ${ROBOTS_DROPPED_AT - 86400 * 20})`,
+      )
+      .bind(source.sourceId, source.sourceId)
+      .run();
+    // A later attempt before the decision does not settle it. What the
+    // by-hand backfill does: make the refused source due.
+    await db
+      .prepare("UPDATE sources SET enrichment_due_at = 0 WHERE source_id = ?")
+      .bind(source.sourceId)
+      .run();
+    const { calls, fetcher } = site({
+      "https://shy.example/essay": { body: article(80) },
+    });
+    expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+      attempted: 1,
+    });
+    expect(calls).toEqual(["https://shy.example/essay"]);
+    expect(
+      await readSourceEnrichment(db, "local", source.sourceId),
+    ).toMatchObject({ state: "ready", fetchStatus: "fetched" });
+    expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+      attempted: 0,
+    });
+    expect(calls).toHaveLength(1);
   });
 
   it("asks only for tags on short saved text, and nothing for an import receipt", async () => {
-    // An X post saved with its text as notes: robots.txt refuses the fetch.
+    // A post saved with its text as notes; its page is not an article.
     const post = await bookmark("https://x.example/ada/status/1", {
       notes: "My Saturday! Hedgerow walk, three bumblebee species before ten.",
     });
@@ -346,9 +364,7 @@ describe("source enrichment", () => {
       },
       { ...provenance, agent: "raindrop-import", client: "raindrop.io" },
     );
-    const { fetcher } = site({
-      "https://x.example/robots.txt": { body: "User-agent: *\nDisallow: /" },
-    });
+    const { fetcher } = site({});
     run.mockResolvedValue({
       response: JSON.stringify({
         tags: [
@@ -365,7 +381,7 @@ describe("source enrichment", () => {
       await enrichSource(bindings, "local", post.sourceId, fetcher),
     ).toMatchObject({
       state: "ready",
-      fetchStatus: "robots_disallowed",
+      fetchStatus: "fetch_failed",
       summary: null,
       concepts: [],
       suggestedTags: ["ecology", "Bumblebees", "walks"],
@@ -652,9 +668,7 @@ describe("source enrichment", () => {
         notes: "My Saturday!",
         assetIds: [assetId],
       });
-      const { fetcher } = site({
-        "https://x.example/robots.txt": { body: "User-agent: *\nDisallow: /" },
-      });
+      const { fetcher } = site({});
       const outcome = await enrichSource(
         bindings,
         "local",

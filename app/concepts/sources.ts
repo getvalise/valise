@@ -52,7 +52,7 @@ export const MAX_SOURCE_ASSETS = 20;
 export const MAX_AUTHORS = 20;
 
 export const SOURCE_COVERAGE =
-  "Search matches a source's title, URL, authors, notes, tags, its generated summary and key concepts, and its article text, which a client extracted at capture or Valise fetched once (robots.txt respected, paywalled pages not kept). Long articles match by passage. Linked files' contents are not indexed.";
+  "Search matches a source's title, URL, authors, notes, tags, its generated summary and key concepts, and its article text, which a client extracted at capture or Valise fetched once for the person who saved it (paywalled pages not kept; X posts read from X's embed). Long articles match by passage. Linked files' contents are not indexed.";
 
 export type SourceAsset = Pick<
   Asset,
