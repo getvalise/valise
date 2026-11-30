@@ -91,11 +91,15 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   the 3 MiB page and per-image caps, the eight-second timeouts, the
   `ValiseBot` user agent, no cookies or credentials, and keeping nothing from
   a page that declares itself paywalled. `robots_disallowed` stays a fetch
-  status for rows recorded before this date. A source whose newest attempt
-  was such a refusal is owed one more attempt, and a refusal does not count
-  as its one fetch; the attempt writes a newer row, so it is owed once. On
-  2026-11-30 production held 281 such sources. Their `enrichment_due_at` is
-  null, so the drain reaches them only when a by-hand migration makes them
+  status for rows recorded before this date. A source with such a refusal
+  is owed one attempt made after `ROBOTS_DROPPED_AT` (the decision, Unix
+  1796036893), whatever that attempt does, and a refusal does not count as
+  its one fetch. A cutoff rather than "the newest attempt was a refusal":
+  27 of the 55 refused pages without an article had a later attempt (new
+  notes or images) that did not fetch, and "has not fetched since" would
+  loop on an X post whose notes keep it from being fetched. On 2026-11-30
+  production held 281 refused sources. Their `enrichment_due_at` is null,
+  so the drain reaches them only when by-hand migration 0088 makes them
   due; until then a save that changes them does.
 
   Saving an X post bookmark again fills it. Before this, only the

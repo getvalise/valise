@@ -166,17 +166,18 @@ function stringList(json: string): string[] {
  * 0.9M rows a tick, every minute (2026-11-08).
  */
 /**
- * A source whose newest attempt was refused by robots.txt, which Valise
- * stopped asking on 2026-11-30, is owed one more: the attempt it makes then
- * is newer, so it is owed once. `IS`, not `=`: a NULL here would turn the
- * whole of WAITING NULL and stop the drain clearing sources it skips.
+ * Unix seconds of the owner's decision of 2026-11-30 to stop asking
+ * robots.txt. A source robots.txt refused before it is owed one attempt made
+ * after it, whatever that attempt does, so it is owed once and cannot loop.
  */
-const ROBOTS_REFUSED_LAST = `(SELECT r.fetch_status FROM source_enrichments r
-    WHERE r.source_id = s.source_id AND +r.user_id = s.user_id
-    ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) IS 'robots_disallowed'`;
+export const ROBOTS_DROPPED_AT = 1796036893;
+const ROBOTS_RETRY = `(EXISTS (SELECT 1 FROM source_enrichments r
+    WHERE r.source_id = s.source_id AND +r.user_id = s.user_id AND r.fetch_status = 'robots_disallowed')
+  AND NOT EXISTS (SELECT 1 FROM source_enrichments r
+    WHERE r.source_id = s.source_id AND +r.user_id = s.user_id AND r.created_at >= ${ROBOTS_DROPPED_AT}))`;
 
 const WAITING = `s.archived_at IS NULL
-  AND (${ROBOTS_REFUSED_LAST} OR NOT EXISTS (SELECT 1 FROM source_enrichments e
+  AND (${ROBOTS_RETRY} OR NOT EXISTS (SELECT 1 FROM source_enrichments e
     WHERE e.source_id = s.source_id AND +e.user_id = s.user_id
       AND (e.state != 'failed' OR e.created_at > unixepoch() - 86400)
       AND NOT (e.state = 'skipped' AND e.error_code IS NULL AND s.notes != '')

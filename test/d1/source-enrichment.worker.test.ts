@@ -12,6 +12,7 @@ import {
   enrichSource,
   ITEM_CEILING_MICROUSD,
   maintainSourceEnrichment,
+  ROBOTS_DROPPED_AT,
   readSourceEnrichment,
   SOURCE_IMAGE_INSTRUCTIONS,
   SOURCE_SUMMARY_INSTRUCTIONS,
@@ -315,17 +316,19 @@ describe("source enrichment", () => {
     expect(await readSourceArticle(db, "local", paid.sourceId)).toBeNull();
   });
 
-  it("fetches once more a source whose last attempt robots.txt refused, then never again", async () => {
+  it("fetches once more a source robots.txt refused, then never again", async () => {
     const source = await bookmark("https://shy.example/essay");
     await db
       .prepare(
         `INSERT INTO source_enrichments (enrichment_id, user_id, source_id, revision,
            state, fetch_status, concepts_json, input_tokens, output_tokens, cost_microusd, created_at)
-         VALUES ('sen_robots', 'local', ?, 1, 'skipped', 'robots_disallowed', '[]', 0, 0, 0, unixepoch() - 86400 * 30)`,
+         VALUES ('sen_robots', 'local', ?, 1, 'skipped', 'robots_disallowed', '[]', 0, 0, 0, ${ROBOTS_DROPPED_AT - 86400 * 30}),
+                ('sen_later', 'local', ?, 1, 'skipped', NULL, '[]', 0, 0, 0, ${ROBOTS_DROPPED_AT - 86400 * 20})`,
       )
-      .bind(source.sourceId)
+      .bind(source.sourceId, source.sourceId)
       .run();
-    // What the by-hand backfill does: make the refused source due.
+    // A later attempt before the decision does not settle it. What the
+    // by-hand backfill does: make the refused source due.
     await db
       .prepare("UPDATE sources SET enrichment_due_at = 0 WHERE source_id = ?")
       .bind(source.sourceId)
