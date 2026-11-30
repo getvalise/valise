@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   JEV_TIMEOUT_MS,
   JEV_URL,
+  RERANK_BODY_BYTES,
   rerankedSearch,
   rerankMode,
 } from "~/search/rerank";
@@ -224,6 +225,32 @@ describe("search with Jev", () => {
       reranked: true,
       ms: expect.any(Number),
     });
+  });
+
+  it("sends each candidate's title, snippet and at most RERANK_BODY_BYTES of body", async () => {
+    // The only match sits past the cut: the snippet carries it to Jev.
+    await callMcp("tools/call", {
+      name: "save_memory",
+      arguments: {
+        type: "fact",
+        title: "Long notes",
+        body: `${"filler words about nothing ".repeat(400)}a brass lantern at the end`,
+        tags: ["rerank-test"],
+      },
+    });
+    stubJev(async (body) => scoredByTitle(body));
+    await titles();
+    const texts = requests.flatMap((r) =>
+      Object.values(r.body.state.documents),
+    );
+    const long = texts.find((text) => text.startsWith("Long notes"));
+    expect(long).toBeDefined();
+    expect(long).toContain("[lantern]");
+    expect(new TextEncoder().encode(long).byteLength).toBeLessThan(
+      RERANK_BODY_BYTES + 400,
+    );
+    // The body itself was cut: 400 repeats would be 10,800 bytes.
+    expect(long?.split("filler words").length).toBeLessThan(100);
   });
 
   it("retries a 429 and still reranks", async () => {

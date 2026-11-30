@@ -251,15 +251,11 @@ export async function rerankedSearch(
         updated_at: p.updatedAt,
       });
     }
-    // Extracted documents can exceed the other concepts' 16 KiB projection
-    // cap. Keep provider input bounded, with the lexical matched passage first.
     const lexicalSnippets = new Map(
       fts.map((hit) => [hit.docKey, hit.snippet]),
     );
     const texts = docs.map((doc) =>
-      doc.concept === "asset" || doc.concept === "source"
-        ? `${doc.title}\n\n${lexicalSnippets.get(doc.doc_key) ?? ""}\n${capBody(doc.body, 8192)}`
-        : `${doc.title}\n\n${doc.body}`,
+      rerankText(doc, lexicalSnippets.get(doc.doc_key)),
     );
     if ((mode === "clef" || mode === "fts") && !env.AI)
       throw new RerankFailure("Clef requires Workers AI");
@@ -313,6 +309,27 @@ export async function rerankedSearch(
       rerank: outcome(fallbackReason(error)),
     };
   }
+}
+
+/**
+ * Body bytes each candidate sends the reranker, after its title and its
+ * lexical snippet, for every concept. Before 2026-11-29 only files and
+ * bookmarks were cut, at 8 KiB, and a transcript went whole: replaying a
+ * week of production queries, transcripts were 21 of 29 FTS candidates a
+ * search and 93% of the characters, 13,702 each. Jev billed 22k to 26k
+ * tokens per batch of 30 whatever the mix, so batches were filling its
+ * context rather than being read whole. The snippet goes first so the span
+ * that matched survives the cut.
+ */
+export const RERANK_BODY_BYTES = 2048;
+
+/** What the reranker reads for one candidate. */
+export function rerankText(
+  doc: { title: string; body: string },
+  snippet: string | undefined,
+): string {
+  const lead = snippet ? `${snippet}\n` : "";
+  return `${doc.title}\n\n${lead}${capBody(doc.body, RERANK_BODY_BYTES)}`;
 }
 
 /**
