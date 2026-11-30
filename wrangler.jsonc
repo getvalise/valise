@@ -24,7 +24,8 @@
     // The daily backup: which cron starts it, and how many complete snapshots
     // retention keeps. ADR-0019.
     "VALISE_BACKUP_CRON": "23 3 * * *",
-    "VALISE_BACKUP_KEEP": "30",
+    "VALISE_BACKUP_KEEP": "7",
+    "VALISE_BACKUP_WEEKLY": "4",
     // Published pages answer on their own host, a second custom domain on
     // this Worker, so a public page's reputation stays off the app's. It
     // applies only to requests for APP_ORIGIN; local dev and tests serve

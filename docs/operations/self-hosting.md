@@ -84,7 +84,8 @@ Capture, search, skills, memories and to-dos do not depend on it.
 Backups are on by default. The config binds the backups bucket as `BACKUPS`,
 declares the `<app>-backup` Workflow, and adds a daily cron at 03:MM UTC, where
 MM comes from the installation suffix. `VALISE_BACKUP_CRON` names that cron and
-`VALISE_BACKUP_KEEP` (30) how many complete snapshots retention keeps. Failure
+`VALISE_BACKUP_KEEP` (7) and `VALISE_BACKUP_WEEKLY` (4) how many daily and
+weekly complete snapshots retention keeps. Failure
 emails need `EMAIL_API_KEY` and `VALISE_ADMIN_EMAILS`; without them the
 workbench shows the backup status and nothing is sent. See
 [scheduled backups](backup-recovery.md#scheduled-backups-in-cloudflare).
