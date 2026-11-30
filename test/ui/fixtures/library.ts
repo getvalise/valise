@@ -10,7 +10,10 @@ import { expect } from "./session";
 const committed = { timeout: 15_000 };
 
 /** Switches the Library to one of its two lists through the view tabs. */
-export async function showView(page: Page, view: "Bookmarks" | "Documents") {
+export async function showView(
+  page: Page,
+  view: "Bookmarks" | "Documents" | "Pages",
+) {
   await closeAddDialog(page);
   const tab = page
     .getByRole("navigation", { name: "Library view", exact: true })

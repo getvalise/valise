@@ -3,13 +3,13 @@ import { SubNav } from "~/components/ui";
 /** The Library's sections, shared by the list, the archive and authors. */
 export function LibraryNav({
   current,
-  view = "pages",
+  view = "bookmarks",
 }: {
   current: "library" | "archived" | "authors";
   /** The tab in force; Library and Archived keep it. */
-  view?: "pages" | "documents";
+  view?: "bookmarks" | "documents" | "pages";
 }) {
-  const tab = view === "documents" ? "view=documents" : "";
+  const tab = view === "bookmarks" ? "" : `view=${view}`;
   return (
     <SubNav
       items={[

@@ -155,6 +155,7 @@ function libraryHref(
   tags: string[] = [],
   cursors: {
     filesAfter?: string;
+    pagesAfter?: string;
     sourcesAfter?: string;
     linksAfter?: string;
     attach?: string;
@@ -178,6 +179,15 @@ function libraryHref(
   return query ? `/library?${query}` : "/library";
 }
 
+/** The tab in force: Bookmarks has no `view` parameter, the others name theirs. */
+type LibraryView = "bookmarks" | "documents" | "pages";
+function libraryView(value: string | null): LibraryView {
+  return value === "documents" || value === "pages" ? value : "bookmarks";
+}
+function viewParam(view: LibraryView) {
+  return view === "bookmarks" ? undefined : view;
+}
+
 function libraryEditHref(back: string, edit: string) {
   const url = new URL(back, "https://valise.invalid");
   url.searchParams.set("edit", edit);
@@ -193,8 +203,10 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const selectedTags = params.getAll("tag").filter(Boolean).slice(0, 20);
   const query = (params.get("q") ?? "").trim().slice(0, 200);
   const sort = sourceSort(params.get("sort") ?? undefined);
+  const view = libraryView(params.get("view"));
   const cursors = {
     filesAfter: params.get("filesAfter") ?? undefined,
+    pagesAfter: params.get("pagesAfter") ?? undefined,
     sourcesAfter: params.get("sourcesAfter") ?? undefined,
     linksAfter: params.get("linksAfter") ?? undefined,
     attach: params.get("attach") ?? undefined,
@@ -203,38 +215,47 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     review: params.get("review") ?? undefined,
     q: query,
     details: params.get("details") ?? undefined,
-    view: params.get("view") === "documents" ? "documents" : undefined,
+    view: viewParam(view),
     sort: sort === "saved" ? undefined : sort,
   };
-  const [folderPage, sourcePage, linkPage, vocabulary] = await Promise.all([
-    library.folders(archived, {
-      project,
-      tags: selectedTags,
-      after: cursors.filesAfter,
-      query,
-    }),
-    sourcesStore.page(archived, {
-      project,
-      tags: selectedTags,
-      after: cursors.sourcesAfter,
-      query,
-      sort,
-      fullNotesFor:
-        sourceIdOf(
-          params.get("details") ??
-            params.get("attach") ??
-            params.get("history") ??
-            (params.get("edit") ?? "").replace(/\.[^.]+$/, ""),
-        ) ?? undefined,
-    }),
-    cursors.attach
-      ? library.assetsPage(false, {
-          durableOnly: true,
-          after: cursors.linksAfter,
-        })
-      : Promise.resolve({ items: [], next: null }),
-    actor.store.vocabulary(),
-  ]);
+  const [folderPage, htmlPage, sourcePage, linkPage, vocabulary] =
+    await Promise.all([
+      library.folders(archived, {
+        project,
+        tags: selectedTags,
+        after: cursors.filesAfter,
+        query,
+      }),
+      // ADR-0026: every HTML file, published or not, one card each.
+      library.assetsPage(archived, {
+        project,
+        tags: selectedTags,
+        after: cursors.pagesAfter,
+        query,
+        contentType: "text/html",
+      }),
+      sourcesStore.page(archived, {
+        project,
+        tags: selectedTags,
+        after: cursors.sourcesAfter,
+        query,
+        sort,
+        fullNotesFor:
+          sourceIdOf(
+            params.get("details") ??
+              params.get("attach") ??
+              params.get("history") ??
+              (params.get("edit") ?? "").replace(/\.[^.]+$/, ""),
+          ) ?? undefined,
+      }),
+      cursors.attach
+        ? library.assetsPage(false, {
+            durableOnly: true,
+            after: cursors.linksAfter,
+          })
+        : Promise.resolve({ items: [], next: null }),
+      actor.store.vocabulary(),
+    ]);
   const representatives = await library.assets(
     folderPage.items.map((folder) => folder.assetId),
   );
@@ -242,6 +263,10 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     representatives.filter((asset) => asset.assetId === folder.assetId),
   );
   const sources = sourcePage.items;
+  const htmlFiles = htmlPage.items;
+  // The cards the current tab mounts; a details link outside them opens in
+  // the fallback pane instead.
+  const mounted = view === "pages" ? htmlFiles : assets;
   const detailsSource = sourceIdOf(params.get("details") ?? "");
   const [openArticle, openEnrichment, enrichment, ratings] = await Promise.all([
     detailsSource ? sourcesStore.article(detailsSource) : null,
@@ -257,7 +282,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   // bounded page. Its owned pane must not depend on its row being mounted.
   const focusedId =
     assetIdOf(params.get("processing") ?? "") ??
-    (detailAssetId && !assets.some((asset) => asset.assetId === detailAssetId)
+    (detailAssetId && !mounted.some((asset) => asset.assetId === detailAssetId)
       ? detailAssetId
       : null);
   const processingAsset = focusedId
@@ -273,6 +298,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const processing = await library.processingFor([
     ...new Set([
       ...assets.map((asset) => asset.assetId),
+      ...htmlFiles.map((asset) => asset.assetId),
       ...(processingAsset ? [processingAsset.assetId] : []),
       ...members.map((asset) => asset.assetId),
     ]),
@@ -280,7 +306,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const origin = new URL(request.url).origin;
   const htmlIds = [
     ...new Set(
-      [...assets, ...(selectedAsset ? [selectedAsset] : [])]
+      [...assets, ...htmlFiles, ...(selectedAsset ? [selectedAsset] : [])]
         .filter((asset) => asset.contentType === "text/html")
         .map((asset) => asset.assetId),
     ),
@@ -293,7 +319,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     pages,
     editing: params.get("edit") ?? undefined,
     expanded: params.get("details"),
-    view: params.get("view") === "documents" ? "documents" : "pages",
+    view,
     adding: params.get("add"),
     openArticle,
     openEnrichment,
@@ -307,6 +333,8 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     extracted: selectedId ? await library.assetText(selectedId) : null,
     sources,
     nextFiles: folderPage.next,
+    htmlFiles,
+    nextPages: htmlPage.next,
     nextSources: sourcePage.next,
     nextLinks: linkPage.next,
     project,
@@ -402,6 +430,7 @@ export async function action({ context, request }: Route.ActionArgs) {
     params.getAll("tag"),
     {
       filesAfter: params.get("filesAfter") ?? undefined,
+      pagesAfter: params.get("pagesAfter") ?? undefined,
       sourcesAfter: params.get("sourcesAfter") ?? undefined,
       linksAfter: params.get("linksAfter") ?? undefined,
       attach: params.get("attach") ?? undefined,
@@ -411,7 +440,7 @@ export async function action({ context, request }: Route.ActionArgs) {
       q: (params.get("q") ?? "").trim().slice(0, 200),
       details: params.get("details") ?? undefined,
       // A write lands back on the tab it was made from.
-      view: params.get("view") === "documents" ? "documents" : undefined,
+      view: viewParam(libraryView(params.get("view"))),
       sort: params.get("sort") === "published" ? "published" : undefined,
     },
   );
@@ -916,6 +945,14 @@ export default function Library({ loaderData }: Route.ComponentProps) {
     >
       <div className="stack">
         <FolderContents data={loaderData} back={back} answer={answer} />
+        {focused.contentType === "text/html" && focused.state === "ready" ? (
+          <PageControl
+            action={back}
+            id={assetRef(focused.assetId)}
+            page={loaderData.pages[focused.assetId] ?? null}
+            title={focused.title}
+          />
+        ) : null}
         <ExtractedText asset={focused} extracted={loaderData.extracted} />
         <AssetProcessing
           assetId={focused.assetId}
@@ -941,9 +978,12 @@ export default function Library({ loaderData }: Route.ComponentProps) {
       </div>
     </Modal>
   ) : null;
+  const view = loaderData.view;
   const paneInCard =
     !!focused &&
-    assets.some((asset) => asset.assetId === focused.assetId) &&
+    (view === "pages" ? loaderData.htmlFiles : assets).some(
+      (asset) => asset.assetId === focused.assetId,
+    ) &&
     !importBackup(focused);
   const card = (asset: Asset) => (
     <AssetCard
@@ -954,7 +994,7 @@ export default function Library({ loaderData }: Route.ComponentProps) {
         (folder) => folder.assetId === asset.assetId,
       )}
       selectedFolder={loaderData.openFolder?.folderId}
-      selectable={!archived}
+      selectable={!archived && view === "documents"}
       ticked={ticked.has(asset.assetId)}
       onTick={(on) => {
         const next = new Set(ticked);
@@ -992,13 +1032,10 @@ export default function Library({ loaderData }: Route.ComponentProps) {
   };
   const keep = {
     archived: archived ? "1" : undefined,
-    view: loaderData.view === "documents" ? "documents" : undefined,
+    view: viewParam(view),
   };
-  const viewHref = (view: "pages" | "documents") =>
-    listHref("/library", filters, {
-      ...keep,
-      view: view === "documents" ? "documents" : undefined,
-    });
+  const viewHref = (tab: LibraryView) =>
+    listHref("/library", filters, { ...keep, view: viewParam(tab) });
   const addHref = (what: "bookmark" | "upload" | null) => {
     const next = new URLSearchParams(params);
     next.delete("add");
@@ -1018,15 +1055,13 @@ export default function Library({ loaderData }: Route.ComponentProps) {
           !answer.attachTo &&
           !params.has("folderUpload"),
       ));
-  const showDocuments = loaderData.view === "documents";
+  const showDocuments = view === "documents";
+  const showPages = view === "pages";
   return (
     <ApplicationShell
-      lede="Your saved pages, highlights and documents. Open an item's details to read and organize it."
+      lede="Your bookmarks, documents and pages. Open an item's details to read and organize it."
       sections={
-        <LibraryNav
-          current={archived ? "archived" : "library"}
-          view={loaderData.view === "documents" ? "documents" : "pages"}
-        />
+        <LibraryNav current={archived ? "archived" : "library"} view={view} />
       }
       title="Library"
     >
@@ -1058,29 +1093,31 @@ export default function Library({ loaderData }: Route.ComponentProps) {
             {(
               [
                 [
-                  "pages",
+                  "bookmarks",
                   `Bookmarks (${sources.length}${loaderData.nextSources ? "+" : ""})`,
                 ],
                 [
                   "documents",
                   `Documents (${assets.length}${loaderData.nextFiles ? "+" : ""})`,
                 ],
+                [
+                  "pages",
+                  `Pages (${loaderData.htmlFiles.length}${loaderData.nextPages ? "+" : ""})`,
+                ],
               ] as const
-            ).map(([view, label]) => (
+            ).map(([tab, label]) => (
               <Link
-                aria-current={
-                  (view === "documents") === showDocuments ? "page" : undefined
-                }
+                aria-current={tab === view ? "page" : undefined}
                 className="inline-flex h-full items-center rounded-md px-3 text-sm font-medium text-muted-foreground no-underline aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm"
-                key={view}
+                key={tab}
                 preventScrollReset
-                to={viewHref(view)}
+                to={viewHref(tab)}
               >
                 {label}
               </Link>
             ))}
           </nav>
-          {showDocuments ? null : (
+          {view !== "bookmarks" ? null : (
             <SortMenu
               label="Sort bookmarks"
               options={SOURCE_SORTS.map(([value, label]) => ({
@@ -1265,7 +1302,31 @@ export default function Library({ loaderData }: Route.ComponentProps) {
         </div>
       </Modal>
 
-      {showDocuments ? null : (
+      {showPages ? (
+        <section aria-label="Pages">
+          <ul className="card-list library-grid">
+            {archived ? null : (
+              <AddRow label="Upload an HTML file" to={addHref("upload")} />
+            )}
+            {loaderData.htmlFiles.map(card)}
+          </ul>
+          {loaderData.htmlFiles.length === 0 ? (
+            <Empty>
+              {archived
+                ? "No archived HTML files in this view."
+                : "No HTML files in this view. Upload one, then publish it as a page from its details."}
+            </Empty>
+          ) : null}
+          <LibraryPaging
+            back={back}
+            param="pagesAfter"
+            next={loaderData.nextPages}
+            label="HTML files"
+          />
+        </section>
+      ) : null}
+
+      {view !== "bookmarks" ? null : (
         <section aria-label="Saved pages">
           {sources.length === 0 ? (
             <>
@@ -1356,7 +1417,7 @@ function LibraryPaging({
   label,
 }: {
   back: string;
-  param: "filesAfter" | "sourcesAfter" | "linksAfter";
+  param: "filesAfter" | "pagesAfter" | "sourcesAfter" | "linksAfter";
   next: string | null;
   label: string;
 }) {
@@ -1967,6 +2028,17 @@ function AssetCard({
               </>
             ) : null}
           </p>
+          {page ? (
+            <a
+              className="library-page-open"
+              href={page.url}
+              rel="noopener"
+              target="_blank"
+            >
+              Open page
+              <span className="sr-only"> {asset.title}</span>
+            </a>
+          ) : null}
         </div>
       </div>
       {/* The row reads the same with its details open in the pane, so

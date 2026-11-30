@@ -9,6 +9,8 @@ export type LibraryPageOptions = {
   tags?: readonly string[];
   durableOnly?: boolean;
   query?: string;
+  /** Assets only: one exact stored type, such as text/html. */
+  contentType?: string;
 };
 export type LibraryPage<T> = { items: T[]; next: string | null };
 
@@ -83,6 +85,10 @@ export function libraryPageWhere(
     values.push(tag);
   }
   if (options.durableOnly) clauses.push(`${alias}.expires_at IS NULL`);
+  if (options.contentType && id === "asset_id") {
+    clauses.push(`${alias}.content_type = ?`);
+    values.push(options.contentType);
+  }
   const after = libraryBoundary(options.after);
   if (after) {
     clauses.push(`(${key} < ? OR (${key} = ? AND ${alias}.${id} < ?))`);
