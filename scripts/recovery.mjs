@@ -15,8 +15,10 @@ export {
   checkTables,
   insert,
   literal,
+  liveTables,
   OMITTED,
   quote,
+  RETIRED,
   TABLES,
 } from "./recovery-policy.mjs";
 
@@ -120,40 +122,6 @@ export function restoredRow(table, row) {
       result.finished_at = null;
     }
   }
-  if (table === "memory_review_settings") {
-    // A restored preference is not consent to transmit private text or incur
-    // inference charges in a different installation, even if keys are configured.
-    result.enabled = 0;
-    result.overnight = 0;
-    // Applying results without asking is part of the same consent (ADR-0012, 2026-11-04).
-    if ("auto_apply" in result) result.auto_apply = 0;
-    result.lock_token = null;
-    result.lock_until = 0;
-    result.next_run_at = 0;
-  }
-  if (table === "memory_review_ranking") {
-    if (
-      !Number.isSafeInteger(result.revision) ||
-      result.revision < 0 ||
-      result.revision >= Number.MAX_SAFE_INTEGER - 1
-    )
-      throw new Error("Invalid ranking permission revision");
-    result.enabled = 0;
-    result.revision++;
-    result.manual_model = null;
-  }
-  if (table === "memory_review_groups" && result.state === "running") {
-    // Retain sources, coverage, attempt count and reserved cost. There is no
-    // provider request to resume; any remaining retry needs fresh user opt-in.
-    result.state = "failed";
-    result.retry_at = 0;
-    result.error = [
-      result.error,
-      "Interrupted review; restored without an in-flight provider request. Enable reviews explicitly before retrying.",
-    ]
-      .filter(Boolean)
-      .join("; ");
-  }
   if (table === "todo_relation_fences") {
     // Preserve the owner but never replay a captured graph-operation token.
     // Deterministic transformation makes the backup's dry run and restore agree;
@@ -210,9 +178,7 @@ export function beforeTableRestore(table) {
   // containers/membership before restoring these two authoritative tables.
   if (table === "asset_folders")
     return ["DELETE FROM asset_folder_files;", "DELETE FROM asset_folders;"];
-  return table === "memory_review_pending"
-    ? ["DELETE FROM memory_review_pending;"]
-    : [];
+  return [];
 }
 
 /** node:sqlite decodes TEXT only up to an embedded NUL. Read text as bytes

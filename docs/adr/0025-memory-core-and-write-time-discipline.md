@@ -473,8 +473,26 @@ adds `memory_subjects.deleted_at`, which Subjects use. The
 The proposals and the rollups' provenance stay in every backup snapshot
 taken before step two. The recovery policy lists the dropped tables as
 retired, so the new code still verifies and restores those snapshots and
-skips the retired rows. Snapshots are kept for 30 days, so step two also
+skips the retired rows. Snapshots are kept for about five weeks (7 daily
+and 4 weekly, ADR-0019), so step two also
 ships a read-only export the owner runs before migrating.
+
+Step two as built:
+
+- Migration 0082 drops the six review triggers by name, then the twelve
+  tables, events and sources before the groups they reference.
+- `scripts/recovery-policy.mjs` gains `RETIRED`:
+  - `checkTables` accepts the retired names
+  - `scripts/backup.mjs` compares a snapshot's table list without them
+  - restore iterates the live tables only
+
+  The restore special cases for the review tables are gone.
+- `scripts/export-retired-review.mjs` is the owner's read-only export. It
+  goes through `prod-read.mjs` and returned all twelve tables (about 4.5 MB)
+  against production on 2026-11-30. It waits 1 s between its 13 statements
+  and stops without writing if a table holds over 5,000 rows.
+- The owner's order is export, migrate, merge, in
+  `docs/operations/memory-inbox.md`.
 
 ## Amendment, 2026-11-30: unused memories rank down rather than leave search
 

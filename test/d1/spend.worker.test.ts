@@ -83,8 +83,6 @@ afterEach(async () => {
     "mcp_calls",
     "source_enrichments",
     "asset_processing_outputs",
-    "memory_review_budgets",
-    "memory_review_ranking_budgets",
     "search_docs",
     "memory_revisions",
     "memories",
@@ -132,42 +130,42 @@ describe("spend_daily writes", () => {
   });
 
   it("records a guarded row only when the statement before it changed one", async () => {
+    // Any ledger write will do as the statement before; the review's budget
+    // table that was used here was dropped with it (ADR-0025).
     const guarded = () =>
       spendStatement(
         db,
         "local",
-        "memory_review",
+        "embedding",
         { units: 1, microusd: 40 },
         { afterWrite: true },
       );
+    const ledger = (tail: string) =>
+      db.prepare(
+        `INSERT INTO embedding_usage_daily(user_id, day, kind, calls, input_bytes) ${tail}`,
+      );
     // An INSERT … SELECT that selects nothing, and an upsert whose WHERE refuses.
     await db.batch([
-      db.prepare(
-        "INSERT INTO memory_review_budgets(user_id, day, calls, reserved_microusd) SELECT 'local', 1, 1, 40 WHERE 0",
-      ),
+      ledger("SELECT 'local', '2026-01-01', 'memory', 1, 40 WHERE 0"),
       guarded(),
     ]);
     expect(await spendRows("local")).toEqual([]);
-    await db
-      .prepare(
-        "INSERT INTO memory_review_budgets(user_id, day, calls, reserved_microusd) VALUES ('local', 1, 1, 40)",
-      )
-      .run();
+    await ledger("VALUES ('local', '2026-01-01', 'memory', 1, 40)").run();
     await db.batch([
-      db.prepare(
-        "INSERT INTO memory_review_budgets(user_id, day, calls, reserved_microusd) VALUES ('local', 1, 1, 40) ON CONFLICT(user_id, day) DO UPDATE SET calls = calls + 1 WHERE 0",
+      ledger(
+        "VALUES ('local', '2026-01-01', 'memory', 1, 40) ON CONFLICT(user_id, day, kind) DO UPDATE SET calls = calls + 1 WHERE 0",
       ),
       guarded(),
     ]);
     expect(await spendRows("local")).toEqual([]);
     await db.batch([
-      db.prepare(
-        "INSERT INTO memory_review_budgets(user_id, day, calls, reserved_microusd) VALUES ('local', 1, 1, 40) ON CONFLICT(user_id, day) DO UPDATE SET calls = calls + 1",
+      ledger(
+        "VALUES ('local', '2026-01-01', 'memory', 1, 40) ON CONFLICT(user_id, day, kind) DO UPDATE SET calls = calls + 1",
       ),
       guarded(),
     ]);
     expect(await spendRows("local")).toMatchObject([
-      { category: "memory_review", calls: 1, microusd: 40 },
+      { category: "embedding", calls: 1, microusd: 40 },
     ]);
   });
 
@@ -491,6 +489,17 @@ describe("the spend view", () => {
 
 describe("the backfill", () => {
   it("fills spend_daily from the ledgers that existed before it", async () => {
+    // Migration 0066 read the nightly review's two budget tables, which 0082
+    // dropped (ADR-0025). They are recreated as they were for this replay.
+    await db.batch([
+      db.prepare(`CREATE TABLE IF NOT EXISTS memory_review_budgets (
+        user_id TEXT NOT NULL, day INTEGER NOT NULL, calls INTEGER NOT NULL,
+        reserved_microusd INTEGER NOT NULL, PRIMARY KEY(user_id, day))`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS memory_review_ranking_budgets (
+        user_id text NOT NULL, day integer NOT NULL, requests integer NOT NULL,
+        reserved_microusd integer NOT NULL, last_error text,
+        PRIMARY KEY(user_id, day))`),
+    ]);
     await user("usr_a", "a@example.org");
     const at = Math.floor(Date.parse(`${dayBefore(2)}T12:00:00Z`) / 1000);
     const epochDay = Math.floor(at / 86400);

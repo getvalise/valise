@@ -27,9 +27,11 @@ import {
   digest,
   insert,
   literal,
+  liveTables,
   migrations,
   openDump,
   originals,
+  RETIRED,
   recoverySql,
   restoredRow,
   TABLES,
@@ -219,179 +221,6 @@ async function fixture({ embeddedNul = false } = {}) {
     ]),
   );
   processingFixture(db);
-  // Review history and coverage are not credentials. Seed human decisions,
-  // original model drafts, an edited pending draft, and interrupted inference.
-  const reviewSources = JSON.stringify(
-    [
-      {
-        id: "mem_a",
-        revision: 2,
-        type: "reference",
-        title: "Sandpiper owner",
-        body: "unchanged head",
-      },
-      {
-        id: "mem_b",
-        revision: 1,
-        type: "project",
-        title: "Sandpiper linked",
-        body: "a second note",
-      },
-    ].map((claim) => {
-      const source = {
-        ...claim,
-        tags: "[]",
-        project: null,
-        agent: "drill",
-        client: "console",
-        session: null,
-        sessionName: null,
-        links: [
-          ["lnk_a", "mem_a", "mem_b", "related", "person", 1, null, null],
-        ],
-      };
-      const stamp = JSON.stringify(source);
-      return { source, stamp, fingerprint: digest(stamp) };
-    }),
-  );
-  for (const user of ["local", "member"])
-    db.exec(
-      insert("memory_review_settings", {
-        user_id: user,
-        enabled: 1,
-        overnight: 1,
-        auto_apply: 1,
-        model:
-          user === "local"
-            ? "anthropic/claude-haiku-5.5"
-            : "@cf/meta/llama-3.2-3b-instruct",
-        daily_calls: user === "local" ? 4 : 8,
-        daily_microusd: user === "local" ? 40000 : 100000,
-        next_run_at: 9999999999,
-        lock_token: `old-review-lock-${user}`,
-        lock_until: 9999999999,
-      }),
-    );
-  for (const user of ["local", "member"]) {
-    db.exec(
-      insert("memory_review_ranking", {
-        user_id: user,
-        enabled: 1,
-        revision: 7,
-        destination: "hybrid-bge-m3-jev-1.14.0-review1",
-        daily_requests: 8,
-        daily_microusd: 20000,
-        manual_model: "anthropic/claude-haiku-5.5",
-      }),
-    );
-    db.exec(
-      insert("memory_review_ranking_budgets", {
-        user_id: user,
-        day: 20600,
-        requests: 3,
-        reserved_microusd: 789,
-        last_error: "ranking-provider-failed",
-      }),
-    );
-  }
-  for (const state of [
-    "dismissed",
-    "noop",
-    "proposal",
-    "accepted",
-    "running",
-    "failed",
-  ])
-    db.exec(
-      insert("memory_review_groups", {
-        group_id: `mrg_${state}`,
-        user_id: "local",
-        fingerprint: digest(`group-${state}-source-revisions`),
-        model:
-          state === "running"
-            ? "anthropic/claude-haiku-5.5"
-            : "google/gemini-2.5-flash-lite",
-        prompt_version: "memory-review-1",
-        sources_json: reviewSources,
-        proposal_json:
-          state === "running" || state === "failed"
-            ? null
-            : JSON.stringify({
-                kind: state === "noop" ? "noop" : "summary",
-                title: "Synthetic review draft",
-                body: "Original model synthesis with attribution.",
-                why: "Synthetic compatible claims, not a confidence score.",
-                evidence: [
-                  { id: "mem_a", quote: "unchanged head" },
-                  { id: "mem_b", quote: "a second note" },
-                ],
-              }),
-        draft_title: "Synthetic human-reviewed draft",
-        draft_body: "Human-edited synthesis; retain source qualifications.",
-        state,
-        attempts: state === "failed" ? 2 : 1,
-        retry_at: state === "running" || state === "failed" ? 9999999999 : 0,
-        result_memory_id: state === "accepted" ? "mem_a" : null,
-        error:
-          state === "running" || state === "failed"
-            ? "Prior synthetic provider refusal"
-            : null,
-        created_at: 5,
-        updated_at: 6,
-      }),
-    );
-  for (const [kind, state, value] of [
-    ["dismiss", "dismissed", "Human said no"],
-    [
-      "edit-body",
-      "proposal",
-      "Human-edited synthesis; retain source qualifications.",
-    ],
-    ["accept", "accepted", '{"result":"mem_a","supersede":false}'],
-  ])
-    db.exec(
-      insert("memory_review_events", {
-        event_id: `mre_${state}`,
-        group_id: `mrg_${state}`,
-        user_id: "local",
-        kind,
-        value,
-        created_at: 6,
-      }),
-    );
-  db.exec(
-    insert("memory_review_budgets", {
-      user_id: "local",
-      day: 1,
-      calls: 4,
-      reserved_microusd: 7777,
-    }),
-  );
-  db.exec(
-    insert("memory_review_budgets", {
-      user_id: "member",
-      day: 1,
-      calls: 1,
-      reserved_microusd: 2222,
-    }),
-  );
-  // mem_a has already been covered. Restore must not recreate the initial
-  // all-memory queue through the new destination's memory/link triggers.
-  db.exec("DELETE FROM memory_review_pending;");
-  db.exec(
-    insert("memory_review_pending", {
-      memory_id: "mem_b",
-      user_id: "local",
-      enqueued_at: 71,
-    }),
-  );
-  db.exec(
-    insert("memory_review_pending", {
-      memory_id: "mem_foreign",
-      user_id: "member",
-      enqueued_at: 73,
-    }),
-  );
   return { db, schema };
 }
 
@@ -669,7 +498,47 @@ async function assertRestoredTodoGraph(
   }
 }
 
-test("fresh schema restore retains authoritative rows and review decisions without credentials, leases or inference consent", async (t) => {
+test("a snapshot from before the review tables were dropped still verifies and restores the rest", async () => {
+  // ADR-0025, amendment of 2026-11-30: migration 0082 dropped the nightly
+  // review's twelve tables. Snapshots taken before it list them and hold
+  // their rows; the policy treats them as retired, never restored.
+  assert.deepEqual(liveTables([...TABLES, ...RETIRED]), TABLES);
+  assert.doesNotThrow(() => checkTables([...TABLES, ...RETIRED]));
+  assert.throws(
+    () => checkTables([...TABLES, "memory_review_unknown"]),
+    /Unclassified/,
+  );
+  const { db, schema } = await fixture();
+  db.exec(`CREATE TABLE memory_review_groups (
+    group_id text PRIMARY KEY NOT NULL, user_id text NOT NULL, state text NOT NULL);
+    INSERT INTO memory_review_groups VALUES ('mrg_proposal', 'local', 'proposal');
+    CREATE TABLE memory_lessons (memory_id text PRIMARY KEY NOT NULL, lesson text);
+    INSERT INTO memory_lessons VALUES ('mem_a', 'a lesson line');`);
+  const fresh = openDump(schema.map((m) => m.sql).join("\n"));
+  try {
+    checkTables(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+        .all()
+        .map((r) => r.name),
+    );
+    fresh.exec(await recoverySql(db, schema));
+    for (const table of ["memory_review_groups", "memory_lessons"])
+      assert.equal(
+        fresh
+          .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = ?")
+          .get(table).n,
+        0,
+        `${table} is not recreated by a restore`,
+      );
+    assert.ok(fresh.prepare("SELECT COUNT(*) AS n FROM memories").get().n > 0);
+  } finally {
+    db.close();
+    fresh.close();
+  }
+});
+
+test("fresh schema restore retains authoritative rows without credentials or leases", async (t) => {
   const network = t.mock.method(globalThis, "fetch", async () => {
     throw new Error(
       "Recovery must not invoke inference or transmit restored evidence",
@@ -753,164 +622,12 @@ test("fresh schema restore retains authoritative rows and review decisions witho
     assert.deepEqual(fresh.prepare("PRAGMA foreign_key_check").all(), []);
     assert.deepEqual(originals(fresh), originals(db));
     assertProcessingRecovery(fresh);
-    for (const user of ["local", "member"]) {
-      const settings = fresh
-        .prepare("SELECT * FROM memory_review_settings WHERE user_id=?")
-        .get(user);
-      const previous = db
-        .prepare("SELECT * FROM memory_review_settings WHERE user_id=?")
-        .get(user);
-      assert.equal(
-        settings.enabled,
-        0,
-        "restored evidence needs new transmission consent",
-      );
-      assert.equal(
-        settings.overnight,
-        0,
-        "nightly charges need a separate fresh opt-in",
-      );
-      assert.equal(
-        settings.auto_apply,
-        0,
-        "applying without asking needs the same fresh opt-in",
-      );
-      assert.equal(settings.lock_token, null);
-      assert.equal(settings.lock_until, 0);
-      assert.equal(settings.next_run_at, 0);
-      assert.equal(settings.model, previous.model);
-      assert.equal(settings.daily_calls, previous.daily_calls);
-      assert.equal(settings.daily_microusd, previous.daily_microusd);
-      const ranking = fresh
-        .prepare("SELECT * FROM memory_review_ranking WHERE user_id=?")
-        .get(user);
-      const priorRanking = db
-        .prepare("SELECT * FROM memory_review_ranking WHERE user_id=?")
-        .get(user);
-      assert.equal(
-        ranking.enabled,
-        0,
-        "restored ranking needs independent fresh consent",
-      );
-      assert.equal(
-        ranking.revision,
-        priorRanking.revision + 1,
-        "stale pre-backup forms cannot re-enable ranking",
-      );
-      assert.equal(ranking.manual_model, null);
-      assert.equal(ranking.destination, priorRanking.destination);
-      assert.equal(priorRanking.enabled, 1);
-      assert.deepEqual(
-        fresh
-          .prepare(
-            "SELECT * FROM memory_review_ranking_budgets WHERE user_id=?",
-          )
-          .all(user),
-        db
-          .prepare(
-            "SELECT * FROM memory_review_ranking_budgets WHERE user_id=?",
-          )
-          .all(user),
-        "ranking reservations are never refunded by restore",
-      );
-      assert.equal(
-        previous.enabled,
-        1,
-        "capture/recovery must not mutate source consent",
-      );
-    }
-    assert.equal(
-      fresh
-        .prepare(
-          "SELECT model FROM memory_review_settings WHERE user_id='local'",
-        )
-        .get().model,
-      "anthropic/claude-haiku-5.5",
-    );
-    assert.equal(
-      fresh
-        .prepare(
-          "SELECT model FROM memory_review_settings WHERE user_id='member'",
-        )
-        .get().model,
-      "@cf/meta/llama-3.2-3b-instruct",
-    );
-    assert.deepEqual(
-      orderedRows(fresh.prepare("SELECT * FROM memory_review_sources").all()),
-      orderedRows(db.prepare("SELECT * FROM memory_review_sources").all()),
-      "derived source history is rebuilt from restored snapshots",
-    );
-    assert.ok(
-      fresh.prepare("SELECT COUNT(*) AS n FROM memory_review_sources").get().n >
-        0,
-    );
     for (const table of ["memory_subjects", "memory_subject_members"])
       assert.deepEqual(
         fresh.prepare(`SELECT * FROM ${table} ORDER BY 1`).all(),
         db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all(),
         `${table} identity, tenant and membership survive restore`,
       );
-    for (const state of ["dismissed", "noop", "proposal", "accepted", "failed"])
-      assert.deepEqual(
-        fresh
-          .prepare("SELECT * FROM memory_review_groups WHERE group_id=?")
-          .get(`mrg_${state}`),
-        db
-          .prepare("SELECT * FROM memory_review_groups WHERE group_id=?")
-          .get(`mrg_${state}`),
-        `${state} decision, model draft, fingerprint and evidence survive unchanged`,
-      );
-    const interrupted = fresh
-      .prepare(
-        "SELECT * FROM memory_review_groups WHERE group_id='mrg_running'",
-      )
-      .get();
-    assert.equal(interrupted.state, "failed");
-    assert.equal(interrupted.model, "anthropic/claude-haiku-5.5");
-    assert.equal(
-      interrupted.attempts,
-      1,
-      "a spent attempt is not refunded or silently retried",
-    );
-    assert.equal(interrupted.retry_at, 0);
-    assert.match(
-      interrupted.error,
-      /Prior synthetic provider refusal; Interrupted review/,
-    );
-    assert.match(interrupted.error, /Enable reviews explicitly/);
-    assert.equal(
-      db
-        .prepare(
-          "SELECT state FROM memory_review_groups WHERE group_id='mrg_running'",
-        )
-        .get().state,
-      "running",
-    );
-    assert.deepEqual(
-      fresh
-        .prepare(
-          "SELECT memory_id,user_id,enqueued_at FROM memory_review_pending ORDER BY memory_id",
-        )
-        .all(),
-      db
-        .prepare(
-          "SELECT memory_id,user_id,enqueued_at FROM memory_review_pending ORDER BY memory_id",
-        )
-        .all(),
-      "restore retains exact bounded review progress, not a corpus requeue",
-    );
-    assert.equal(
-      fresh.prepare("SELECT COUNT(*) AS n FROM memory_review_events").get().n,
-      3,
-    );
-    assert.equal(
-      fresh
-        .prepare(
-          "SELECT reserved_microusd FROM memory_review_budgets WHERE user_id='local'",
-        )
-        .get().reserved_microusd,
-      7777,
-    );
     for (const text of ["quote ' unicode 袋\nsecond line", "NUL\0byte"])
       assert.equal(
         fresh.prepare(`SELECT hex(${literal(text)}) AS value`).get().value,
@@ -1605,7 +1322,7 @@ test("Wrangler fresh-install drill: D1 export + original R2 bytes → new D1/R2,
       /fresh config-relative/,
     );
     console.log(
-      `Recovery drill: ${TABLES.length} classified recovery tables, two tenants, parent/dependency graph + retained manual blocker + invalidated operation tokens, historical bundle + asset originals + unregistered attachment, immutable processing history, accepted/dismissed decisions, spent admissions, review decisions/coverage/progress with opt-ins reset, checksums, tenant FTS and provider-free fresh vector enqueue verified; no remote resources used.`,
+      `Recovery drill: ${TABLES.length} classified recovery tables, two tenants, parent/dependency graph + retained manual blocker + invalidated operation tokens, historical bundle + asset originals + unregistered attachment, immutable processing history, accepted/dismissed decisions, spent admissions, checksums, tenant FTS and provider-free fresh vector enqueue verified; no remote resources used.`,
     );
   } finally {
     await runtime.close();
