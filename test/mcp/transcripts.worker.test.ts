@@ -15,7 +15,6 @@ const PEPPER = "local-test-token-pepper";
 afterEach(async () => {
   for (const table of [
     "search_docs",
-    "transcript_turns",
     "transcripts",
     "mcp_calls",
     "bearer_token_grants",

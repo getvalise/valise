@@ -59,7 +59,6 @@ export const TABLES = [
   // Kept at write time from the turns; restored, not recomputed, because
   // a session's turns are read from R2 (ADR-0022, amendment of 2026-11-29).
   "transcript_mentions",
-  "transcript_turns",
   // Drift hygiene: the undo log and the owner's answers. A merge before its items.
   "drift_merges",
   "drift_merge_items",
@@ -125,6 +124,8 @@ export const OMITTED = [
  * The nightly memory review's twelve tables went in migration 0082
  * (ADR-0025, amendment of 2026-11-30); their rows stay in those snapshots
  * and in the owner's export (scripts/export-retired-review.mjs).
+ * `transcript_turns` went in migration 0084: every session's turns are its
+ * R2 log, copied beside the snapshot (ADR-0022, amendment of 2026-11-30).
  */
 export const RETIRED = [
   "memory_review_settings",
@@ -139,6 +140,7 @@ export const RETIRED = [
   "memory_lessons",
   "memory_reflections",
   "memory_principles",
+  "transcript_turns",
 ];
 
 /** A snapshot's table list, as the current policy reads it. */

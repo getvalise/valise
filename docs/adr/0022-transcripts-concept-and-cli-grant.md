@@ -364,8 +364,10 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   0. Claude Code keeps sessions on the machine for 30 days.
   Every reader now takes turns from the log alone. `transcript_turns` is no
   longer written or read, and `transcript_move` is gone, its backlog empty.
-  Dropping the table is the second step, the owner's
-  `npm run db:migrate:prod`.
+  Migration 0084, `-- valise:by-hand`, drops `transcript_turns` and the
+  `transcripts_unmoved` index; the owner runs it once every log has its
+  first copy in the backups bucket. Recovery lists the table as `RETIRED`, so
+  a snapshot taken before 0084 still verifies and restores everything else.
 
 ## Console interaction contract
 

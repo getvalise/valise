@@ -20,12 +20,7 @@ const AGENT = "otel-test";
 const SPAN_HOUR = 1_794_132_000_000;
 
 afterEach(async () => {
-  for (const table of [
-    "mcp_calls",
-    "search_docs",
-    "transcript_turns",
-    "transcripts",
-  ])
+  for (const table of ["mcp_calls", "search_docs", "transcripts"])
     await env.DB.prepare(`DELETE FROM ${table}`).run();
   const listed = await env.BUNDLES.list();
   if (listed.objects.length)
