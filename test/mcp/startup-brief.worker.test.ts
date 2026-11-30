@@ -4,6 +4,7 @@ import { readProjectBrief, renderStartupBrief } from "~/concepts/startup-brief";
 import { mintBearerToken } from "~/concepts/tokens";
 import { getBriefOutput, listTodosOutput } from "~/mcp/contracts";
 import { callMcp } from "./fixture-worker";
+import { settleCoordinator } from "./settle-coordinator";
 
 const db = env.DB;
 const NOW = 1792785600;
@@ -497,7 +498,7 @@ describe("bounded orientation shared by MCP and hooks", () => {
       },
       "first-agent",
     );
-    await runDurableObjectAlarm(env.TODO_COORDINATOR.getByName("todos:local"));
+    await settleCoordinator(env.TODO_COORDINATOR.getByName("todos:local"));
     const brief = getBriefOutput.parse(
       await tool("get_brief", { project: "valise" }),
     );

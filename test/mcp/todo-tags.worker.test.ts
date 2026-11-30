@@ -4,6 +4,7 @@ import { editTodoTags } from "~/concepts/todo-tags";
 import { patchTodoContent } from "~/concepts/todos";
 import { capBody, projectTodo } from "~/search/project";
 import { callMcp } from "./fixture-worker";
+import { settleCoordinator } from "./settle-coordinator";
 
 const db = env.DB;
 
@@ -75,7 +76,7 @@ describe("MCP to-do tag edits", () => {
       "local",
       "worker",
     );
-    await runDurableObjectAlarm(env.TODO_COORDINATOR.getByName("todos:local"));
+    await settleCoordinator(env.TODO_COORDINATOR.getByName("todos:local"));
     await tool("comment_todo", { id, body: "Remember the zirconium path." });
     const before = await row(id);
     const saved = await tool("edit_todo_tags", {
@@ -180,7 +181,7 @@ describe("MCP to-do tag edits", () => {
       token: claimed.structuredContent?.token,
       blocked_on: "Owner approval",
     });
-    await runDurableObjectAlarm(env.TODO_COORDINATOR.getByName("todos:local"));
+    await settleCoordinator(env.TODO_COORDINATOR.getByName("todos:local"));
     const before = await row(parent);
     await tool("edit_todo_tags", { id: parent, add_tags: ["priority:1"] });
     expect(await row(parent)).toMatchObject({
@@ -195,7 +196,7 @@ describe("MCP to-do tag edits", () => {
       token: lease.structuredContent?.token,
       summary: "Done",
     });
-    await runDurableObjectAlarm(env.TODO_COORDINATOR.getByName("todos:local"));
+    await settleCoordinator(env.TODO_COORDINATOR.getByName("todos:local"));
     const done = await row(parent);
     await tool("edit_todo_tags", { id: parent, remove_tags: ["library"] });
     expect(await row(parent)).toMatchObject({

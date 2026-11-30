@@ -1,11 +1,8 @@
-import {
-  env,
-  runDurableObjectAlarm,
-  runInDurableObject,
-} from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { readTodoRelations } from "~/concepts/todo-relations";
 import { getTodo, listReady } from "~/concepts/todos";
+import { settleCoordinator } from "./settle-coordinator";
 
 it("adopts a fresh recovery snapshot without replaying its old lease and keeps tenant fences independent", async () => {
   const owner = `recovery_${crypto.randomUUID()}`;
@@ -53,7 +50,7 @@ it("adopts a fresh recovery snapshot without replaying its old lease and keeps t
       ok: true,
       token: 2,
     });
-    await runDurableObjectAlarm(ownerStub);
+    await settleCoordinator(ownerStub);
     expect(
       await env.DB.prepare(
         "SELECT user_id,state,fencing_token,lease_holder FROM todos WHERE todo_id=?",
@@ -163,7 +160,7 @@ it("adopts a restored parent/dependency graph in fresh coordinators without eras
         "child finished after recovery",
       ),
     ).toMatchObject({ ok: true });
-    await runDurableObjectAlarm(ownerStub);
+    await settleCoordinator(ownerStub);
     expect((await getTodo(env.DB, owner, blocked))?.blockedOn).toBe(
       "Owner approval remains outstanding",
     );

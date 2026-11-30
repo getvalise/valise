@@ -5,6 +5,7 @@ import {
 } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { callMcp } from "./fixture-worker";
+import { settleCoordinator } from "./settle-coordinator";
 
 // The lease holder is the agent plus its session when the claim recorded one.
 // ADR-0002, amendment of 2026-11-24.
@@ -47,7 +48,7 @@ describe("who holds a lease", () => {
     expect(await fetchedToken(id, stranger)).toBeUndefined();
 
     // Everyone still sees who holds it.
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     expect(await metadata(id, sibling)).toMatchObject({
       state: "claimed",
       lease_holder: "claude-code",
@@ -92,6 +93,43 @@ describe("who holds a lease", () => {
   });
 });
 
+describe("an alarm that fires before the test runs it", () => {
+  // todo:tdo_d68740d7. A claim queues a D1 mirror and sets the coordinator's
+  // alarm about a second out, and in this pool that alarm fires on its own.
+  // A test that reaches runDurableObjectAlarm while it is still running finds
+  // nothing scheduled, gets false at once, and can read D1 before the mirror
+  // lands: the "pending instead of claimed" of the Workers Build for #38.
+  // settleCoordinator waits for the mirror however the alarm ran.
+  it("fires on its own a second after a claim, and settleCoordinator still sees its mirror land", async () => {
+    const id = await createTodo();
+    await tool("claim_todo", { id, ttl_seconds: 600 }, holder);
+    const queued = () =>
+      runInDurableObject(
+        stub(),
+        (_instance, state) =>
+          state.storage.sql
+            .exec<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM mirror_queue WHERE todo_id = ?",
+              id.slice("todo:".length),
+            )
+            .one().n,
+      );
+    expect(await queued()).toBe(1);
+    const deadline = Date.now() + 10_000;
+    while ((await queued()) > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // Nobody ran it: the alarm fired by itself. (It re-arms for the earliest
+    // lease in the coordinator, which may be another test's.)
+    expect(await queued()).toBe(0);
+    await settleCoordinator(stub());
+    expect(await metadata(id, sibling)).toMatchObject({
+      state: "claimed",
+      lease_holder: "claude-code",
+    });
+  });
+});
+
 describe("an expired lease nobody re-claimed", () => {
   it("revives on its holder's next write after the alarm released it", async () => {
     const id = await createTodo();
@@ -110,7 +148,7 @@ describe("an expired lease nobody re-claimed", () => {
     expect(token(written)).toBe(token(claimed));
     expect(expiresAt(written)).toBeGreaterThanOrEqual(before + 30 * 60);
 
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     expect(await metadata(id, holder)).toMatchObject({
       state: "claimed",
       lease_holder: "claude-code",
@@ -150,7 +188,7 @@ describe("an expired lease nobody re-claimed", () => {
     const id = await createTodo();
     const first = await tool("claim_todo", { id, ttl_seconds: 60 }, holder);
     await expire(id);
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     const second = await tool("claim_todo", { id, ttl_seconds: 60 }, sibling);
     expect(token(second)).toBeGreaterThan(token(first));
 
@@ -167,7 +205,7 @@ describe("an expired lease nobody re-claimed", () => {
     const id = await createTodo();
     const claimed = await tool("claim_todo", { id, ttl_seconds: 60 }, holder);
     await expire(id);
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     const refused = await tool(
       "update_todo",
       { id, token: token(claimed), body: "not mine" },
@@ -198,7 +236,7 @@ describe("an expired lease nobody re-claimed", () => {
     const prerequisite = await createTodo();
     const claimed = await tool("claim_todo", { id, ttl_seconds: 60 }, holder);
     await expire(id);
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     const related = await tool(
       "update_todo",
       { id, relations: { add_depends_on: [prerequisite] } },
@@ -220,7 +258,7 @@ describe("a release", () => {
   it("mirrors at once instead of at the old lease's expiry", async () => {
     const id = await createTodo();
     const claimed = await tool("claim_todo", { id, ttl_seconds: 3600 }, holder);
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     await tool(
       "update_todo",
       { id, token: token(claimed), release: true },
@@ -231,7 +269,7 @@ describe("a release", () => {
     );
     // Null when it already ran; the bug left it at the lease's expiry.
     expect(alarm === null || alarm < Date.now() + 5_000).toBe(true);
-    await runDurableObjectAlarm(stub());
+    await settleCoordinator(stub());
     expect(await metadata(id, holder)).toMatchObject({ state: "pending" });
   });
 });
