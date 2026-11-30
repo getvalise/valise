@@ -1,5 +1,6 @@
 import type { AssetEnv } from "~/concepts/assets";
 import { allowanceOf } from "~/concepts/attachment-limits";
+import { deleteAsset } from "~/concepts/library";
 import type { Provenance } from "~/concepts/memories";
 import { readSourceArticle } from "~/concepts/source-articles";
 import {
@@ -64,7 +65,19 @@ export function sourceStore(
       dismissSourceTag(db, userId, sourceId, enrichmentId, tag),
     /** A shared link and any pasted article text, saved as a bookmark. */
     captureBookmark: (capture: Capture) =>
-      captureBookmark(data, capture, provenance),
+      captureBookmark(data, capture, provenance, {
+        images: {
+          keep: async (urls) =>
+            captureImages(
+              data,
+              provenance,
+              urls,
+              await allowanceOf(db, userId, data),
+              (await liveBookmarkAt(db, userId, capture.url))?.assets ?? [],
+            ),
+          discard: (assetId) => deleteAsset(data, userId, assetId),
+        },
+      }),
     /** Fetches and keeps a bookmark's images, within the tenant's allowance. */
     captureImages: async (
       urls: readonly string[],

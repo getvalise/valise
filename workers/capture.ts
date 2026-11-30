@@ -106,7 +106,7 @@ export async function handleCapture(
     });
 
   try {
-    const { source, pasted } = await who.store.sources.captureBookmark({
+    const { source, pasted, post } = await who.store.sources.captureBookmark({
       url,
       title: text(body.title),
       notes: text(body.notes),
@@ -118,13 +118,15 @@ export async function handleCapture(
       id: sourceRef(source.sourceId),
       link: new URL(readerHref(source.sourceId), request.url).href,
       title: source.title,
-      article: pasted.article !== null,
+      article: pasted.article !== null || post !== null,
       words: pasted.wordCount,
       message: pasted.article
         ? `Saved "${source.title}" with the article, ${words} words.`
-        : pasted.wordCount > 0
-          ? `Saved "${source.title}". The article held ${words} words, too few to keep, so Valise fetches the page itself.`
-          : `Saved "${source.title}". Valise fetches the page itself in the next few minutes.`,
+        : post
+          ? `Saved "${source.title}" with the post from X${post.truncated ? ", its first 280 characters" : ""}.`
+          : pasted.wordCount > 0
+            ? `Saved "${source.title}". The article held ${words} words, too few to keep, so Valise fetches the page itself.`
+            : `Saved "${source.title}". Valise fetches the page itself in the next few minutes.`,
     });
   } catch (error) {
     if (error instanceof SourceRefused)

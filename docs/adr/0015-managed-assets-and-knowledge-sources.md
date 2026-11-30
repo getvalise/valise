@@ -81,6 +81,54 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-11-30, X posts are read from X's embed endpoints. Owner decision,
+  in the session that found the iPhone saved
+  `x.com/fmzakari/status/2126429712964866271` with no text: a bookmark of an
+  X status link is read from the two endpoints X serves embedded posts
+  from, although both robots.txt files disallow every bot. x.com answers
+  ValiseBot with a script shell, so the robots rule left every X link saved
+  from a phone empty. The exception is one post per save a person started,
+  never a crawl, and only these two endpoints; every other host still gets
+  robots.txt first. `app/concepts/x-posts.ts` asks
+  `cdn.syndication.twimg.com/tweet-result` (the JSON behind embeds, with the
+  token the embed script computes from the id) and, when it has no post,
+  `publish.x.com/oembed`. It keeps the text with t.co links expanded, a
+  quoted post, the author as `Name (@handle)`, the post's time as the
+  article's `published`, and up to four photos at their large size, else
+  the link card's image. Both endpoints give a long post's first 280
+  characters only: syndication marks it with `note_tweet`, oEmbed with a
+  closing ellipsis, and the article stores `truncated`. The extractor is
+  `valise-x-embed-1`, whatever the post's length, since a post is short by
+  nature. Where it runs: `captureBookmark` (the Shortcut's `/capture` and
+  `/save`) reads the post during the save when no article was pasted, and
+  links the photos through `captureImages`, so the post is in Library when
+  the Shortcut answers; a save that is then refused deletes the images it
+  fetched. The enrichment drain reads the post, text only, for a bookmark
+  saved any other way without an article, once, as it fetches any page.
+  The browser recipe and the extension keep what the owner's signed-in
+  browser saw, which is the only full text of a long post. On 2026-11-30
+  production held 227 X bookmarks, 2 of them with neither notes nor an
+  article; saving their URLs again fills them.
+
+  Interaction contract. User job: read a post saved from X without opening
+  X. Default populated view: the bookmark's pane shows the post as its
+  text, whole when short, with the author, the post's date for Newest
+  published, and its photos under Attached documents. Primary action:
+  share to Valise from X; the Shortcut answers "Saved "@handle: first
+  line" with the post from X." Disclosed details: the line under the text
+  says Valise read it from X's embed and when; a cut post adds that X's
+  embed gives only the start of a long post and the rest is on X, in the
+  pane and in the reader. Failure states: a deleted or protected post, or
+  both endpoints down, saves the link as before and the drain records
+  `fetch_failed`; a photo refused (too large, not an image) is skipped and
+  the save goes ahead. Loading budget: inside the `/capture` request, at
+  most two embed requests of 8 s and 1 MiB each, then up to four image
+  fetches as `save_source` makes them. Evidence boundary: D1 and MCP tests
+  with both endpoints and the image host as doubles shaped like the
+  responses read on 2026-11-30 (`test/d1/x-posts.worker.test.ts`, the
+  `/capture` X case); the token formula checked against the value X's
+  embed accepted for that post. No deployed Worker had fetched X when this
+  was written.
 - 2026-11-30, an asset keeps versions. The asset was one immutable object;
   it is now an append-only list of them in `asset_versions`, and
   `assets.object_id` names the current one. Objects stay immutable. A new

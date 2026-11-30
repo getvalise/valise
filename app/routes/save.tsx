@@ -31,6 +31,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
           title: source.title,
           words: Number(params.get("words") ?? 0),
           article: params.get("article") === "1",
+          post: (params.get("post") ?? "0") as "0" | "1" | "cut",
           clipboard: params.get("clipboard") === "1",
         },
       };
@@ -59,7 +60,7 @@ export async function action({ context, request }: Route.ActionArgs) {
   if (!savableUrl(url))
     return data({ error: "Only http and https links can be saved." }, 400);
   try {
-    const { source, pasted } = await actor.store.sources.captureBookmark({
+    const { source, pasted, post } = await actor.store.sources.captureBookmark({
       url,
       title: String(form.get("title") ?? ""),
       notes: String(form.get("notes") ?? ""),
@@ -70,6 +71,7 @@ export async function action({ context, request }: Route.ActionArgs) {
       saved: source.sourceId,
       words: String(pasted.wordCount),
       article: pasted.article ? "1" : "0",
+      post: post ? (post.truncated ? "cut" : "1") : "0",
       clipboard: form.get("clipboard") === "1" ? "1" : "0",
     });
     return redirect(`/save?${outcome}`);
@@ -188,12 +190,14 @@ function Saved({
   title,
   words,
   article,
+  post,
   clipboard,
 }: {
   sourceId: string;
   title: string;
   words: number;
   article: boolean;
+  post: "0" | "1" | "cut";
   clipboard: boolean;
 }) {
   const count = words.toLocaleString("en-US");
@@ -205,12 +209,14 @@ function Saved({
         <p className="muted">
           {article
             ? `With the article you pasted, ${count} words.`
-            : clipboard
-              ? `The text held ${count} words, too few for an article, so only the link was saved. Valise fetches the page itself unless the site blocks it.`
-              : "Valise fetches the page itself in the next few minutes, unless the site blocks it."}
+            : post !== "0"
+              ? `With the post, read from X's embed${post === "cut" ? ". X's embed gives only the start of a long post; the rest is on X." : "."}`
+              : clipboard
+                ? `The text held ${count} words, too few for an article, so only the link was saved. Valise fetches the page itself unless the site blocks it.`
+                : "Valise fetches the page itself in the next few minutes, unless the site blocks it."}
         </p>
         <div className="row">
-          {article ? (
+          {article || post !== "0" ? (
             <Link to={`/library/read/${sourceId}`}>Read it</Link>
           ) : null}
           <Link

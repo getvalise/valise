@@ -100,6 +100,7 @@ import {
   sourceRef,
   sourceSort,
 } from "~/concepts/sources";
+import { X_EXTRACTOR, xArticleNote } from "~/concepts/x-posts";
 import {
   consoleContext,
   requireConsoleActor,
@@ -3064,15 +3065,21 @@ function ArticleSection({
         ) : null}
       </div>
       <p className="muted m-0 text-xs">
-        {article.extractor === FETCH_EXTRACTOR
-          ? `Fetched from the page by Valise on ${new Date(article.createdAt * 1000).toISOString().slice(0, 10)}: `
-          : `Extracted at capture by ${article.extractor}: `}
-        {article.wordCount.toLocaleString("en-US")} of{" "}
-        {article.pageWordCount.toLocaleString("en-US")} words on the page.
-        {article.truncated ? " Cut at 200,000 characters." : ""}
-        {archived
-          ? " The full page is kept as the attached original."
-          : " Only this text is kept, not the page."}
+        {article.extractor === X_EXTRACTOR ? (
+          xArticleNote(article)
+        ) : (
+          <>
+            {article.extractor === FETCH_EXTRACTOR
+              ? `Fetched from the page by Valise on ${new Date(article.createdAt * 1000).toISOString().slice(0, 10)}: `
+              : `Extracted at capture by ${article.extractor}: `}
+            {article.wordCount.toLocaleString("en-US")} of{" "}
+            {article.pageWordCount.toLocaleString("en-US")} words on the page.
+            {article.truncated ? " Cut at 200,000 characters." : ""}
+            {archived
+              ? " The full page is kept as the attached original."
+              : " Only this text is kept, not the page."}
+          </>
+        )}
       </p>
     </section>
   );
