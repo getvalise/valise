@@ -31,3 +31,7 @@ public/valise.css
 
 # Recorded eval runs stay local; only the harness and fixtures are published.
 /evals/runs/
+
+# The handoff hook's note (ADR-0023). Ignored here as well as globally, so
+# the runner accepts the output on a cloud VM, which has no global ignore.
+HANDOFF.md

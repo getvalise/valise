@@ -605,3 +605,23 @@ sandbox; the owner's reading is the control.
       lands on its review.
     - A real `claude -p` run and its cost are the owner's first session
       after approving it.
+- 2026-11-30, the runnable-hooks skill. To-do
+  todo:tdo_dccdec53-f9f9-46fa-922c-cd2fb009ed87.
+  - `skills/runnable-hooks/SKILL.md` is the second built-in skill, synced
+    into every account like `capture-this`. Agents reach it as
+    `skill_runnable-hooks`, and `propose_hook`'s description points to it.
+  - It covers:
+    - what runs and where (stdin, the environment, argv rewriting)
+    - that each file is cached alone, so one file cannot import another
+    - the events and when each fires
+    - the gates
+    - the no-noise rules
+    - outputs and suspension
+    - the report and the caps
+    - proposing, and the owner's passkey approval
+    - the handoff entry as its worked example
+  - `test/mcp/runnable-hooks-skill.worker.test.ts` fails when the skill's
+    example stops matching the shipped entry, or when a limit it states
+    moves in code.
+  - This repository's `.gitignore` now lists `HANDOFF.md`, so the handoff
+    entry is accepted on a cloud VM working on valise itself.

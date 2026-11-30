@@ -19,8 +19,9 @@ import {
 } from "~/concepts/skills";
 import { capBody, MAX_BODY_BYTES } from "~/search/project";
 
-// Valise bundles one skill; a second, test-only entry keeps the multi-skill
-// paths (partial failure, per-skill holds) covered.
+// Valise bundles two skills (capture-this, runnable-hooks); a test-only
+// entry after them keeps a third in the multi-skill paths (partial failure,
+// per-skill holds).
 const fixture = {
   name: "fixture-builtin",
   body: "---\nname: fixture-builtin\ndescription: A second bundled skill, for tests that need two.\n---\n\nFixture instructions.\n",
@@ -168,7 +169,8 @@ describe("durable builtin provisioning", () => {
     expect(await getSkill(env.DB, "local", "capture-this")).toMatchObject({
       version: 1,
     });
-    expect(await getSkill(env.DB, "local", "fixture-builtin")).toBeNull();
+    // The second bundled skill's batch failed; the others still landed.
+    expect(await getSkill(env.DB, "local", BUILTIN_SKILLS[1].name)).toBeNull();
     await retry();
     expect((await ensureBuiltinSkills(env, "local")).status).toBe("complete");
     expect(
@@ -512,8 +514,9 @@ describe("durable builtin provisioning", () => {
       },
       author,
     );
+    // The two skills published over are held; the rest are not this test's.
     expect(
-      (await syncBuiltinSkills(env, "local")).map((r) => r.outcome),
+      (await syncBuiltinSkills(env, "local")).slice(0, 2).map((r) => r.outcome),
     ).toEqual(["held", "held"]);
     await changeSkills(env, "local", ["capture-this"], "delete");
     expect((await syncBuiltinSkills(env, "local"))[0].outcome).toBe("held");

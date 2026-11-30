@@ -1267,7 +1267,7 @@ export async function createServer(
       title: "Propose a runnable Valise hook",
       annotations: toolHints("propose_hook"),
       description:
-        "Propose a hook that runs a command on the user's machines at SessionStart, Stop or SessionEnd, with its scripts inline, when the user asks for a hook that does something rather than says something. Nothing runs until the owner approves this exact version in the console; until then the previously approved version, if any, keeps running. The hook must print nothing, write only its declared outputs, and report its cost to $VALISE_HOOK_REPORT. For hook text, use edit_hook.",
+        "Propose a hook that runs a command on the user's machines at SessionStart, Stop or SessionEnd, with its scripts inline, when the user asks for a hook that does something rather than says something. Nothing runs until the owner approves this exact version in the console; until then the previously approved version, if any, keeps running. The hook must print nothing, write only its declared outputs, and report its cost to $VALISE_HOOK_REPORT. Read the runnable-hooks skill before proposing one. For hook text, use edit_hook.",
       inputSchema: proposeHookInput,
       outputSchema: proposeHookOutput,
     },
