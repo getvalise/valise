@@ -197,18 +197,21 @@ reads them off what the session touched:
   (`via: name`, drawn with a "?" because it is a guess).
 
 The tool result is never stored (ADR-0022), so a to-do or memory the session
-created is linked only once a later call names its id. Filtering the list by
-a tag or subject scans the account's turns with `instr`, capped at 100 ids and
-500 sessions. That is fine at today's volume and is the first thing to
-replace.
+created is linked only once a later call names its id.
+
+Since 2026-11-29 the ids a session's turns name are stored at write time in
+`transcript_mentions (transcript_id, ref)`, at most 500 a session, and the
+row carries its prompt, tool-call and error counts. The list's row tags, its
+error filter and its tag and subject filters read those, an index lookup on
+`ref`, because the turns themselves are read from R2 (ADR-0022, amendment of
+2026-11-29). A session not yet moved is still matched on its turns with
+`instr`, capped at 100 ids and 500 sessions.
 
 ## Open questions
 
-- Store the links. A `transcript_links (transcript_id, item_id, position)`
-  table written by `appendTranscript` would make the tag and subject filters an
-  index lookup and give to-dos and memories a "mentioned in" back-link. Forced
-  by the first account whose tag filter is slow; open because the inferred
-  set may not be what the owner wants stored.
+- A "mentioned in" back-link from a to-do or memory to the sessions that
+  named it. `transcript_mentions` holds the ids without positions; forced by
+  the owner asking where an item was worked on.
 - A person's own tags and subjects on a session. `memory_subject_members` is
   memory-only; a session in a subject means either a second members table or a
   generic one. Forced by the owner wanting to file a session by hand; open

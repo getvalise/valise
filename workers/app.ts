@@ -25,6 +25,7 @@ import { isPagePath, pageHostRole, servePage } from "~/concepts/pages";
 import { checkAllUpstream } from "~/concepts/skills-upstream";
 import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import { meterJob } from "~/concepts/spend";
+import { moveTranscriptsToR2 } from "~/concepts/transcripts";
 import { consoleContext } from "~/console/context.server";
 import type { SearchConcept } from "~/db/schema";
 import { createSessionCookie, handleAuthorization } from "~/lib/auth.server";
@@ -323,6 +324,15 @@ export default {
           },
         ),
       );
+      // Until every session's turns are in R2: ADR-0022, 2026-11-29.
+      ctx.waitUntil(
+        job("transcript_move", moveTranscriptsToR2, MINUTE).then((report) => {
+          if (report.moved || report.skipped)
+            console.log(
+              JSON.stringify({ event: "transcript_move", ...report }),
+            );
+        }),
+      );
       ctx.waitUntil(
         job("builtin_sweep", sweepBuiltinSkills, MINUTE).then((report) => {
           console.log(JSON.stringify({ event: "builtin_sweep", report }));
@@ -476,6 +486,11 @@ async function devRoute(
       return json(
         await runPromotion(env, url.searchParams.get("user") ?? "local"),
       );
+    }
+
+    case "/__dev/transcript-move": {
+      if (request.method !== "POST") return json({ error: "POST only" }, 405);
+      return json(await moveTranscriptsToR2(env));
     }
 
     case "/__dev/source-enrichment": {

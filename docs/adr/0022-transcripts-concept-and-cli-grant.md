@@ -2,7 +2,8 @@
 
 Date: 2026-11-05
 Status: accepted
-Amended: 2026-11-29 by ADR-0024, `telemetry:write` and the session-id join.
+Amended: 2026-11-29 by ADR-0024, `telemetry:write` and the session-id join;
+2026-11-29, turns read from the R2 log.
 
 ## Context
 
@@ -302,6 +303,41 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   Code's session id: `transcripts.session_id` equals `session.id` on the
   signals, which is why prompts stay out of OTel.
 
+- 2026-11-29, turns are read from the R2 log. Transcripts were 88 % of
+  the production D1: about 0.81 of 0.916 GB, `transcript_turns` 380,662 rows
+  and 653 MB, against one database capped at 10 GB (ADR-0017). The same
+  turns were already in R2 as the DuckDB mirror. The log at
+  `transcripts/<user>/<client>/<device>/<session id>.jsonl`, same key and
+  format, is now what every reader reads: `fetch`, the console pane, its
+  stats and outline, reindexing. A write reads the log, checks the overlap
+  against it, and puts the new log conditionally on the etag it read, so of
+  two writers on one session the second gets a `409` with the winner's
+  state. Then one guarded D1 batch commits the row, its counts and its
+  projection. The row is the commit point. A log longer than the row's
+  `turn_count` carries a write whose batch failed, and its tail is ignored.
+  A log that is missing, short, or whose chain disagrees with the row's
+  `chain_hash` vouches for nothing, and the writer is asked to resend from
+  0. R2's documented conditions cannot say "no object yet", so two first
+  writes of one session race on the D1 row alone, and the chain check
+  catches the loser's log on the next write.
+  Lists read nothing from R2. `transcripts` gains `prompts`, `tool_calls`
+  and `errors`, and `transcript_mentions (transcript_id, ref)` holds up to
+  500 `todo:`, `memory:` and `subject:` ids a session's turns name. The row
+  tags, the error filter and the tag and subject filters read those
+  (migration 0080). `log_version` is 1 for a session whose log is the
+  record.
+  The minute job `transcript_move` moves 20 sessions a tick, or 8 MiB of
+  turn text, whichever comes first, from `transcript_turns` to their log,
+  newest first.
+  `transcript_turns` is still written beside the log, and a lost or short
+  log is read from it, because the backup covers D1 tables and named R2
+  originals (ADR-0019). A log rewritten on every append does not fit the
+  originals model, which content-addresses each file, fails a run when one
+  changed since the D1 read, and copies 25 a step. Dropping
+  `transcript_turns`, a `-- valise:by-hand` migration the owner runs, waits
+  for the owner's decision on how logs are backed up; that decision is the
+  open question below.
+
 ## Console interaction contract
 
 The job is to find a conversation captured on this account, check whether its
@@ -329,3 +365,15 @@ At 320px the pane becomes a bottom sheet, and links still work without scripts
   calls open, and shows tags and subjects read off the to-dos, memories and
   subjects the turns name. Nothing new is stored; the links are inferred at
   read time.
+
+## Open questions
+
+- How transcript logs are backed up, so `transcript_turns` can be dropped.
+  Forced by D1's 10 GB cap: transcripts grow it by about 0.17 GB a month
+  for the owner alone. Open because every option changes ADR-0019:
+  - copy every changed log in the daily run, tolerating a log that changed
+    during the run (about 7,000 logs, 682 MB);
+  - a separate R2-to-R2 copy of the `transcripts/` prefix outside the
+    snapshot;
+  - or treat a log as re-sendable from the writer's machine, which keeps
+    Claude Code sessions for 30 days only.

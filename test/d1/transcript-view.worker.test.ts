@@ -21,6 +21,7 @@ import {
   appendTranscript,
   listTranscripts,
   readTranscriptTurns,
+  type Transcript,
   type TranscriptTurn,
   type TurnInput,
   transcriptFacets,
@@ -62,6 +63,11 @@ afterEach(async () => {
   if (listed.objects.length)
     await env.BUNDLES.delete(listed.objects.map((object) => object.key));
 });
+
+/** The committed turns of a session, wherever they are kept. */
+function turnsOf(transcript: Transcript) {
+  return readTranscriptTurns(data, transcript);
+}
 
 describe("reading a transcript", () => {
   it("opens an exchange at each prompt and folds each run of tool turns", () => {
@@ -391,7 +397,12 @@ describe("a transcript's tags and subjects", () => {
       },
     ]);
 
-    const context = await transcriptContext(env.DB, "local", linked);
+    const context = await transcriptContext(
+      env.DB,
+      "local",
+      linked,
+      await turnsOf(linked),
+    );
     expect(context.todos.map((t) => [t.id, t.tags])).toEqual([
       ["tdo_mine", ["ci", "flaky"]],
     ]);
@@ -462,7 +473,9 @@ describe("a transcript's tags and subjects", () => {
       named.transcriptId,
     ]);
     expect(namedSummary[named.transcriptId].tags).toEqual(
-      (await transcriptContext(env.DB, "local", named)).tags.map((t) => t.tag),
+      (
+        await transcriptContext(env.DB, "local", named, await turnsOf(named))
+      ).tags.map((t) => t.tag),
     );
     expect(namedSummary[named.transcriptId].tags).toEqual(["ci", "flaky"]);
   });
@@ -473,7 +486,7 @@ describe("a transcript's tags and subjects", () => {
       { kind: "thinking", text: "Maybe the hedgerow cache misses", at: 1001 },
       { kind: "assistant", text: "The build cache is cold.", at: 1002 },
     ]);
-    const held = await readTranscriptTurns(env.DB, session.transcriptId);
+    const held = await turnsOf(session);
     expect(held.map((turn) => turn.kind)).toEqual([
       "human",
       "thinking",
@@ -521,7 +534,7 @@ describe("a transcript's tags and subjects", () => {
       },
       { kind: "assistant", text: "The build cache is cold.", at: 1005 },
     ]);
-    const held = await readTranscriptTurns(env.DB, session.transcriptId);
+    const held = await turnsOf(session);
     expect(held.filter((turn) => turn.kind === "system")).toHaveLength(3);
     expect(held[0].toolName).toBe("System prompt");
     const doc = await env.DB.prepare(
@@ -567,7 +580,12 @@ describe("a transcript's tags and subjects", () => {
       { kind: "human", text: "Merge it", at: 1200 },
     ]);
     expect(session.title).toBe("Run verify");
-    const context = await transcriptContext(env.DB, "local", session);
+    const context = await transcriptContext(
+      env.DB,
+      "local",
+      session,
+      await turnsOf(session),
+    );
     expect(context.stats.prompts).toBe(2);
     expect(context.outline.map((entry) => entry.text)).toEqual([
       "Run verify",

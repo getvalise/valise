@@ -2447,6 +2447,17 @@ export const transcripts = sqliteTable(
     sourceClient: text("source_client").notNull(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
+    /**
+     * 1 when the session's turns live in its R2 log
+     * (`transcripts/<user>/<client>/<device>/<session>.jsonl`) and no longer
+     * in `transcript_turns`; null for a session not yet moved. ADR-0022,
+     * amendment of 2026-11-29.
+     */
+    logVersion: integer("log_version"),
+    /** Counts kept at write time, so a list page reads no turns. */
+    prompts: integer("prompts"),
+    toolCalls: integer("tool_calls"),
+    errors: integer("errors"),
   },
   (table) => [
     uniqueIndex("transcripts_session").on(
@@ -2457,6 +2468,31 @@ export const transcripts = sqliteTable(
     ),
     index("transcripts_user").on(table.userId, table.updatedAt),
     index("transcripts_project").on(table.project),
+    // Only sessions not yet moved to R2, so the minute move job reads its
+    // backlog, not the table, and nothing once the move is done.
+    index("transcripts_unmoved")
+      .on(table.updatedAt)
+      .where(sql`${table.logVersion} IS NULL`),
+  ],
+);
+
+/**
+ * The to-do, memory and subject ids a session's turns name, kept at write
+ * time: the console's tag and subject filters and its row tags read these
+ * instead of the turns, which live in R2. ADR-0022, amendment of 2026-11-29.
+ */
+export const transcriptMentions = sqliteTable(
+  "transcript_mentions",
+  {
+    transcriptId: text("transcript_id")
+      .notNull()
+      .references(() => transcripts.transcriptId, { onDelete: "cascade" }),
+    /** `todo:tdo_…`, `memory:mem_…` or `subject:sub_…`. */
+    ref: text("ref").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.transcriptId, table.ref] }),
+    index("transcript_mentions_ref").on(table.ref, table.transcriptId),
   ],
 );
 

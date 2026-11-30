@@ -51,14 +51,19 @@ export function transcriptStore(
       const transcript = await readTranscript(db, userId, transcriptId);
       return transcript === null
         ? null
-        : transcriptContext(db, userId, transcript);
+        : transcriptContext(
+            db,
+            userId,
+            transcript,
+            await readTranscriptTurns(data, transcript),
+          );
     },
     turnPage: (transcriptId: string, offset: number, limit?: number) =>
-      readTranscriptTurnPage(db, userId, transcriptId, offset, limit),
-    turns: async (transcriptId: string) =>
-      (await readTranscript(db, userId, transcriptId)) === null
-        ? null
-        : readTranscriptTurns(db, transcriptId),
+      readTranscriptTurnPage(data, userId, transcriptId, offset, limit),
+    turns: async (transcriptId: string) => {
+      const transcript = await readTranscript(db, userId, transcriptId);
+      return transcript === null ? null : readTranscriptTurns(data, transcript);
+    },
     /** What the server holds for a session, or null before its first write. */
     state: async (client: string, device: string, sessionId: string) => {
       const transcript = await readTranscriptBySession(
@@ -68,7 +73,7 @@ export function transcriptStore(
         device,
         sessionId,
       );
-      return transcript === null ? null : transcriptState(db, transcript);
+      return transcript === null ? null : transcriptState(data, transcript);
     },
   });
 }

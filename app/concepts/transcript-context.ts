@@ -4,16 +4,21 @@ import {
   filesTouched,
   GAP_SECONDS,
   HARNESS_SQL,
+  isHarnessText,
   itemMentions,
   skillsUsed,
   type ToolCount,
   toolLabel,
 } from "./transcript-view";
+import type { Transcript, TranscriptTurn } from "./transcripts";
 
 /**
- * What the console shows beside a transcript's turns, read from D1 on
- * demand: counts, the prompts as an outline, and the Valise items the
- * session named, which is where its tags and subjects come from.
+ * What the console shows beside a transcript's turns, computed on demand
+ * from its turns: counts, the prompts as an outline, and the Valise items
+ * the session named, which is where its tags and subjects come from. Lists
+ * of sessions read the counts and named ids kept on the row at write time
+ * (`transcripts.prompts`, `transcript_mentions`), since the turns of a moved
+ * session are in R2; a session not yet moved is read from `transcript_turns`.
  *
  * Nothing here is stored. A transcript carries no tags of its own; its tags
  * are the tags of the to-dos and memories its tool calls named, and its
@@ -81,53 +86,38 @@ export type TranscriptContext = {
   skills: string[];
 };
 
-export async function transcriptStats(
-  db: D1Database,
-  transcriptId: string,
-): Promise<TranscriptStats> {
-  const [kinds, timing] = await db.batch([
-    db
-      .prepare(
-        `SELECT CASE WHEN kind = 'human' AND ${HARNESS_SQL} THEN 'event' ELSE kind END AS kind,
-                tool_name AS toolName, COUNT(*) AS n
-           FROM transcript_turns WHERE transcript_id = ? GROUP BY 1, tool_name`,
-      )
-      .bind(transcriptId),
-    db
-      .prepare(
-        `SELECT MIN(at) AS first, MAX(at) AS last,
-                SUM(CASE WHEN idle <= ? THEN idle ELSE 0 END) AS active
-           FROM (SELECT at, at - LAG(at) OVER (ORDER BY position) AS idle
-                   FROM transcript_turns WHERE transcript_id = ? AND at IS NOT NULL)`,
-      )
-      .bind(GAP_SECONDS, transcriptId),
-  ]);
-  const rows = kinds.results as {
-    kind: string;
-    toolName: string | null;
-    n: number;
-  }[];
-  const time = (timing.results[0] ?? {}) as {
-    first: number | null;
-    last: number | null;
-    active: number | null;
-  };
-  const sum = (kind: string) =>
-    rows.filter((row) => row.kind === kind).reduce((s, row) => s + row.n, 0);
+export function transcriptStats(
+  turns: readonly TranscriptTurn[],
+): TranscriptStats {
+  const count = (kind: string) =>
+    turns.filter((turn) => turn.kind === kind).length;
   const tools = new Map<string, number>();
-  for (const row of rows) {
-    if (row.kind !== "tool_call") continue;
-    const tool = toolLabel(row.toolName);
-    tools.set(tool, (tools.get(tool) ?? 0) + row.n);
+  let first: number | null = null;
+  let last: number | null = null;
+  let active = 0;
+  for (const turn of turns) {
+    if (turn.kind === "tool_call") {
+      const tool = toolLabel(turn.toolName);
+      tools.set(tool, (tools.get(tool) ?? 0) + 1);
+    }
+    if (turn.at === null) continue;
+    if (last !== null && turn.at - last <= GAP_SECONDS)
+      active += turn.at - last;
+    first = first === null ? turn.at : Math.min(first, turn.at);
+    last = last === null ? turn.at : turn.at;
   }
+  const times = turns
+    .map((turn) => turn.at)
+    .filter((at): at is number => at !== null);
   return {
-    prompts: sum("human"),
-    replies: sum("assistant"),
-    toolCalls: sum("tool_call"),
-    errors: sum("tool_error") + sum("api_error"),
-    span:
-      time.first !== null && time.last !== null ? time.last - time.first : null,
-    active: time.first !== null ? (time.active ?? 0) : null,
+    prompts: turns.filter(
+      (turn) => turn.kind === "human" && !isHarnessText(turn.text),
+    ).length,
+    replies: count("assistant"),
+    toolCalls: count("tool_call"),
+    errors: count("tool_error") + count("api_error"),
+    span: times.length ? Math.max(...times) - Math.min(...times) : null,
+    active: times.length ? active : null,
     tools: [...tools]
       .map(([tool, count]) => ({ tool, count }))
       .sort((a, b) => b.count - a.count || a.tool.localeCompare(b.tool)),
@@ -137,47 +127,41 @@ export async function transcriptStats(
 export async function transcriptContext(
   db: D1Database,
   userId: string,
-  transcript: { transcriptId: string; title: string; cwd: string | null },
+  transcript: Pick<Transcript, "transcriptId" | "title" | "cwd">,
+  turns: readonly TranscriptTurn[],
 ): Promise<TranscriptContext> {
-  const id = transcript.transcriptId;
-  const [outline, mentionTurns, fileTurns] = await db.batch([
-    db
-      .prepare(
-        `SELECT position, substr(text, 1, 200) AS text, at FROM transcript_turns
-          WHERE transcript_id = ? AND kind = 'human' AND NOT ${HARNESS_SQL}
-          ORDER BY position LIMIT ?`,
-      )
-      .bind(id, OUTLINE_LIMIT),
-    db
-      .prepare(
-        `SELECT position, substr(text, 1, 2000) AS text FROM transcript_turns
-          WHERE transcript_id = ?
-            AND (text LIKE '%todo:tdo\\_%' ESCAPE '\\' OR text LIKE '%memory:mem\\_%' ESCAPE '\\'
-                 OR text LIKE '%subject:sub\\_%' ESCAPE '\\')
-          ORDER BY position LIMIT ?`,
-      )
-      .bind(id, MENTION_TURNS),
-    db
-      .prepare(
-        `SELECT kind, tool_name AS toolName, substr(text, 1, 400) AS text FROM transcript_turns
-          WHERE transcript_id = ? AND kind = 'tool_call'
-            AND (tool_name IN ('Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Skill')
-                 OR tool_name LIKE 'mcp\\_%skill\\_%' ESCAPE '\\' OR tool_name LIKE '%get\\_skill' ESCAPE '\\')
-          ORDER BY position LIMIT ?`,
-      )
-      .bind(id, FILE_TURNS),
-  ]);
-  const outlineRows = outline.results as OutlineEntry[];
-  const mentions = itemMentions(
-    mentionTurns.results as { position: number; text: string }[],
-  ).slice(0, MENTION_IDS);
-  const toolRows = fileTurns.results as {
-    kind: "tool_call";
-    toolName: string;
-    text: string;
-  }[];
-  const [stats, linked, matched] = await Promise.all([
-    transcriptStats(db, id),
+  const MENTION = /todo:tdo_|memory:mem_|subject:sub_/;
+  const FILE_TOOL =
+    /^(Read|Edit|MultiEdit|Write|NotebookEdit|Skill)$|^mcp_.*skill_|get_skill$/;
+  const outlineRows: OutlineEntry[] = turns
+    .filter((turn) => turn.kind === "human" && !isHarnessText(turn.text))
+    .slice(0, OUTLINE_LIMIT)
+    .map((turn) => ({
+      position: turn.position,
+      text: turn.text.slice(0, 200),
+      at: turn.at,
+    }));
+  const mentionTurns = turns
+    .filter((turn) => MENTION.test(turn.text))
+    .slice(0, MENTION_TURNS)
+    .map((turn) => ({
+      position: turn.position,
+      text: turn.text.slice(0, 2000),
+    }));
+  const toolRows = turns
+    .filter(
+      (turn) =>
+        turn.kind === "tool_call" && FILE_TOOL.test(turn.toolName ?? ""),
+    )
+    .slice(0, FILE_TURNS)
+    .map((turn) => ({
+      kind: "tool_call" as const,
+      toolName: turn.toolName ?? "",
+      text: turn.text.slice(0, 400),
+    }));
+  const mentions = itemMentions(mentionTurns).slice(0, MENTION_IDS);
+  const stats = transcriptStats(turns);
+  const [linked, matched] = await Promise.all([
     resolveMentions(db, userId, mentions),
     matchSubjects(
       db,
@@ -350,7 +334,7 @@ export async function sessionSummaries(
   const out: Record<string, SessionSummary> = {};
   if (transcriptIds.length === 0) return out;
   const marks = transcriptIds.map(() => "?").join(",");
-  const [counts, mentionTurns] = await db.batch([
+  const [counts, mentionTurns, movedCounts, movedMentions] = await db.batch([
     db
       .prepare(
         `SELECT transcript_id AS id,
@@ -367,8 +351,23 @@ export async function sessionSummaries(
           LIMIT 3000`,
       )
       .bind(...transcriptIds),
+    db
+      .prepare(
+        `SELECT transcript_id AS id, prompts, tool_calls AS toolCalls, errors FROM transcripts
+          WHERE user_id = ? AND log_version IS NOT NULL AND transcript_id IN (${marks})`,
+      )
+      .bind(userId, ...transcriptIds),
+    db
+      .prepare(
+        `SELECT transcript_id AS id, ref FROM transcript_mentions
+          WHERE transcript_id IN (${marks}) AND (ref LIKE 'todo:%' OR ref LIKE 'memory:%')`,
+      )
+      .bind(...transcriptIds),
   ]);
-  for (const row of counts.results as (SessionSummary & { id: string })[]) {
+  for (const row of [
+    ...(counts.results as (SessionSummary & { id: string })[]),
+    ...(movedCounts.results as (SessionSummary & { id: string })[]),
+  ]) {
     out[row.id] = {
       prompts: row.prompts ?? 0,
       toolCalls: row.toolCalls ?? 0,
@@ -383,10 +382,12 @@ export async function sessionSummaries(
     position: number;
     text: string;
   }[];
+  const moved = movedMentions.results as { id: string; ref: string }[];
   for (const id of transcriptIds) {
-    const ids = itemMentions(rows.filter((row) => row.id === id)).map(
-      (m) => m.id,
-    );
+    const ids = [
+      ...itemMentions(rows.filter((row) => row.id === id)).map((m) => m.id),
+      ...moved.filter((row) => row.id === id).map((row) => row.ref),
+    ];
     bySession.set(id, ids);
     for (const one of ids) allIds.add(one);
   }
@@ -511,14 +512,26 @@ async function idsNaming(
     items.push(...results.map((row) => row.id), `subject:${filter.subjectId}`);
   }
   if (items.length === 0) return [];
-  const { results } = await db
-    .prepare(
-      `SELECT DISTINCT t.transcript_id AS id FROM transcript_turns t
-         JOIN transcripts s ON s.transcript_id = t.transcript_id AND s.user_id = ?
-        WHERE ${items.map(() => "instr(t.text, ?) > 0").join(" OR ")}
-        LIMIT 500`,
-    )
-    .bind(userId, ...items)
-    .all<{ id: string }>();
-  return results.map((row) => row.id);
+  const [moved, legacy] = await db.batch<{ id: string }>([
+    db
+      .prepare(
+        `SELECT DISTINCT m.transcript_id AS id FROM transcript_mentions m
+           JOIN transcripts s ON s.transcript_id = m.transcript_id AND s.user_id = ?
+          WHERE m.ref IN (SELECT value FROM json_each(?))
+          LIMIT 500`,
+      )
+      .bind(userId, JSON.stringify(items)),
+    // Sessions not yet moved to R2 are still matched on their turns.
+    db
+      .prepare(
+        `SELECT DISTINCT t.transcript_id AS id FROM transcript_turns t
+           JOIN transcripts s ON s.transcript_id = t.transcript_id AND s.user_id = ?
+          WHERE ${items.map(() => "instr(t.text, ?) > 0").join(" OR ")}
+          LIMIT 500`,
+      )
+      .bind(userId, ...items),
+  ]);
+  return [
+    ...new Set([...moved.results, ...legacy.results].map((row) => row.id)),
+  ].slice(0, 500);
 }

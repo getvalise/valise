@@ -66,6 +66,9 @@ export const TABLES = [
   "hook_runnable_decisions",
   "vector_snapshots",
   "transcripts",
+  // Kept at write time from the turns; restored, not recomputed, because
+  // a session's turns are read from R2 (ADR-0022, amendment of 2026-11-29).
+  "transcript_mentions",
   "transcript_turns",
   // Drift hygiene: the undo log and the owner's answers. A merge before its items.
   "drift_merges",

@@ -440,3 +440,34 @@ test("the session list loads more as it scrolls, keeping its filters", async ({
   await expect(page).toHaveURL(/open=transcript/);
   await expect(pane).toBeVisible();
 });
+
+// ADR-0022, amendment of 2026-11-29: a moved session's turns come from its
+// R2 log, its counts and named ids from the row. Nothing on the page changes.
+test("a session moved to its R2 log reads the same in the list, the filter and the pane", async ({
+  page,
+  baseURL,
+  request,
+}) => {
+  const seeded = await seed(baseURL ?? "", request);
+  for (let tick = 0; tick < 30; tick++) {
+    const response = await request.post(`${baseURL}/__dev/transcript-move`);
+    expect(response.ok()).toBe(true);
+    if ((await response.json()).left === 0) break;
+  }
+  await goto(page, `/activity/transcripts?project=${seeded.project}`);
+  const row = page.locator(".item-row").first();
+  await expect(row).toContainText("9 prompts");
+  await expect(row).toContainText(/\d+ tool calls/);
+  const tag = row.locator(".tag", { hasText: seeded.tag });
+  await expect(tag).toBeVisible();
+  await tag.click();
+  await expect(page).toHaveURL(new RegExp(`tag=${seeded.tag}`));
+  await expect(page.locator(".item-row")).toHaveCount(1);
+  await goto(
+    page,
+    `/activity/transcripts?project=${seeded.project}&open=transcript:${seeded.linked}`,
+  );
+  await expect(
+    page.getByText("Pin the clock in the hedgerow fixture").first(),
+  ).toBeVisible();
+});

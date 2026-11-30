@@ -1,7 +1,7 @@
 import { assetSearchStatements } from "~/concepts/assets";
 import { ARTICLE_TEXT_SQL } from "~/concepts/source-articles";
 import { sourceSearchStatements } from "~/concepts/source-search";
-import { readTranscriptTurns } from "~/concepts/transcripts";
+import { readTranscriptTurns, type Transcript } from "~/concepts/transcripts";
 import type { Concept, SearchConcept } from "~/db/schema";
 import { unpublishedMemorySql } from "~/search/memory";
 import {
@@ -52,7 +52,12 @@ export const PROJECTED_CONCEPTS: SearchConcept[] = [
   "transcript",
 ];
 
-export type ReindexEnv = { DB: D1Database };
+/**
+ * `BUNDLES` holds the transcript logs (ADR-0022, amendment of 2026-11-29);
+ * without it a session whose turns are in R2 cannot be projected, and is
+ * counted unpublished.
+ */
+export type ReindexEnv = { DB: D1Database; BUNDLES?: R2Bucket };
 
 export type ReindexReport = {
   concepts: SearchConcept[];
@@ -86,7 +91,7 @@ export async function reindex(
   };
 
   for (const concept of concepts) {
-    const rows = await readConcept(db, concept);
+    const rows = await readConcept(env, concept);
     const live: ProjectionRow[] = [];
     for (const row of rows) {
       if (row === null) report.unpublished[concept]++;
@@ -144,9 +149,10 @@ export async function reindex(
 }
 
 async function readConcept(
-  db: D1Database,
+  env: ReindexEnv,
   concept: SearchConcept,
 ): Promise<(ProjectionRow | null)[]> {
+  const db = env.DB;
   switch (concept) {
     case "skill":
       return readSkills(db);
@@ -159,31 +165,31 @@ async function readConcept(
     case "source":
       return readSources(db);
     case "transcript":
-      return readTranscripts(db);
+      return readTranscripts(env);
   }
 }
 
-async function readTranscripts(db: D1Database) {
-  const { results } = await db
-    .prepare(
-      `SELECT transcript_id AS transcriptId, user_id AS userId, project, title,
-              client, updated_at AS updatedAt
-         FROM transcripts ORDER BY transcript_id`,
-    )
-    .all<{
-      transcriptId: string;
-      userId: string;
-      project: string | null;
-      title: string;
-      client: string;
-      updatedAt: number;
-    }>();
-  const rows: ProjectionRow[] = [];
+async function readTranscripts(env: ReindexEnv) {
+  const { results } = await env.DB.prepare(
+    `SELECT transcript_id AS transcriptId, user_id AS userId, project, title,
+            client, device, session_id AS sessionId, turn_count AS turnCount,
+            chain_hash AS chainHash, log_version AS logVersion,
+            updated_at AS updatedAt
+       FROM transcripts ORDER BY transcript_id`,
+  ).all<Transcript>();
+  const rows: (ProjectionRow | null)[] = [];
   for (const transcript of results) {
+    if (transcript.logVersion !== null && !env.BUNDLES) {
+      rows.push(null);
+      continue;
+    }
     rows.push(
       projectTranscript(
         transcript,
-        await readTranscriptTurns(db, transcript.transcriptId),
+        await readTranscriptTurns(
+          { DB: env.DB, BUNDLES: env.BUNDLES as R2Bucket },
+          transcript,
+        ),
       ),
     );
   }

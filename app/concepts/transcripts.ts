@@ -2,7 +2,7 @@ import type { Provenance } from "~/concepts/memories";
 import { nowSeconds } from "~/r2/objects";
 import { projectTranscript } from "~/search/project";
 import { projectionStatement } from "~/search/write";
-import { harnessEvent, isHarnessText } from "./transcript-view";
+import { harnessEvent, isHarnessText, itemMentions } from "./transcript-view";
 
 export {
   TRANSCRIPT_PAGE_TURNS,
@@ -12,8 +12,11 @@ export {
 
 /**
  * Transcripts: the distilled conversation of one agent session, sent by the
- * Valise CLI as it happens or imported from a local store. One row per
- * session, one per turn. A turn is a human message, an assistant text, the
+ * Valise CLI as it happens or imported from a local store. One D1 row per
+ * session; the turns are read from a JSON lines log in R2, one line per
+ * turn (ADR-0022, amendment of 2026-11-29). `transcript_turns` is still
+ * written beside it, so backups cover the turns, and a session not yet
+ * moved is read from it until its next write or the move drain. A turn is a human message, an assistant text, the
  * assistant's thinking, text the client put in front of the model that
  * nobody typed (`system`: the system prompt, instruction files, hook
  * context, reminders), a tool call with a one-line argument summary, a tool
@@ -100,6 +103,12 @@ export type Transcript = {
   sourceClient: string;
   createdAt: number;
   updatedAt: number;
+  /** 1 once the turns live in the R2 log; null while in `transcript_turns`. */
+  logVersion: number | null;
+  /** Counts kept at write time; null on a session not yet moved to R2. */
+  prompts: number | null;
+  toolCalls: number | null;
+  errors: number | null;
 };
 
 export type TranscriptTurn = {
@@ -157,7 +166,264 @@ export function transcriptLines(
     .join("\n");
 }
 
-type TranscriptEnv = { DB: D1Database; BUNDLES: R2Bucket };
+export type TranscriptEnv = { DB: D1Database; BUNDLES: R2Bucket };
+
+/** Ids a session's turns name, kept per session; more are not stored. */
+export const MAX_MENTIONS = 500;
+
+/**
+ * What the server holds for a session. `intact` is false when the R2 log is
+ * missing, shorter than the row's count, or its chain disagrees with the
+ * row: the server then vouches for nothing, and a writer resends from 0.
+ */
+type HeldLog = {
+  turns: TranscriptTurn[];
+  /** The log object's etag, for a conditional put; null when absent. */
+  etag: string | null;
+  intact: boolean;
+};
+
+/**
+ * The session's committed turns. The D1 row is the commit point: a log
+ * longer than `turnCount` carries a write whose D1 batch failed, and its
+ * tail is ignored. `verify` recomputes the chain, which the append path
+ * needs and a page read does not.
+ */
+async function heldLog(
+  env: TranscriptEnv,
+  transcript: Transcript,
+  verify: boolean,
+): Promise<HeldLog> {
+  const key = mirrorKey(transcript);
+  if (transcript.logVersion === null) {
+    const [turns, mirror] = await Promise.all([
+      legacyTurns(env.DB, transcript.transcriptId),
+      env.BUNDLES.head(key),
+    ]);
+    return { turns, etag: mirror?.etag ?? null, intact: true };
+  }
+  const object = await env.BUNDLES.get(key);
+  const etag = object?.etag ?? null;
+  const turns =
+    object === null
+      ? []
+      : parseLog(await object.text()).slice(0, transcript.turnCount);
+  if (
+    turns.length === transcript.turnCount &&
+    (!verify || (await chainOf(turns)) === transcript.chainHash)
+  )
+    return { turns, etag, intact: true };
+  // Until `transcript_turns` is dropped it still holds every committed turn,
+  // so a lost or short log is read, and on the next write rewritten, from it.
+  const rows = await legacyTurns(env.DB, transcript.transcriptId);
+  if (
+    rows.length === transcript.turnCount &&
+    (await chainOf(rows)) === transcript.chainHash
+  )
+    return { turns: rows, etag, intact: true };
+  return { turns: verify ? [] : turns, etag, intact: false };
+}
+
+async function chainOf(turns: readonly TranscriptTurn[]): Promise<string> {
+  let chain = "";
+  for (const turn of turns) chain = await chainHash(chain, turn.hash);
+  return chain;
+}
+
+/** The turn lines of a log, in order; the header line and junk are skipped. */
+export function parseLog(text: string): TranscriptTurn[] {
+  const turns: TranscriptTurn[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.startsWith('{"type":"turn"')) continue;
+    const row = JSON.parse(line) as {
+      position: number;
+      kind: TurnKind;
+      tool_name: string | null;
+      text: string;
+      at: number | null;
+      hash: string;
+    };
+    if (row.position !== turns.length) break;
+    turns.push({
+      position: row.position,
+      kind: row.kind,
+      text: row.text,
+      toolName: row.tool_name ?? null,
+      at: row.at ?? null,
+      hash: row.hash,
+    });
+  }
+  return turns;
+}
+
+/** Counts and named ids, kept on the row so lists and filters read no turns. */
+export function derived(turns: readonly TranscriptTurn[]) {
+  let prompts = 0;
+  let toolCalls = 0;
+  let errors = 0;
+  for (const turn of turns) {
+    if (turn.kind === "human" && !isHarnessText(turn.text)) prompts++;
+    else if (turn.kind === "tool_call") toolCalls++;
+    else if (turn.kind === "tool_error" || turn.kind === "api_error") errors++;
+  }
+  return {
+    prompts,
+    toolCalls,
+    errors,
+    mentions: itemMentions(turns)
+      .map((mention) => mention.id)
+      .slice(0, MAX_MENTIONS),
+  };
+}
+
+/**
+ * Fails the batch it leads unless the row still holds `count` turns, so a
+ * writer that raced this one leaves nothing half-written. `json()` of a
+ * non-JSON string raises, which rolls the batch back.
+ */
+function countGuard(db: D1Database, transcriptId: string, count: number) {
+  return db
+    .prepare(
+      `SELECT CASE WHEN (SELECT turn_count FROM transcripts WHERE transcript_id = ?) = ?
+         THEN 1 ELSE json('transcript raced') END`,
+    )
+    .bind(transcriptId, count);
+}
+
+/**
+ * Writes the log, then commits the row, its counts, its named ids and its
+ * projection in one batch. The put is conditional on the etag read, so of
+ * two writers racing on one session the second put fails and that writer
+ * gets the winner's state.
+ */
+async function commit(
+  env: TranscriptEnv,
+  row: Transcript,
+  all: readonly TranscriptTurn[],
+  options: {
+    head: Transcript | null;
+    etag: string | null;
+    guard: number;
+    /** Every id is rewritten; otherwise only `freshMentions` are added. */
+    rebuild: boolean;
+    freshMentions: readonly string[];
+    /**
+     * `transcript_turns` is still written beside the log, so backups keep
+     * covering the turns until the owner decides how logs are backed up
+     * (ADR-0022, amendment of 2026-11-29): rows from `deleteFrom` on go,
+     * `insert` is added. Null `deleteFrom` deletes nothing.
+     */
+    rows: { deleteFrom: number | null; insert: readonly TranscriptTurn[] };
+  },
+): Promise<boolean> {
+  const db = env.DB;
+  const bytes = new TextEncoder().encode(mirrorLines(row, all));
+  const put = await env.BUNDLES.put(mirrorKey(row), bytes, {
+    httpMetadata: { contentType: "application/x-ndjson" },
+    sha256: await crypto.subtle.digest("SHA-256", bytes),
+    // No object to match: R2's documented conditions cannot say "absent",
+    // so two first writes race on the D1 row alone. The loser's log is then
+    // caught by the chain check on the next write, which asks for a resend.
+    ...(options.etag === null ? {} : { onlyIf: { etagMatches: options.etag } }),
+  });
+  if (put === null) return false;
+  const counts = derived(all);
+  const mentions = options.rebuild ? counts.mentions : options.freshMentions;
+  const statements = [
+    ...(options.head === null
+      ? []
+      : [countGuard(db, row.transcriptId, options.guard)]),
+    ...(options.head !== null && options.rows.deleteFrom !== null
+      ? [
+          db
+            .prepare(
+              "DELETE FROM transcript_turns WHERE transcript_id = ? AND position >= ?",
+            )
+            .bind(row.transcriptId, options.rows.deleteFrom),
+        ]
+      : []),
+    db
+      .prepare(
+        `INSERT INTO transcripts (
+           transcript_id, user_id, client, device, session_id, cwd, git_branch,
+           project, model, title, turn_count, chain_hash, first_at, last_at,
+           source_agent, source_client, created_at, updated_at,
+           log_version, prompts, tool_calls, errors
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+         ON CONFLICT(transcript_id) DO UPDATE SET
+           cwd = excluded.cwd, git_branch = excluded.git_branch,
+           project = excluded.project, model = excluded.model,
+           title = excluded.title, turn_count = excluded.turn_count,
+           chain_hash = excluded.chain_hash, first_at = excluded.first_at,
+           last_at = excluded.last_at, updated_at = excluded.updated_at,
+           log_version = 1, prompts = excluded.prompts,
+           tool_calls = excluded.tool_calls, errors = excluded.errors`,
+      )
+      .bind(
+        row.transcriptId,
+        row.userId,
+        row.client,
+        row.device,
+        row.sessionId,
+        row.cwd,
+        row.gitBranch,
+        row.project,
+        row.model,
+        row.title,
+        row.turnCount,
+        row.chainHash,
+        row.firstAt,
+        row.lastAt,
+        row.sourceAgent,
+        row.sourceClient,
+        row.createdAt,
+        row.updatedAt,
+        counts.prompts,
+        counts.toolCalls,
+        counts.errors,
+      ),
+    ...(options.rebuild
+      ? [
+          db
+            .prepare("DELETE FROM transcript_mentions WHERE transcript_id = ?")
+            .bind(row.transcriptId),
+        ]
+      : []),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO transcript_mentions (transcript_id, ref)
+         SELECT ?, value FROM json_each(?)`,
+      )
+      .bind(row.transcriptId, JSON.stringify(mentions)),
+    ...options.rows.insert.map((turn) =>
+      db
+        .prepare(
+          `INSERT INTO transcript_turns (transcript_id, position, kind, text, tool_name, at, hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          row.transcriptId,
+          turn.position,
+          turn.kind,
+          turn.text,
+          turn.toolName,
+          turn.at,
+          turn.hash,
+        ),
+    ),
+    projectionStatement(
+      db,
+      projectTranscript(row, all),
+      transcriptRef(row.transcriptId),
+    ),
+  ];
+  await db.batch(statements);
+  row.logVersion = 1;
+  row.prompts = counts.prompts;
+  row.toolCalls = counts.toolCalls;
+  row.errors = counts.errors;
+  return true;
+}
 
 /**
  * Append a writer's turns to its session, creating the session on the first
@@ -180,11 +446,16 @@ export async function appendTranscript(
     valid.device,
     valid.sessionId,
   );
-  let held = head?.turnCount ?? 0;
+  const log: HeldLog =
+    head === null
+      ? { turns: [], etag: null, intact: true }
+      : await heldLog(env, head, true);
+  // A damaged log vouches for nothing: the writer resends from 0.
+  let held = log.intact ? (head?.turnCount ?? 0) : 0;
   if (valid.from > held) {
     return {
       ok: false,
-      conflict: head === null ? null : await transcriptState(db, head),
+      conflict: head === null ? null : stateOf(head, log),
     };
   }
   // The overlap must match what is held, hash for hash; a resend after a
@@ -192,12 +463,9 @@ export async function appendTranscript(
   const overlap = held - valid.from;
   let diverged = false;
   if (overlap > 0) {
-    const heldHashes = await readHashes(
-      db,
-      head?.transcriptId ?? "",
-      valid.from,
-      held,
-    );
+    const heldHashes = log.turns
+      .slice(valid.from, held)
+      .map((turn) => turn.hash);
     const agrees =
       heldHashes.length === overlap &&
       heldHashes.every((hash, index) => hash === hashes[index]);
@@ -205,16 +473,18 @@ export async function appendTranscript(
     if (diverged && !valid.replace) {
       return {
         ok: false,
-        conflict: head === null ? null : await transcriptState(db, head),
+        conflict: head === null ? null : stateOf(head, log),
       };
     }
   }
   // Replacing: what is held from `from` on goes, and the writer's turns
-  // follow the kept prefix. The guard below still names the count read
-  // here, so a writer that raced this one loses rather than interleaves.
-  const guard = held;
+  // follow the kept prefix. The guard still names the count the row held,
+  // so a writer that raced this one loses rather than interleaves.
+  const guard = head?.turnCount ?? 0;
   const truncate = diverged && head !== null;
   if (truncate) held = valid.from;
+  // Every derived field is recomputed when the held turns changed under it.
+  const rebuild = truncate || !log.intact;
   const kept = truncate ? valid.from : held;
   const fresh = valid.turns.slice(truncate ? 0 : held - valid.from);
   const freshHashes = hashes.slice(truncate ? 0 : held - valid.from);
@@ -224,30 +494,30 @@ export async function appendTranscript(
     );
   }
   const transcriptId = head?.transcriptId ?? `trn_${crypto.randomUUID()}`;
-  const earlier = (
-    head === null ? [] : await readTranscriptTurns(db, transcriptId)
-  ).slice(0, kept);
+  const earlier = log.turns.slice(0, kept);
   let chain = "";
-  if (truncate) {
+  if (rebuild) {
     for (const turn of earlier) chain = await chainHash(chain, turn.hash);
   } else chain = head?.chainHash ?? "";
   for (const hash of freshHashes) chain = await chainHash(chain, hash);
   // A task notification or a slash command is not what the session is about.
   const isPrompt = (turn: { kind: string; text: string }) =>
     turn.kind === "human" && !isHarnessText(turn.text);
-  const firstHuman = (truncate ? [...earlier, ...fresh] : fresh).find(isPrompt);
+  const firstHuman = (rebuild ? [...earlier, ...fresh] : fresh).find(isPrompt);
   const title =
-    (truncate ? "" : head?.title) ||
+    (rebuild ? "" : head?.title) ||
     (firstHuman ? titleOf(firstHuman.text) : "");
-  const times = (truncate ? [...earlier, ...fresh] : fresh)
+  const times = (rebuild ? [...earlier, ...fresh] : fresh)
     .map((turn) => turn.at)
     .filter((at): at is number => at !== null && at !== undefined);
   const firstAt =
-    (truncate ? null : head?.firstAt) ??
+    (rebuild ? null : head?.firstAt) ??
     (times.length ? Math.min(...times) : null);
   const lastAt = times.length
-    ? Math.max(truncate ? 0 : (head?.lastAt ?? 0), ...times)
-    : (head?.lastAt ?? null);
+    ? Math.max(rebuild ? 0 : (head?.lastAt ?? 0), ...times)
+    : rebuild
+      ? null
+      : (head?.lastAt ?? null);
   const row: Transcript = {
     transcriptId,
     userId: provenance.userId,
@@ -267,103 +537,47 @@ export async function appendTranscript(
     sourceClient: head?.sourceClient ?? provenance.client,
     createdAt: head?.createdAt ?? now,
     updatedAt: now,
+    logVersion: 1,
+    prompts: null,
+    toolCalls: null,
+    errors: null,
   };
-  const all: TranscriptTurn[] = [
-    ...earlier,
-    ...fresh.map((turn, index) => ({
-      position: held + index,
-      kind: turn.kind,
-      text: turn.text,
-      toolName: turn.toolName ?? null,
-      at: turn.at ?? null,
-      hash: freshHashes[index],
-    })),
-  ];
-  const statements = [
-    // First, while the count still says what this writer read: a raced
-    // writer's turns are never deleted.
-    ...(truncate
-      ? [
-          db
-            .prepare(
-              `DELETE FROM transcript_turns WHERE transcript_id = ? AND position >= ?
-                 AND (SELECT turn_count FROM transcripts WHERE transcript_id = ?) = ?`,
-            )
-            .bind(transcriptId, kept, transcriptId, guard),
-        ]
-      : []),
-    db
-      .prepare(
-        `INSERT INTO transcripts (
-           transcript_id, user_id, client, device, session_id, cwd, git_branch,
-           project, model, title, turn_count, chain_hash, first_at, last_at,
-           source_agent, source_client, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(transcript_id) DO UPDATE SET
-           cwd = excluded.cwd, git_branch = excluded.git_branch,
-           project = excluded.project, model = excluded.model,
-           title = excluded.title, turn_count = excluded.turn_count,
-           chain_hash = excluded.chain_hash, first_at = excluded.first_at,
-           last_at = excluded.last_at, updated_at = excluded.updated_at
-         WHERE transcripts.turn_count = ?`,
-      )
-      .bind(
-        row.transcriptId,
-        row.userId,
-        row.client,
-        row.device,
-        row.sessionId,
-        row.cwd,
-        row.gitBranch,
-        row.project,
-        row.model,
-        row.title,
-        row.turnCount,
-        row.chainHash,
-        row.firstAt,
-        row.lastAt,
-        row.sourceAgent,
-        row.sourceClient,
-        row.createdAt,
-        row.updatedAt,
-        guard,
-      ),
-    ...all.slice(earlier.length).map((turn) =>
-      db
-        .prepare(
-          `INSERT INTO transcript_turns (transcript_id, position, kind, text, tool_name, at, hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          transcriptId,
-          turn.position,
-          turn.kind,
-          turn.text,
-          turn.toolName,
-          turn.at,
-          turn.hash,
-        ),
-    ),
-    projectionStatement(
-      db,
-      projectTranscript(row, all),
-      transcriptRef(transcriptId),
-    ),
-  ];
-  if (fresh.length > 0 || truncate) {
-    try {
-      await db.batch(statements);
-    } catch (error) {
-      // Two writers for one session raced; the loser sees the winner's state.
+  const added: TranscriptTurn[] = fresh.map((turn, index) => ({
+    position: held + index,
+    kind: turn.kind,
+    text: turn.text,
+    toolName: turn.toolName ?? null,
+    at: turn.at ?? null,
+    hash: freshHashes[index],
+  }));
+  if (fresh.length > 0 || rebuild) {
+    // Two writers for one session raced; the loser sees the winner's state.
+    const lost = async () => {
       const current = await readTranscript(db, provenance.userId, transcriptId);
-      if (current !== null && current.turnCount !== guard) {
-        return { ok: false, conflict: await transcriptState(db, current) };
-      }
+      return {
+        ok: false as const,
+        conflict: current === null ? null : await transcriptState(env, current),
+      };
+    };
+    let committed: boolean;
+    try {
+      committed = await commit(env, row, [...earlier, ...added], {
+        head,
+        etag: log.etag,
+        guard,
+        rebuild,
+        freshMentions: derived(added).mentions,
+        rows: {
+          deleteFrom: rebuild ? kept : null,
+          insert: added,
+        },
+      });
+    } catch (error) {
+      const current = await readTranscript(db, provenance.userId, transcriptId);
+      if (current !== null && current.turnCount !== guard) return lost();
       throw error;
     }
-    await env.BUNDLES.put(mirrorKey(row), mirrorLines(row, all), {
-      httpMetadata: { contentType: "application/x-ndjson" },
-    });
+    if (!committed) return lost();
   }
   return { ok: true, transcript: row, appended: fresh.length };
 }
@@ -398,7 +612,15 @@ export async function readTranscriptBySession(
   );
 }
 
+/** Every committed turn of a session, from its log or, not yet moved, D1. */
 export async function readTranscriptTurns(
+  env: TranscriptEnv,
+  transcript: Transcript,
+): Promise<TranscriptTurn[]> {
+  return (await heldLog(env, transcript, false)).turns;
+}
+
+async function legacyTurns(
   db: D1Database,
   transcriptId: string,
 ): Promise<TranscriptTurn[]> {
@@ -453,8 +675,8 @@ function filterSql(userId: string, filter: TranscriptFilter) {
   }
   if (filter.errors) {
     where.push(
-      `EXISTS (SELECT 1 FROM transcript_turns t WHERE t.transcript_id = transcripts.transcript_id
-         AND t.kind IN ('tool_error', 'api_error'))`,
+      `(errors > 0 OR (log_version IS NULL AND EXISTS (SELECT 1 FROM transcript_turns t
+         WHERE t.transcript_id = transcripts.transcript_id AND t.kind IN ('tool_error', 'api_error'))))`,
     );
   }
   if (filter.ids) {
@@ -537,38 +759,51 @@ export async function transcriptFacets(
 }
 
 export async function readTranscriptTurnPage(
-  db: D1Database,
+  env: TranscriptEnv,
   userId: string,
   transcriptId: string,
   offset: number,
   limit = 100,
 ): Promise<TranscriptTurn[] | null> {
-  if ((await readTranscript(db, userId, transcriptId)) === null) return null;
-  const { results } = await db
-    .prepare(
+  const transcript = await readTranscript(env.DB, userId, transcriptId);
+  if (transcript === null) return null;
+  if (transcript.logVersion === null) {
+    const { results } = await env.DB.prepare(
       `SELECT position, kind, text, tool_name AS toolName, at, hash
-       FROM transcript_turns WHERE transcript_id = ? ORDER BY position LIMIT ? OFFSET ?`,
+         FROM transcript_turns WHERE transcript_id = ? ORDER BY position LIMIT ? OFFSET ?`,
     )
-    .bind(transcriptId, limit, offset)
-    .all<TranscriptTurn>();
-  return results;
+      .bind(transcriptId, limit, offset)
+      .all<TranscriptTurn>();
+    return results;
+  }
+  return (await readTranscriptTurns(env, transcript)).slice(
+    offset,
+    offset + limit,
+  );
 }
 
 export async function transcriptState(
-  db: D1Database,
+  env: TranscriptEnv,
   transcript: Transcript,
 ): Promise<TranscriptState> {
-  return {
-    transcriptId: transcript.transcriptId,
-    turnCount: transcript.turnCount,
-    chainHash: transcript.chainHash,
-    hashes: await readHashes(
-      db,
-      transcript.transcriptId,
-      0,
-      transcript.turnCount,
-    ),
-  };
+  return stateOf(transcript, await heldLog(env, transcript, true));
+}
+
+/** A damaged log reads as an empty session, so the writer resends whole. */
+function stateOf(transcript: Transcript, log: HeldLog): TranscriptState {
+  return log.intact
+    ? {
+        transcriptId: transcript.transcriptId,
+        turnCount: transcript.turnCount,
+        chainHash: transcript.chainHash,
+        hashes: log.turns.map((turn) => turn.hash),
+      }
+    : {
+        transcriptId: transcript.transcriptId,
+        turnCount: 0,
+        chainHash: "",
+        hashes: [],
+      };
 }
 
 /** The session's turns as JSON lines, after a header line, for DuckDB. */
@@ -662,25 +897,8 @@ const SELECT_SQL = `SELECT transcript_id AS transcriptId, user_id AS userId, cli
   session_id AS sessionId, cwd, git_branch AS gitBranch, project, model, title,
   turn_count AS turnCount, chain_hash AS chainHash, first_at AS firstAt,
   last_at AS lastAt, source_agent AS sourceAgent, source_client AS sourceClient,
-  created_at AS createdAt, updated_at AS updatedAt FROM transcripts`;
-
-async function readHashes(
-  db: D1Database,
-  transcriptId: string,
-  from: number,
-  to: number,
-): Promise<string[]> {
-  if (to <= from) return [];
-  const { results } = await db
-    .prepare(
-      `SELECT hash FROM transcript_turns
-        WHERE transcript_id = ? AND position >= ? AND position < ?
-        ORDER BY position`,
-    )
-    .bind(transcriptId, from, to)
-    .all<{ hash: string }>();
-  return results.map((row) => row.hash);
-}
+  created_at AS createdAt, updated_at AS updatedAt, log_version AS logVersion,
+  prompts, tool_calls AS toolCalls, errors FROM transcripts`;
 
 function titleOf(text: string): string {
   const line = text.trim().split("\n")[0].trim();
@@ -801,4 +1019,52 @@ function optional(
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   return text(value, field, max);
+}
+
+/** Sessions moved from `transcript_turns` to R2 per minute, and their byte budget. */
+export const MOVE_SESSIONS = 20;
+export const MOVE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * One minute of the move to R2: writes each not-yet-moved session's log
+ * from its `transcript_turns` rows, then commits the row with its counts
+ * and named ids, in the same guarded batch a write uses. The rows stay
+ * until the owner decides how logs are backed up; dropping them is the
+ * by-hand step after that (ADR-0022, amendment of 2026-11-29). A session a
+ * writer appends to meanwhile wins: the guard or the conditional put
+ * refuses the move, and the write moved it anyway.
+ */
+export async function moveTranscriptsToR2(env: TranscriptEnv) {
+  const { results } = await env.DB.prepare(
+    `${SELECT_SQL} WHERE log_version IS NULL ORDER BY updated_at DESC LIMIT ?`,
+  )
+    .bind(MOVE_SESSIONS)
+    .all<Transcript>();
+  let moved = 0;
+  let skipped = 0;
+  let bytes = 0;
+  for (const transcript of results) {
+    if (bytes >= MOVE_BYTES) break;
+    const log = await heldLog(env, transcript, false);
+    const row: Transcript = { ...transcript };
+    try {
+      const committed = await commit(env, row, log.turns, {
+        head: transcript,
+        etag: log.etag,
+        guard: transcript.turnCount,
+        rebuild: true,
+        freshMentions: [],
+        rows: { deleteFrom: null, insert: [] },
+      });
+      if (committed) moved++;
+      else skipped++;
+    } catch {
+      skipped++;
+    }
+    bytes += log.turns.reduce((sum, turn) => sum + turn.text.length, 0);
+  }
+  const left = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM transcripts WHERE log_version IS NULL",
+  ).first<{ n: number }>();
+  return { moved, skipped, left: left?.n ?? 0 };
 }
