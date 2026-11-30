@@ -269,7 +269,9 @@ describe("current vector candidates", () => {
         name: "search",
         arguments: { query: "zeppelin" },
       },
-      "vitest",
+      // Its own agent: since #36 another file's late call log can land in
+      // this runtime, so the row read back below has to be this call's.
+      "vector-candidates-test",
       undefined,
       {},
       hybrid,
@@ -280,7 +282,7 @@ describe("current vector candidates", () => {
     ]);
     const logged = await db
       .prepare(
-        "SELECT rerank_json FROM mcp_calls WHERE tool = 'search' ORDER BY at DESC LIMIT 1",
+        "SELECT rerank_json FROM mcp_calls WHERE agent = 'vector-candidates-test' AND tool = 'search'",
       )
       .first<{ rerank_json: string }>();
     expect(JSON.parse(logged?.rerank_json ?? "null")).toMatchObject({

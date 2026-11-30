@@ -46,6 +46,13 @@ const settings = {
 };
 const sessionEnv = { DB: env.DB, SESSION_SECRET };
 
+/**
+ * Every console request here carries this, so the auth_events reads see this
+ * file's events only: since #36 another file's late writes can land in this
+ * runtime, and a failed login has no user to scope by.
+ */
+const USER_AGENT = "password-signup-test";
+
 function request(
   path: string,
   fields: Record<string, string>,
@@ -53,7 +60,7 @@ function request(
 ) {
   return new Request(`https://valise.test${path}`, {
     method: "POST",
-    headers: { origin },
+    headers: { origin, "user-agent": USER_AGENT },
     body: new URLSearchParams(fields),
   });
 }
@@ -314,7 +321,11 @@ describe("password signup admission", () => {
     await response.text();
     await waitOnExecutionContext(ctx);
     expect(
-      await env.DB.prepare("SELECT user_id, outcome FROM mcp_calls").first(),
+      await env.DB.prepare(
+        "SELECT user_id, outcome FROM mcp_calls WHERE user_id = ?",
+      )
+        .bind(user.userId)
+        .first(),
     ).toMatchObject({ user_id: user.userId, outcome: "unauthorized" });
     const bearerEnv = { DB: env.DB, TOKEN_PEPPER: "test-only-pepper" };
     const minted = await mintBearerToken(bearerEnv, {
@@ -434,8 +445,10 @@ describe("password signup admission", () => {
     );
     expect(
       await env.DB.prepare(
-        "SELECT user_id, kind, detail FROM auth_events",
-      ).first(),
+        "SELECT user_id, kind, detail FROM auth_events WHERE user_agent = ?",
+      )
+        .bind(USER_AGENT)
+        .first(),
     ).toMatchObject({
       user_id: user.userId,
       kind: "console_login",
@@ -468,8 +481,10 @@ describe("password signup admission", () => {
       role: "member",
     });
     const events = await env.DB.prepare(
-      "SELECT kind, user_id FROM auth_events ORDER BY rowid",
-    ).all();
+      "SELECT kind, user_id FROM auth_events WHERE user_agent = ? ORDER BY rowid",
+    )
+      .bind(USER_AGENT)
+      .all();
     expect(events.results).toEqual([
       { kind: "console_login_failed", user_id: null },
       { kind: "console_login", user_id: user.userId },

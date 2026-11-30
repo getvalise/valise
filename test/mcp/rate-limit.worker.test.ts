@@ -10,6 +10,12 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mcpHandler } from "../../workers/mcp";
 
+/**
+ * This file's OAuth client. Since #36 other files' late call logs can land
+ * in this runtime, so every read of mcp_calls here is scoped to it.
+ */
+const CLIENT = "rate-limit-test";
+
 afterEach(async () => {
   await env.DB.prepare("DELETE FROM mcp_calls").run();
 });
@@ -21,7 +27,7 @@ function limiter(success = false) {
 async function send(request: Request, binding = limiter()) {
   const ctx = createExecutionContext();
   Object.assign(ctx, {
-    auth: { clientId: "opencode-test", scope: ["search:read", "skills:read"] },
+    auth: { clientId: CLIENT, scope: ["search:read", "skills:read"] },
     props: { userId: "local" },
   });
   const response = await mcpHandler.fetch(
@@ -84,8 +90,10 @@ describe("MCP admission failures", () => {
     });
     expect(
       await env.DB.prepare(
-        "SELECT outcome, status, error_code, error_message FROM mcp_calls",
-      ).first(),
+        "SELECT outcome, status, error_code, error_message FROM mcp_calls WHERE principal = ?",
+      )
+        .bind(CLIENT)
+        .first(),
     ).toEqual({
       outcome: "rate_limited",
       status: 429,
@@ -105,7 +113,11 @@ describe("MCP admission failures", () => {
     expect(response.headers.get("retry-after")).toBe("60");
     expect(await response.text()).toBe("");
     expect(
-      await env.DB.prepare("SELECT outcome, status FROM mcp_calls").first(),
+      await env.DB.prepare(
+        "SELECT outcome, status FROM mcp_calls WHERE principal = ?",
+      )
+        .bind(CLIENT)
+        .first(),
     ).toEqual({ outcome: "rate_limited", status: 429 });
   });
 
@@ -119,7 +131,11 @@ describe("MCP admission failures", () => {
     expect(response.headers.get("retry-after")).toBe("60");
     expect(await response.text()).toBe("");
     expect(
-      await env.DB.prepare("SELECT outcome, status FROM mcp_calls").first(),
+      await env.DB.prepare(
+        "SELECT outcome, status FROM mcp_calls WHERE principal = ?",
+      )
+        .bind(CLIENT)
+        .first(),
     ).toEqual({ outcome: "rate_limited", status: 429 });
   });
 });
@@ -160,9 +176,12 @@ describe("rate-limit buckets without mcp-method headers", () => {
     expect((await send(call("tools/list", 62), binding)).status).toBe(200);
     const { results } = await env.DB.prepare(
       `SELECT method, limiter_method, outcome FROM mcp_calls
-        WHERE method != 'resources/list' OR outcome = 'rate_limited'
+        WHERE principal = ?
+          AND (method != 'resources/list' OR outcome = 'rate_limited')
         ORDER BY method`,
-    ).all();
+    )
+      .bind(CLIENT)
+      .all();
     // Calls in one clock tick tie on `at`, so the order asserted is by method.
     expect(results).toEqual([
       { method: "initialize", limiter_method: "initialize", outcome: "ok" },

@@ -14,7 +14,7 @@ import {
 import { readMemoryUsage } from "~/concepts/memories";
 import { readSkillUsage } from "~/concepts/skills";
 import { type ObservedCall, observeCall } from "~/mcp/observe";
-import { callMcp } from "./fixture-worker";
+import { callMcp as callAs } from "./fixture-worker";
 
 /**
  * The call log is the only record of what a client actually sent, so what it
@@ -22,6 +22,22 @@ import { callMcp } from "./fixture-worker";
  */
 
 const db = env.DB;
+
+/**
+ * This file's calls act as their own user. Since #36 one Workers runtime
+ * serves many files, and another file's call log, written behind
+ * `waitUntil`, can land here late; the call log's readers total per user,
+ * so a user of its own is what keeps every count here this file's.
+ */
+const USER = "logging-test";
+const callMcp = (
+  method: string,
+  params: Record<string, unknown>,
+  agent = "vitest",
+  accept?: string,
+  headers: Record<string, string> = {},
+) =>
+  callAs(method, params, agent, accept, { "x-valise-user": USER, ...headers });
 
 afterEach(async () => {
   for (const table of [
@@ -40,7 +56,7 @@ afterEach(async () => {
 });
 
 async function logged(): Promise<CallRow[]> {
-  return readCalls(env, "local", {
+  return readCalls(env, USER, {
     windowHours: 24,
     tool: null,
     client: null,
@@ -300,7 +316,7 @@ describe("the MCP call log", () => {
       arguments: { id, why: "picking this up now" },
     });
 
-    const said = await readCalls(env, "local", {
+    const said = await readCalls(env, USER, {
       windowHours: 24,
       tool: null,
       client: null,
@@ -338,7 +354,7 @@ describe("the MCP call log", () => {
       arguments: { id: "memory:mem_gone" },
     });
 
-    const usage = await readMemoryUsage(db, "local");
+    const usage = await readMemoryUsage(db, USER);
     expect(usage.get(id)?.fetches).toBe(2);
     expect(usage.get(id)).toMatchObject({ appearances: 1 });
     expect(usage.get(id)?.lastFetched).toBeGreaterThan(0);
@@ -355,7 +371,7 @@ describe("the MCP call log", () => {
     expect(published.value.result.isError).not.toBe(true);
     await callMcp("prompts/list", {});
     expect(
-      (await readSkillUsage(db, "local", ["capture-this"])).has("capture-this"),
+      (await readSkillUsage(db, USER, ["capture-this"])).has("capture-this"),
     ).toBe(false);
     expect(
       (await callMcp("prompts/get", { name: "capture-this" })).value.error,
@@ -364,7 +380,7 @@ describe("the MCP call log", () => {
       (await callMcp("prompts/get", { name: "capture-this" })).value.error,
     ).toBeUndefined();
     await callMcp("prompts/get", { name: "missing-skill" });
-    const usage = await readSkillUsage(db, "local", [
+    const usage = await readSkillUsage(db, USER, [
       "capture-this",
       "missing-skill",
     ]);
@@ -391,7 +407,7 @@ describe("the MCP call log", () => {
     ) VALUES (?, 1, 'loopback', ?, ?, '{', 'ok', 200, 1)`)
         .bind(`cal_${crypto.randomUUID()}`, method, tool)
         .run();
-      expect(await readSkillUsage(db, "local", ["capture-this"])).toEqual(
+      expect(await readSkillUsage(db, USER, ["capture-this"])).toEqual(
         new Map(),
       );
     },
@@ -407,7 +423,7 @@ describe("the MCP call log", () => {
       uri: "skill://capture-this/SKILL.md",
     });
 
-    const usage = await readSkillUsage(db, "local", ["capture-this"]);
+    const usage = await readSkillUsage(db, USER, ["capture-this"]);
     expect(usage.get("capture-this")).toMatchObject({
       asTool: 1,
       viaGetSkill: 1,
@@ -431,21 +447,21 @@ describe("the MCP call log", () => {
       name: "fetch",
       arguments: { id, extra: "x".repeat(10000) },
     });
-    expect((await readMemoryUsage(db, "local")).get(id)?.fetches).toBe(1);
+    expect((await readMemoryUsage(db, USER)).get(id)?.fetches).toBe(1);
     await db
       .prepare(`INSERT INTO mcp_calls (
       call_id, at, user_id, transport, method, tool, args_json, args_bytes, outcome, status, duration_ms
-    ) VALUES ('legacy-fetch', ?, 'local', 'loopback', 'tools/call', 'fetch', ?, 50, 'ok', 200, 1)`)
+    ) VALUES ('legacy-fetch', ?, 'logging-test', 'loopback', 'tools/call', 'fetch', ?, 50, 'ok', 200, 1)`)
       .bind(Date.now(), JSON.stringify({ id }))
       .run();
-    expect((await readMemoryUsage(db, "local")).get(id)?.fetches).toBe(2);
+    expect((await readMemoryUsage(db, USER)).get(id)?.fetches).toBe(2);
   });
 
   it("counts only delivered search ids, capped and deduplicated, without fetching", async () => {
     const call: ObservedCall = {
       startedAt: Date.now(),
       transport: "loopback",
-      userId: "local",
+      userId: USER,
       principal: "test",
       agent: "test",
       client: "test",
@@ -487,7 +503,7 @@ describe("the MCP call log", () => {
       );
       await waitOnExecutionContext(ctx);
     }
-    const usage = await readMemoryUsage(db, "local");
+    const usage = await readMemoryUsage(db, USER);
     expect(usage.get("memory:mem_0")).toEqual({
       appearances: 2,
       fetches: 0,
@@ -509,7 +525,7 @@ describe("the MCP call log", () => {
     );
     await waitOnExecutionContext(ctx);
     expect(
-      (await readMemoryUsage(db, "local")).get("memory:mem_0")?.appearances,
+      (await readMemoryUsage(db, USER)).get("memory:mem_0")?.appearances,
     ).toBe(2);
   });
 
@@ -521,7 +537,7 @@ describe("the MCP call log", () => {
         `INSERT INTO mcp_calls (
            call_id, at, user_id, transport, method, args_json, args_bytes,
            outcome, status, duration_ms
-         ) VALUES (?, ?, 'local', 'loopback', 'resources/read', ?, ?, 'ok', 200, 1)`,
+         ) VALUES (?, ?, 'logging-test', 'loopback', 'resources/read', ?, ?, 'ok', 200, 1)`,
       )
       .bind(
         `cal_${crypto.randomUUID()}`,
@@ -531,7 +547,7 @@ describe("the MCP call log", () => {
       )
       .run();
 
-    const usage = await readSkillUsage(db, "local", ["capture-this"]);
+    const usage = await readSkillUsage(db, USER, ["capture-this"]);
     expect(usage.get("capture-this")?.asResource).toBe(1);
   });
 
@@ -604,7 +620,7 @@ describe("the MCP call log", () => {
       arguments: { title: "incomplete" },
     });
 
-    const activity = await readActivity(env, "local", {
+    const activity = await readActivity(env, USER, {
       windowHours: 24,
       tool: null,
       client: null,
@@ -639,7 +655,7 @@ describe("the MCP call log", () => {
     });
 
     const narrowed = (fields: Record<string, string>) =>
-      readCalls(env, "local", {
+      readCalls(env, USER, {
         windowHours: 24,
         tool: null,
         client: null,
@@ -668,7 +684,7 @@ describe("the MCP call log", () => {
       arguments: { title: "incomplete" },
     });
 
-    const refused = await readCalls(env, "local", {
+    const refused = await readCalls(env, USER, {
       windowHours: 24,
       tool: null,
       client: null,
@@ -696,7 +712,8 @@ describe("the MCP call log", () => {
     const removed = await trimActivity(env, now);
     expect(removed.calls).toBe(1);
     const kept = await db
-      .prepare("SELECT call_id FROM mcp_calls")
+      .prepare("SELECT call_id FROM mcp_calls WHERE user_id = ?")
+      .bind(USER)
       .all<{ call_id: string }>();
     expect(kept.results).toHaveLength(1);
     expect(kept.results[0].call_id).not.toBe("cal_old");

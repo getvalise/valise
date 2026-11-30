@@ -124,7 +124,7 @@ describe("MCP memory subjects", () => {
 
     const calls = await db
       .prepare(
-        "SELECT tool, required_scope, target_id FROM mcp_calls WHERE tool IN ('save_subject','edit_subject','list_subjects') ORDER BY rowid LIMIT 3",
+        "SELECT tool, required_scope, target_id FROM mcp_calls WHERE agent = 'model-a' AND tool IN ('save_subject','edit_subject','list_subjects') ORDER BY rowid LIMIT 3",
       )
       .all();
     expect(calls.results).toEqual([

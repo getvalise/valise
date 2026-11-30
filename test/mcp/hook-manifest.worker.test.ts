@@ -71,10 +71,13 @@ async function decide(
     .run();
 }
 
-async function bearer(scopes: McpScope[]): Promise<string> {
+async function bearer(
+  scopes: McpScope[],
+  label = `runner-${crypto.randomUUID()}`,
+): Promise<string> {
   const minted = await mintBearerToken(
     { DB: env.DB, TOKEN_PEPPER: "local-test-token-pepper" },
-    { userId: "local", label: `runner-${crypto.randomUUID()}`, scopes },
+    { userId: "local", label, scopes },
   );
   return minted.token;
 }
@@ -222,12 +225,17 @@ describe("GET /mcp/hooks/manifest", () => {
   });
 
   it("records the call in mcp_calls", async () => {
-    await request("/mcp/hooks/manifest", await bearer(["hooks:exec"]));
+    // The row is this token's: since #36 another file's late call log can
+    // land in this runtime, and SELF.fetch leaves this one's behind waitUntil.
+    const label = `runner-${crypto.randomUUID()}`;
+    await request("/mcp/hooks/manifest", await bearer(["hooks:exec"], label));
     await expect
       .poll(async () =>
         env.DB.prepare(
-          "SELECT method, required_scope AS scope, outcome FROM mcp_calls",
-        ).all(),
+          "SELECT method, required_scope AS scope, outcome FROM mcp_calls WHERE principal = ?",
+        )
+          .bind(label)
+          .all(),
       )
       .toMatchObject({
         results: [

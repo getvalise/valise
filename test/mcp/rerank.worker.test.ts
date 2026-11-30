@@ -101,7 +101,7 @@ async function titles(bindings: Partial<Env> = KEY): Promise<string[]> {
   const { value } = await callMcp(
     "tools/call",
     { name: "search", arguments: { query: "lantern", limit: 50 } },
-    "vitest",
+    AGENT,
     undefined,
     {},
     bindings,
@@ -112,12 +112,20 @@ async function titles(bindings: Partial<Env> = KEY): Promise<string[]> {
   );
 }
 
+/**
+ * This file's searches run as their own agent. Since #36 another file's
+ * late call log can land in this runtime, so the row read back is this
+ * file's newest search, not the runtime's.
+ */
+const AGENT = "rerank-test";
+
 /** The rerank stage the newest `search` row recorded, parsed. */
 async function loggedRerank(): Promise<Record<string, unknown> | null> {
   const row = await db
     .prepare(
-      "SELECT rerank_json FROM mcp_calls WHERE tool = 'search' ORDER BY at DESC LIMIT 1",
+      "SELECT rerank_json FROM mcp_calls WHERE agent = ? AND tool = 'search' ORDER BY at DESC, rowid DESC LIMIT 1",
     )
+    .bind(AGENT)
     .first<{ rerank_json: string | null }>();
   return row?.rerank_json ? JSON.parse(row.rerank_json) : null;
 }
@@ -196,7 +204,7 @@ describe("search with Jev", () => {
     const { value } = await callMcp(
       "tools/call",
       { name: "search", arguments: { query: "zeppelin" } },
-      "vitest",
+      AGENT,
       undefined,
       {},
       KEY,

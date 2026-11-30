@@ -13,6 +13,12 @@ import { mcpHandler } from "../../workers/mcp";
  * call that way; these pin the preflight paths that could still do it.
  */
 
+/**
+ * This file's OAuth client. Since #36 other files' late call logs can land
+ * in this runtime, so every read of mcp_calls here is scoped to it.
+ */
+const CLIENT = "response-ids-test";
+
 afterEach(async () => {
   await env.DB.prepare("DELETE FROM mcp_calls").run();
 });
@@ -20,7 +26,7 @@ afterEach(async () => {
 async function send(body: unknown, scope = ["search:read", "skills:read"]) {
   const ctx = createExecutionContext();
   Object.assign(ctx, {
-    auth: { clientId: "opencode-test", scope },
+    auth: { clientId: CLIENT, scope },
     props: { userId: "local" },
   });
   const response = await mcpHandler.fetch(
@@ -68,7 +74,9 @@ describe("preflight responses to an id-less tools/call", () => {
     expect(body).not.toMatchObject({ id: null });
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(
-      await env.DB.prepare("SELECT outcome FROM mcp_calls").first(),
+      await env.DB.prepare("SELECT outcome FROM mcp_calls WHERE principal = ?")
+        .bind(CLIENT)
+        .first(),
     ).toEqual({ outcome });
   });
 
@@ -103,7 +111,11 @@ describe("JSON-RPC batches", () => {
       await env.DB.prepare("SELECT count(*) AS n FROM todos").first(),
     ).toEqual({ n: 0 });
     expect(
-      await env.DB.prepare("SELECT method, outcome FROM mcp_calls").first(),
+      await env.DB.prepare(
+        "SELECT method, outcome FROM mcp_calls WHERE principal = ?",
+      )
+        .bind(CLIENT)
+        .first(),
     ).toEqual({ method: "POST", outcome: "protocol_error" });
   });
 });

@@ -1,5 +1,5 @@
 import { env, SELF } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { McpScope } from "~/auth/scopes";
 import {
@@ -123,17 +123,17 @@ describe("MCP attachment resources", () => {
         .poll(
           async () =>
             await env.DB.prepare(
-              "SELECT count(*) AS n FROM mcp_calls WHERE method = 'resources/read' AND required_scope = ? AND outcome = 'ok'",
+              "SELECT count(*) AS n FROM mcp_calls WHERE principal LIKE ? AND method = 'resources/read' AND required_scope = ? AND outcome = 'ok'",
             )
-              .bind(scope)
+              .bind(`${run}:%`, scope)
               .first<number>("n"),
         )
         .toBe(1);
       expect(
         await env.DB.prepare(
-          "SELECT count(*) AS n FROM mcp_calls WHERE method = 'resources/read' AND required_scope = ? AND outcome = 'insufficient_scope'",
+          "SELECT count(*) AS n FROM mcp_calls WHERE principal LIKE ? AND method = 'resources/read' AND required_scope = ? AND outcome = 'insufficient_scope'",
         )
-          .bind(scope)
+          .bind(`${run}:%`, scope)
           .first("n"),
       ).toBe(3);
     },
@@ -272,6 +272,17 @@ async function fixture(concept: "todo" | "memory") {
   return { target, file };
 }
 
+/**
+ * Each test's bearer labels share a prefix, and its call-log reads filter on
+ * it: since #36 one runtime serves many files, and a call made through
+ * SELF.fetch writes its row behind waitUntil, so another test's row can land
+ * late.
+ */
+let run = "";
+beforeEach(() => {
+  run = crypto.randomUUID();
+});
+
 async function rpc(
   method: string,
   params: Record<string, unknown>,
@@ -280,7 +291,7 @@ async function rpc(
 ) {
   const minted = await mintBearerToken(
     { DB: env.DB, TOKEN_PEPPER: "local-test-token-pepper" },
-    { userId, label: crypto.randomUUID(), scopes },
+    { userId, label: `${run}:${crypto.randomUUID()}`, scopes },
   );
   const response = await SELF.fetch(
     new Request("http://localhost/mcp", {

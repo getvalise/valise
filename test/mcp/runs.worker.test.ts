@@ -15,6 +15,13 @@ import {
 const db = env.DB;
 const MINUTE = 60 * 1000;
 
+/**
+ * Every row here is this user's, and every read is for it. Since #36 one
+ * runtime serves many files, and another file's call log, written behind
+ * `waitUntil`, can land here late as the newest run.
+ */
+const USER = "runs-test";
+
 /** One reading, so a span assertion is exact rather than within a millisecond. */
 const NOW = Date.now();
 
@@ -54,11 +61,12 @@ async function call(
       `INSERT INTO mcp_calls (
          call_id, at, transport, user_id, agent, client, method, tool, args_json,
          intent, outcome, status, duration_ms, session, session_name
-       ) VALUES (?, ?, 'loopback', 'local', ?, ?, ?, ?, ?, ?, ?, 200, ?, ?, ?)`,
+       ) VALUES (?, ?, 'loopback', ?, ?, ?, ?, ?, ?, ?, ?, 200, ?, ?, ?)`,
     )
     .bind(
       `cal_${crypto.randomUUID()}`,
       NOW - minutesAgo * MINUTE,
+      USER,
       row.agent,
       row.client ?? "test",
       row.method ?? "tools/call",
@@ -81,7 +89,7 @@ describe("grouping calls into runs", () => {
     // Past the ten minute gap, so this is a second run.
     await call(20, { agent: "codex" });
 
-    const runs = await readRuns(env, "local", filters, "recent");
+    const runs = await readRuns(env, USER, filters, "recent");
     expect(runs).toHaveLength(2);
     expect(runs[0].calls).toHaveLength(1);
     expect(runs[1].calls).toHaveLength(3);
@@ -94,7 +102,7 @@ describe("grouping calls into runs", () => {
     await call(10, { agent: "claude-code" });
     await call(9, { agent: "codex" });
 
-    const runs = await readRuns(env, "local", filters, "recent");
+    const runs = await readRuns(env, USER, filters, "recent");
     expect(runs).toHaveLength(2);
     expect(runs.map((run) => run.agent).sort()).toEqual([
       "claude-code",
@@ -106,7 +114,7 @@ describe("grouping calls into runs", () => {
     await call(10, { agent: "codex", client: "cli" });
     await call(10, { agent: "codex", client: "desktop" });
 
-    const runs = await readRuns(env, "local", filters, "recent");
+    const runs = await readRuns(env, USER, filters, "recent");
     expect(runs).toHaveLength(2);
   });
 
@@ -117,7 +125,7 @@ describe("grouping calls into runs", () => {
     // A listing carries no tool, so it counts as a call and not as a tool.
     await call(9, { agent: "codex", tool: null, durationMs: 2 });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.calls).toHaveLength(4);
     expect(run.tools).toBe(2);
     expect(run.errors).toBe(1);
@@ -132,7 +140,7 @@ describe("grouping calls into runs", () => {
     });
     await call(9, { agent: "codex", tool: "create_todo" });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.recovered).toBe(true);
     expect(run.repeated).toBe(false);
   });
@@ -145,7 +153,7 @@ describe("grouping calls into runs", () => {
       outcome: "invalid_input",
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.recovered).toBe(false);
   });
 
@@ -161,7 +169,7 @@ describe("grouping calls into runs", () => {
       args: '{"query":"duckdb"}',
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.repeated).toBe(true);
   });
 
@@ -173,7 +181,7 @@ describe("grouping calls into runs", () => {
     });
     await call(9, { agent: "codex", tool: "search", args: '{"query":"bm25"}' });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.repeated).toBe(false);
   });
 
@@ -185,7 +193,7 @@ describe("grouping calls into runs", () => {
       intent: "Starting on the rank work the user asked about.",
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.intent).toBe("Starting on the rank work the user asked about.");
   });
 
@@ -195,7 +203,7 @@ describe("grouping calls into runs", () => {
         `INSERT INTO mcp_calls (
            call_id, at, transport, user_id, agent, client, method, args_json,
            outcome, status, duration_ms
-         ) VALUES (?, ?, 'oauth', 'local', ?, 'oauth', 'initialize', ?, 'ok', 200, 3)`,
+         ) VALUES (?, ?, 'oauth', 'runs-test', ?, 'oauth', 'initialize', ?, 'ok', 200, 3)`,
       )
       .bind(
         `cal_${crypto.randomUUID()}`,
@@ -211,7 +219,7 @@ describe("grouping calls into runs", () => {
       client: "oauth",
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.caller).toBe("claude-code 2.4.1");
   });
 
@@ -221,7 +229,7 @@ describe("grouping calls into runs", () => {
       client: "oauth",
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.caller).toBe("Claude Code");
   });
 
@@ -231,14 +239,14 @@ describe("grouping calls into runs", () => {
       client: "oauth",
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.caller).toBe("acme");
   });
 
   it("leaves a plain agent name alone", async () => {
     await call(10, { agent: "codex" });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.caller).toBe("codex");
   });
 
@@ -251,14 +259,14 @@ describe("grouping calls into runs", () => {
     await call(120, { agent: "slow", outcome: "tool_error" });
     await call(112, { agent: "slow", outcome: "tool_error" });
 
-    expect((await readRuns(env, "local", filters, "recent"))[0].agent).toBe(
+    expect((await readRuns(env, USER, filters, "recent"))[0].agent).toBe(
       "quick",
     );
-    expect((await readRuns(env, "local", filters, "longest"))[0].agent).toBe(
+    expect((await readRuns(env, USER, filters, "longest"))[0].agent).toBe(
       "slow",
     );
 
-    const byErrors = await readRuns(env, "local", filters, "errors");
+    const byErrors = await readRuns(env, USER, filters, "errors");
     expect(byErrors[0].agent).toBe("slow");
     expect(byErrors[0].errors).toBe(2);
   });
@@ -272,7 +280,7 @@ describe("grouping calls into runs", () => {
     await call(25, { agent: "short" });
     await call(20, { agent: "short" });
 
-    const runs = await readRuns(env, "local", filters, "recent");
+    const runs = await readRuns(env, USER, filters, "recent");
     expect(runs.map((run) => run.agent)).toEqual(["long", "short"]);
     expect(runs[0].lastAt).toBe(NOW);
   });
@@ -289,13 +297,13 @@ describe("grouping calls into runs", () => {
       tool: null,
     });
 
-    const runs = await readRuns(env, "local", filters, "recent");
+    const runs = await readRuns(env, USER, filters, "recent");
     expect(runs).toHaveLength(1);
     expect(runs[0].calls.map((row) => row.tool)).toEqual(["list_ready"]);
 
     const everything = await readRuns(
       env,
-      "local",
+      USER,
       { ...filters, handshakes: true },
       "recent",
     );
@@ -309,7 +317,7 @@ describe("grouping calls into runs", () => {
     await call(24, { agent: "codex", method: "tools/list", tool: null });
     await call(16, { agent: "codex", tool: "fetch" });
 
-    expect(await readRuns(env, "local", filters, "recent")).toHaveLength(2);
+    expect(await readRuns(env, USER, filters, "recent")).toHaveLength(2);
   });
 
   it("keeps a handshake that failed", async () => {
@@ -320,7 +328,7 @@ describe("grouping calls into runs", () => {
       outcome: "protocol_error",
     });
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.calls[0].outcome).toBe("protocol_error");
   });
 
@@ -344,7 +352,7 @@ describe("grouping calls into runs", () => {
     // No plugin, so no session: it still falls back to the gap heuristic.
     await call(9, { agent: "claude-code" });
 
-    const runs = await readRuns(env, "local", filters, "recent");
+    const runs = await readRuns(env, USER, filters, "recent");
     expect(runs).toHaveLength(3);
     const named = runs.find((run) => run.session === "a");
     expect(named?.calls).toHaveLength(2);
@@ -357,7 +365,7 @@ describe("grouping calls into runs", () => {
       await call(60 - minute, { agent: "chatty" });
     }
 
-    const [run] = await readRuns(env, "local", filters, "recent");
+    const [run] = await readRuns(env, USER, filters, "recent");
     expect(run.calls).toHaveLength(40);
     expect(run.spanMs).toBe(39 * MINUTE);
   });
@@ -383,7 +391,7 @@ describe("the sessions the connections page lists", () => {
            call_id, at, transport, user_id, principal, agent, client, method,
            outcome, status, duration_ms, session, session_name, client_info,
            host, plugin, user_agent
-         ) VALUES (?, ?, 'oauth', 'local', 'claude-code-metadata',
+         ) VALUES (?, ?, 'oauth', 'runs-test', 'claude-code-metadata',
                    'claude-code-metadata', 'oauth', ?, 'ok', 200, 1,
                    ?, ?, ?, ?, ?, ?)`,
       )
@@ -429,7 +437,7 @@ describe("the sessions the connections page lists", () => {
       plugin: "valise/0.3.0",
     });
 
-    const sessions = await readClientSessions(env, "local", NOW);
+    const sessions = await readClientSessions(env, USER, NOW);
     expect(sessions.map((s) => s.sessionName)).toEqual([
       "kampala-7",
       "valise-34",
@@ -449,7 +457,7 @@ describe("the sessions the connections page lists", () => {
     await seen(9, { clientInfo: "claude-code 2.1.274" });
     await seen(8, { clientInfo: "claude-code 2.1.274" });
 
-    const sessions = await readClientSessions(env, "local", NOW);
+    const sessions = await readClientSessions(env, USER, NOW);
     expect(sessions.map((s) => [s.clientInfo, s.toolCalls])).toEqual([
       ["claude-code 2.1.274", 2],
       ["claude-code 2.1.302", 1],
@@ -468,7 +476,7 @@ describe("the sessions the connections page lists", () => {
     await seen(18, { userAgent });
     await seen(17, { userAgent });
 
-    const sessions = await readClientSessions(env, "local", NOW);
+    const sessions = await readClientSessions(env, USER, NOW);
     expect(sessions).toHaveLength(1);
     expect(sessions[0]).toMatchObject({
       clientInfo: "codex-mcp-client 0.163.0",
@@ -481,6 +489,6 @@ describe("the sessions the connections page lists", () => {
   it("leaves out calls older than a week", async () => {
     await seen(8 * 24 * 60, { session: "stale" });
 
-    expect(await readClientSessions(env, "local", NOW)).toEqual([]);
+    expect(await readClientSessions(env, USER, NOW)).toEqual([]);
   });
 });
