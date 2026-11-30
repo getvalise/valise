@@ -100,3 +100,67 @@ describe("the Codex manifest", () => {
     expect(server.url).toMatch(/^https:\/\/[^$]+\/mcp$/);
   });
 });
+
+describe("the Antigravity plugin", () => {
+  const read = (file: string) =>
+    JSON.parse(readFileSync(path.join(PLUGIN, file), "utf8"));
+
+  test("carries the same version as the Claude Code manifest", () => {
+    const manifest = read(".antigravity-plugin/plugin.json");
+    const server = read("mcp_config.json").mcpServers.valise;
+    expect(manifest.version).toBe(VERSION);
+    expect(server.headers["X-Valise-Plugin"]).toBe(`valise/${VERSION}`);
+  });
+
+  // Antigravity takes `serverUrl` or `url`, refuses `httpUrl`, and checks the
+  // URL against the server's resource, so no trailing slash or placeholder.
+  test("names the endpoint as serverUrl, exactly", () => {
+    const server = read("mcp_config.json").mcpServers.valise;
+    expect(server.serverUrl).toMatch(/^https:\/\/[^$]+\/mcp$/);
+  });
+
+  // Plugin hooks run with the plugin root as their directory, and
+  // Antigravity's input names no event, so each command passes its own.
+  test("runs the shared hook script by relative path, naming the event", () => {
+    const groups = Object.values(read("hooks.json")) as Record<
+      string,
+      { command: string }[]
+    >[];
+    const commands = groups.flatMap((group) =>
+      Object.entries(group).flatMap(([event, handlers]) =>
+        handlers.map((handler) => [event, handler.command]),
+      ),
+    );
+    expect(commands).toEqual([
+      [
+        "SessionStart",
+        "node ./scripts/valise-hook.mjs --antigravity SessionStart",
+      ],
+      ["Stop", "node ./scripts/valise-hook.mjs --antigravity Stop"],
+    ]);
+  });
+
+  // The published schema refuses unknown top-level keys.
+  test("keeps the manifest to fields the schema knows", () => {
+    const allowed = new Set([
+      "$schema",
+      "name",
+      "displayName",
+      "description",
+      "version",
+      "logo",
+      "suggestedPrompts",
+      "skills",
+      "disabled",
+      "author",
+      "homepage",
+      "repository",
+      "license",
+      "keywords",
+      "extensions",
+    ]);
+    const manifest = read(".antigravity-plugin/plugin.json");
+    expect(Object.keys(manifest).filter((k) => !allowed.has(k))).toEqual([]);
+    expect(manifest.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+  });
+});

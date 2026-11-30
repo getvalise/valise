@@ -63,7 +63,7 @@ codex mcp add valise --url https://<your-host>/mcp --oauth-client-registration C
 
 In Claude web, add the URL as a custom connector; it then syncs to mobile. In ChatGPT web, open **Plugins**, choose **Add custom MCP server**, enter the same URL and complete the consent screen. ChatGPT cannot reach `localhost`.
 
-The [`clients/valise/`](clients/valise/README.md) plugin for Claude Code and Codex adds hooks that nudge memory capture and recall on top of the connector.
+The [`clients/valise/`](clients/valise/README.md) plugin for Claude Code, Codex and Antigravity adds hooks that nudge memory capture and recall on top of the connector.
 
 ## Capture from the browser and the phone
 

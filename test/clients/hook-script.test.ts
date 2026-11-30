@@ -591,6 +591,144 @@ describe("--print", () => {
   });
 });
 
+describe("Antigravity", () => {
+  /** Antigravity's input: camelCase, no event name, session id or cwd. */
+  function antigravityInput(overrides: Record<string, unknown> = {}) {
+    return JSON.stringify({
+      conversationId: "conv-1",
+      workspacePaths: ["/tmp"],
+      transcriptPath: "/nonexistent/valise-hook-test/transcript.jsonl",
+      artifactDirectoryPath: "/nonexistent/valise-hook-test",
+      modelName: "gemini",
+      lastUserInput: "fix the build",
+      ...overrides,
+    });
+  }
+
+  function stopInput(overrides: Record<string, unknown> = {}) {
+    return antigravityInput({
+      executionNum: 0,
+      terminationReason: "model_stop",
+      fullyIdle: true,
+      ...overrides,
+    });
+  }
+
+  test("SessionStart injects the reminder as a system message", async () => {
+    const home = makeTempDir();
+    const result = await run(
+      ["--antigravity", "SessionStart"],
+      antigravityInput(),
+      envFor(home),
+    );
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual({
+      injectSteps: [{ systemMessage: { systemMessage: STARTUP_TEXT } }],
+    });
+  });
+
+  test("SessionStart names the project from the first workspace path", async () => {
+    const home = makeTempDir();
+    const dir = path.join(home, "work", "valise-wt");
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["-C", dir, "init", "-q"]);
+    execFileSync("git", [
+      "-C",
+      dir,
+      "remote",
+      "add",
+      "origin",
+      "git@github.com:someone/valise.git",
+    ]);
+    const result = await run(
+      ["--antigravity", "SessionStart"],
+      antigravityInput({ workspacePaths: [dir] }),
+      envFor(home),
+    );
+    expect(
+      JSON.parse(result.stdout).injectSteps[0].systemMessage.systemMessage,
+    ).toBe(`${RECALL_REMINDER_TEXT}\n\n${projectLine("valise")}`);
+  });
+
+  test("a silent hook still answers with an empty object", async () => {
+    const home = makeTempDir();
+    const configPath = writeConfig(
+      home,
+      JSON.stringify({ "recall-reminder": { enabled: false } }),
+    );
+    const result = await run(
+      ["--antigravity", "SessionStart"],
+      antigravityInput(),
+      envFor(home, configPath),
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({});
+  });
+
+  test("Stop continues with the nudge, then lets the continuation stop", async () => {
+    const home = makeTempDir();
+    const env = envFor(home);
+    const first = await run(["--antigravity", "Stop"], stopInput(), env);
+    expect(first.code).toBe(0);
+    expect(JSON.parse(first.stdout)).toEqual({
+      decision: "continue",
+      reason: CAPTURE_NUDGE_TEXT,
+    });
+    // Same user input: the agent is answering the nudge, so it may stop.
+    const continued = await run(["--antigravity", "Stop"], stopInput(), env);
+    expect(JSON.parse(continued.stdout)).toEqual({});
+  });
+
+  test("a Stop entry due every turn does not keep the agent going", async () => {
+    const home = makeTempDir();
+    const configPath = writeConfig(
+      home,
+      JSON.stringify({ "capture-nudge": { every_turns: 1 } }),
+    );
+    const env = envFor(home, configPath);
+    const outputs = [];
+    for (const input of ["one", "one", "two", "two"]) {
+      const result = await run(
+        ["--antigravity", "Stop"],
+        stopInput({ lastUserInput: input }),
+        env,
+      );
+      outputs.push(JSON.parse(result.stdout).decision ?? "stop");
+    }
+    expect(outputs).toEqual(["continue", "stop", "continue", "stop"]);
+  });
+
+  test("a stop for an error or the step limit says nothing", async () => {
+    const home = makeTempDir();
+    const env = envFor(home);
+    for (const terminationReason of ["error", "max_steps_exceeded"]) {
+      const result = await run(
+        ["--antigravity", "Stop"],
+        stopInput({ terminationReason }),
+        env,
+      );
+      expect(JSON.parse(result.stdout)).toEqual({});
+    }
+    // Neither advanced the turn counter: the next model stop is turn one.
+    const next = await run(["--antigravity", "Stop"], stopInput(), env);
+    expect(JSON.parse(next.stdout).decision).toBe("continue");
+  });
+
+  test("conversations keep their own turn counters", async () => {
+    const home = makeTempDir();
+    const env = envFor(home);
+    const a = await run(["--antigravity", "Stop"], stopInput(), env);
+    const b = await run(
+      ["--antigravity", "Stop"],
+      stopInput({ conversationId: "conv-2" }),
+      env,
+    );
+    expect(JSON.parse(a.stdout).decision).toBe("continue");
+    expect(JSON.parse(b.stdout).decision).toBe("continue");
+  });
+});
+
 describe("SessionStart names the project, offline", () => {
   /** A checkout whose origin names the repository `valise`. */
   function checkout(home: string): string {
