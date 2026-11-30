@@ -305,7 +305,8 @@ export default function Privacy() {
                 <td data-label="Recipient">MotherDuck</td>
                 <td data-label="What it receives">
                   Telemetry, which the operator copies there for performance
-                  analysis.
+                  analysis. The copy is kept no longer than the telemetry
+                  itself: 90 days, and removed when your account is deleted.
                 </td>
               </tr>
             </tbody>
