@@ -439,16 +439,20 @@ deletes.
 
 - Additive, applied by the deploy: `asset_versions` and version 1 for every
   ready asset.
-- By hand (`-- valise:by-hand`), run with `npm run db:migrate:prod` after the
-  owner agrees, owner decisions below:
+- By hand (`-- valise:by-hand`, `drizzle/0086_pages_data_fold.sql`), run
+  with `npm run db:migrate:prod`; the owner agreed to all three on
+  2026-11-30. `test/d1/pages-data-fold.worker.test.ts` runs it on rows shaped
+  like production's:
   - Link the Notion snapshot to its bookmark: revision 2 of
     source:src_0cdf2011-a819-4d2b-bf1d-f322a96917d5, with the same fields as
     revision 1 and asset:ast_90153aaf-97da-4817-8506-ac6555e7bbcd linked.
   - Fold each chain into its newest file. OpenCode: versions 1 to 4 of
     asset:ast_97118d1a-fcd2-433d-a170-e93fa735313d are the objects of
     ast_7e81b2c4-…, ast_0a5c2bdb-…, ast_7fb61e76-… and its own, in upload
-    order, each old file's title and description kept as its version's
-    `note`. Lutonhof: versions 1 to 3 of
+    order, each old file's title, less its "Superseded" marking, kept as its
+    version's `note`. A chain folds only whole: if any file in it is gone or
+    linked by a source, or its head already has a second version, the
+    migration leaves that chain alone. Lutonhof: versions 1 to 3 of
     asset:ast_63f5f9c9-2c24-40e8-8449-26950abad4f8 from ast_a3d25a90-…,
     ast_c986341c-… and its own. The older asset rows, their folder entries,
     processing rows, projections and page rows are deleted; their objects
