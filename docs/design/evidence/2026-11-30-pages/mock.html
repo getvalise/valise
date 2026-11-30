@@ -1,0 +1,245 @@
+<!doctype html>
+<!--
+  Static mock for the ADR-0026 amendment of 2026-11-30. Not served by the
+  Worker; screenshots of it are the phase-1 evidence. Colours are the
+  console's light tokens from styles/valise.css, copied so the file opens on
+  its own. Data is production's, after the data fold.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pages mock</title>
+<style>
+:root{
+  --background:oklch(0.962 0.018 84);--foreground:oklch(0.27 0.03 55);
+  --card:oklch(0.978 0.017 84);--primary:oklch(0.36 0.12 300);
+  --primary-foreground:oklch(0.97 0.015 85);--muted-foreground:oklch(0.47 0.035 62);
+  --border:oklch(0.875 0.02 82);--strong-rule:oklch(0.6 0.045 68);
+  --accent:oklch(0.915 0.022 85);--ok:oklch(0.47 0.08 140);
+  --tag:oklch(0.3 0.03 55);
+  --sans:"Helvetica Neue",Inter,Helvetica,Arial,system-ui,sans-serif;
+  --display:Futura,"Futura PT","Century Gothic","Avenir Next",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.45 var(--sans)}
+a{color:inherit;text-underline-offset:3px}
+.screen{display:none}
+body[data-screen="pages"] #pages, body[data-screen="bookmark"] #bookmark{display:grid}
+.frame{grid-template-columns:minmax(0,1fr) 420px;min-height:100vh}
+.main{padding:22px 28px;min-width:0}
+h1{font:600 26px/1.2 var(--display);margin:0 0 14px}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.tabs a{text-decoration:none;padding:8px 0;color:var(--muted-foreground)}
+.tabs a[aria-current]{color:var(--foreground);border-bottom:3px solid var(--primary);font-weight:600}
+.toolbar{display:flex;gap:10px;margin-bottom:14px}
+.search{flex:1;border:1px solid var(--strong-rule);border-radius:8px;padding:7px 10px;color:var(--muted-foreground);background:var(--card)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;padding:14px 12px;border-top:1px solid var(--border);align-items:start}
+.row:last-child{border-bottom:1px solid var(--border)}
+.row.open{background:var(--accent)}
+.title{font-weight:600;text-decoration:none}
+.meta{color:var(--muted-foreground);font-size:13.5px;margin-top:2px}
+.side{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.tags{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.tag{background:var(--tag);color:var(--primary-foreground);font:12px var(--mono);padding:2px 7px;border-radius:4px}
+.badge{font-size:12px;border:1px solid var(--ok);color:var(--ok);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--strong-rule);border-radius:7px;padding:5px 11px;font-size:13.5px;background:var(--card);text-decoration:none;white-space:nowrap}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+.btn.ghost{background:transparent}
+.pane{border-left:1px dashed var(--strong-rule);padding:22px 24px;background:var(--card)}
+.pane h2{font:600 20px/1.25 var(--sans);margin:0 0 4px}
+.eyebrow{text-transform:uppercase;letter-spacing:.06em;font-size:11.5px;color:var(--muted-foreground);margin:0 0 6px}
+.section{border-top:1px solid var(--border);padding-top:14px;margin-top:16px}
+.section h3{font-size:13px;margin:0 0 8px;font-weight:600}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.muted{color:var(--muted-foreground)}
+.link{font:13px var(--mono);background:var(--background);border:1px solid var(--border);border-radius:6px;padding:6px 8px;overflow-wrap:anywhere;margin:0 0 8px}
+.add{color:var(--muted-foreground);font-size:13.5px;margin:6px 0}
+details summary{cursor:pointer;font-size:13.5px}
+ul.files{list-style:none;padding:0;margin:8px 0 0;font-size:13.5px}
+ul.files li{padding:3px 0}
+.article{font-size:14.5px}
+.article p{margin:0 0 8px}
+.ann{font:12px var(--mono);color:var(--primary);margin:4px 0 0}
+.pane.unshared,.history{display:none}
+body[data-pane="unshared"] .pane.shared{display:none}
+body[data-pane="unshared"] .pane.unshared{display:block}
+body[data-pane="history"] .pane.shared{display:none}
+body[data-pane="history"] .pane.unshared{display:block}
+body[data-pane="history"] .history{display:flex}
+.history{position:fixed;inset:0;background:rgb(46 28 14 / 0.45);align-items:center;justify-content:center;padding:16px}
+.history .sheet{background:var(--card);border-radius:10px;padding:18px;max-width:760px;width:100%;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+tr.sel{background:var(--accent)}
+@media (max-width:700px){
+  .frame{grid-template-columns:1fr}
+  .main{padding:16px}
+  .row{grid-template-columns:1fr}
+  .side{align-items:flex-start}
+  .tags{justify-content:flex-start}
+  body[data-mobile="pane"] .main{display:none}
+  body[data-mobile="list"] .pane{display:none}
+  .pane{border-left:0;padding:16px}
+}
+</style>
+</head>
+<body data-screen="pages" data-mobile="list">
+
+<!-- Screen 1: Pages tab, a page's pane open -->
+<div class="screen frame" id="pages">
+  <main class="main">
+    <h1>Library</h1>
+    <nav class="tabs"><a href="#">Bookmarks (412)</a><a href="#">Documents (186)</a><a href="#" aria-current="page">Pages (3)</a></nav>
+    <div class="toolbar"><div class="search">Search pages</div><span class="btn">Project</span><span class="btn">Tags</span></div>
+    <div class="list">
+      <div class="row open">
+        <div>
+          <a class="title" href="#">Lutonhof living room: 3D bookshelf, furniture and light planner</a>
+          <div class="meta">HTML · 117 KB · v3 · <time title="2026-11-30 09:17 UTC">Updated 30 Nov 2026</time></div>
+        </div>
+        <div class="side"><span class="badge">Shared</span><a class="btn ghost" href="#">Open page ↗</a></div>
+      </div>
+      <div class="row">
+        <div>
+          <a class="title" href="#">Interactive D3 page: OpenCode agents dropping spaces in agent-to-agent messages, 24 October 2026</a>
+          <div class="meta">HTML · 557 KB · v4 · <time title="2026-10-25 21:13 UTC">Updated 25 Oct 2026</time></div>
+        </div>
+        <div class="side"><div class="tags"><span class="tag">visualization</span><span class="tag">d3</span><span class="tag">opencode</span></div><a class="btn ghost" href="#">Open page ↗</a></div>
+      </div>
+      <div class="row">
+        <div>
+          <a class="title" href="#">MotherDuck Design Sprint slide: a faster answer is just the start</a>
+          <div class="meta">HTML · 175 KB · <time title="2026-10-26 10:25 UTC">Updated 26 Oct 2026</time></div>
+        </div>
+        <div class="side"><div class="tags"><span class="tag">motherduck</span><span class="tag">slides</span></div><a class="btn ghost" href="#">Open page ↗</a></div>
+      </div>
+    </div>
+    <p class="ann">No snapshots, no "Superseded" copies, no processing text. Each row: date, version above 1, Shared badge, Open page.</p>
+  </main>
+  <aside class="pane shared" aria-label="Page details">
+    <p class="eyebrow">Page</p>
+    <h2>Lutonhof living room: 3D bookshelf, furniture and light planner</h2>
+    <div class="meta">HTML · 117 KB · v3 · Updated 30 Nov 2026</div>
+    <div class="actions"><a class="btn primary" href="#">Open page ↗</a><a class="btn" href="#">Download</a></div>
+
+    <div class="section">
+      <h3>Sharing</h3>
+      <p class="link">https://pages.valise.run/p/Qm3x8Lr0VbA1nT6sYw2KcE/</p>
+      <div class="actions" style="margin-top:0"><a class="btn ghost" href="#">Copy link</a><a class="btn ghost" href="#">Stop sharing</a></div>
+    </div>
+
+    <div class="section">
+      <a href="#">3 versions, latest 30 Nov 2026</a>
+    </div>
+
+    <div class="section">
+      <p style="margin:0 0 8px">Single-page three.js model of the Lutonhof 453 living room: bookshelf wall options, Jegind dining chairs, sage kidney dining table, 65-inch TV, accent wall colours, and a light plan with seven scenes.</p>
+      <p class="add">+ Add project</p>
+      <p class="add">+ Add tags</p>
+    </div>
+
+    <div class="section muted" style="font-size:13.5px">Keep until deleted · Archive · Delete</div>
+    <p class="ann">Gone: Off/Private/Public, "Off removes the link…", extraction notices, Process file, Refresh processing status, the open file list.</p>
+  </aside>
+  <aside class="pane unshared" aria-label="Page details, not shared">
+    <p class="eyebrow">Page</p>
+    <h2>Interactive D3 page: OpenCode agents dropping spaces in agent-to-agent messages, 24 October 2026</h2>
+    <div class="meta">HTML · 557 KB · v4 · Updated 25 Oct 2026</div>
+    <div class="actions"><a class="btn primary" href="#">Open page ↗</a><a class="btn" href="#">Download</a></div>
+    <div class="section">
+      <h3>Sharing</h3>
+      <p class="muted" style="margin:0 0 8px">Not shared. Only you can open it.</p>
+      <a class="btn ghost" href="#">Share link</a>
+    </div>
+    <div class="section"><a href="#">4 versions, latest 25 Oct 2026</a></div>
+    <div class="section">
+      <p style="margin:0 0 8px">Self-contained HTML (D3 from CDN, data inlined) showing 599 messages across 19 OpenCode Valise sessions on 2026-10-24/25.</p>
+      <p class="muted" style="margin:0 0 6px;font-size:13.5px">Project valise</p>
+      <div class="tags" style="justify-content:flex-start"><span class="tag">visualization</span><span class="tag">d3</span><span class="tag">opencode</span><span class="tag">agent-communication</span></div>
+    </div>
+    <div class="section">
+      <details open><summary>1 file beside it</summary>
+        <ul class="files"><li><a href="#">opencode-agent-spacing-2026-10-24.png</a> <span class="muted">· 368 KB</span></li></ul>
+      </details>
+    </div>
+    <div class="section muted" style="font-size:13.5px">Keep until deleted · Archive · Delete</div>
+  </aside>
+  <div class="history" role="dialog" aria-label="Versions">
+    <div class="sheet">
+      <h3 style="margin:0 0 10px">Versions of Interactive D3 page: OpenCode agents…</h3>
+      <table>
+        <thead><tr><th>Version</th><th>Saved</th><th>By</th><th>Size</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td>4 (current)</td><td>25 Oct 2026 21:13</td><td>oauth client</td><td>557 KB</td><td>Overview lines stay visible on selection.</td></tr>
+          <tr><td>3</td><td>25 Oct 2026 21:01</td><td>oauth client</td><td>557 KB</td><td>Selecting a pair replaced every line with the pair's.</td></tr>
+          <tr><td>2</td><td>25 Oct 2026 20:48</td><td>oauth client</td><td>557 KB</td><td>Per-writer trend lines over all messages.</td></tr>
+          <tr><td>1</td><td>25 Oct 2026 20:15</td><td>oauth client</td><td>556 KB</td><td>A single pooled trend line.</td></tr>
+        </tbody>
+      </table>
+      <div class="actions"><a class="btn primary" href="#">Open version 4 ↗</a><a class="btn" href="#">Close</a></div>
+    </div>
+  </div>
+</div>
+
+<!-- Screen 2: a bookmark with its snapshot -->
+<div class="screen frame" id="bookmark">
+  <main class="main">
+    <h1>Library</h1>
+    <nav class="tabs"><a href="#" aria-current="page">Bookmarks (412)</a><a href="#">Documents (186)</a><a href="#">Pages (3)</a></nav>
+    <div class="toolbar"><div class="search">Search bookmarks</div><span class="btn">Project</span><span class="btn">Tags</span></div>
+    <div class="list">
+      <div class="row">
+        <div><a class="title" href="#">Hegseth Fires a Top General</a><div class="meta">theatlantic.com · Saved 28 Oct 2026 · Snapshot</div></div>
+        <div class="side"></div>
+      </div>
+      <div class="row open">
+        <div><a class="title" href="#">A new shape for work</a><div class="meta">notion.com · Saved 21 Nov 2026 · Snapshot</div></div>
+        <div class="side"></div>
+      </div>
+      <div class="row">
+        <div><a class="title" href="#">Why Washing Machines Took Decades to Catch On</a><div class="meta">JSTOR Daily · Saved 24 Oct 2026 · Snapshot</div></div>
+        <div class="side"></div>
+      </div>
+    </div>
+  </main>
+  <aside class="pane" aria-label="Bookmark details">
+    <p class="eyebrow">Bookmark</p>
+    <h2>A new shape for work</h2>
+    <div class="meta">notion.com · Saved 21 Nov 2026</div>
+    <div class="actions"><a class="btn" href="#">Open original ↗</a></div>
+
+    <div class="section">
+      <h3>Snapshot</h3>
+      <p style="margin:0">The full page as it looked on 21 Nov 2026, 12 files.</p>
+      <div class="actions"><a class="btn primary" href="#">View snapshot ↗</a><a class="btn" href="#">Download</a></div>
+    </div>
+
+    <div class="section article">
+      <p class="eyebrow">Saved article</p>
+      <p>Work is changing shape. The tools we use were built for a world of documents passed from desk to desk…</p>
+      <p class="muted" style="font-size:12.5px">Extracted at capture by defuddle: 1,842 of 2,310 words on the page.</p>
+    </div>
+
+    <div class="section">
+      <p class="add">+ Add tags</p>
+      <p class="add">+ Add notes</p>
+      <p class="add">+ Attach documents</p>
+    </div>
+    <p class="ann">The snapshot opens in the archive viewer (no scripts). It is not in Pages or Documents, and not in Attached documents.</p>
+  </aside>
+</div>
+
+<script>
+  const q = new URLSearchParams(location.search);
+  document.body.dataset.screen = q.get("screen") || "pages";
+  document.body.dataset.mobile = q.get("mobile") || "list";
+  document.body.dataset.pane = q.get("pane") || "shared";
+  if (q.get("pane")) {
+    for (const row of document.querySelectorAll("#pages .row")) row.classList.remove("open");
+    document.querySelectorAll("#pages .row")[1].classList.add("open");
+  }
+</script>
+</body>
+</html>
