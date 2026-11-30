@@ -27,7 +27,6 @@ import {
   type MemoryUsage,
 } from "~/concepts/memories";
 import { MEMORY_LINK_KINDS, type MemoryLink } from "~/concepts/memory-links";
-import { memoryReviewHref } from "~/concepts/memory-review-path";
 import { type Vocabulary } from "~/concepts/vocabulary";
 
 export function MemoryDetail({
@@ -41,7 +40,6 @@ export function MemoryDetail({
   vocabulary,
   links,
   subjects,
-  reviewCount,
   linkTargets,
 }: {
   files: Attachment[];
@@ -54,7 +52,6 @@ export function MemoryDetail({
   vocabulary: Vocabulary;
   links: MemoryLink[];
   subjects: { id: string; name: string }[];
-  reviewCount: number;
   linkTargets: { id: string; title: string }[];
 }) {
   const archive = useFetcher<{ archiveError?: string }>();
@@ -230,17 +227,6 @@ export function MemoryDetail({
           />
         </div>
       ) : null}
-      <p className="m-0">
-        <Link
-          to={memoryReviewHref(undefined, {
-            memory: memory.id.slice("memory:".length),
-          })}
-        >
-          {reviewCount
-            ? `Memory review: in ${reviewCount} suggestion${reviewCount === 1 ? "" : "s"}`
-            : "Memory review: check for overlaps"}
-        </Link>
-      </p>
       {subjects.length > 0 ? (
         <section aria-label="Subjects" className="grid gap-3 *:m-0">
           <h3>Subjects</h3>

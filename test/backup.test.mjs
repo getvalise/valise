@@ -560,39 +560,6 @@ function orderedRows(rows) {
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
-async function reviewApplication() {
-  const output = await build({
-    entryPoints: [resolve("app/concepts/memory-review.ts")],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    alias: { "~": resolve("app") },
-  });
-  return import(
-    `data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString("base64")}`
-  );
-}
-
-function scratchDatabase(db) {
-  function prepare(sql, values = []) {
-    return {
-      bind: (...args) => prepare(sql, args),
-      first: async () => db.prepare(sql).get(...values) ?? null,
-      all: async () => ({ results: db.prepare(sql).all(...values) }),
-      run: async () => db.prepare(sql).run(...values),
-    };
-  }
-  return {
-    prepare,
-    batch: async (statements) => {
-      const results = [];
-      for (const statement of statements) results.push(await statement.run());
-      return results;
-    },
-  };
-}
-
 /** Shared by the scratch serializer test and the real Wrangler restore drill. */
 async function assertRestoredTodoGraph(
   query,
@@ -795,23 +762,6 @@ test("fresh schema restore retains authoritative rows and review decisions witho
         "capture/recovery must not mutate source consent",
       );
     }
-    const inference = t.mock.fn(async () => {
-      throw new Error(
-        "Restored inbox execution must stay off until fresh user consent",
-      );
-    });
-    const application = await reviewApplication();
-    assert.equal(
-      application.DEFAULT_REVIEW_SETTINGS.model,
-      "anthropic/claude-haiku-5.5",
-    );
-    assert.deepEqual(
-      await application.readReviewSettings(
-        scratchDatabase(fresh),
-        "new-settings-owner",
-      ),
-      application.DEFAULT_REVIEW_SETTINGS,
-    );
     assert.equal(
       fresh
         .prepare(
@@ -828,26 +778,6 @@ test("fresh schema restore retains authoritative rows and review decisions witho
         .get().model,
       "@cf/meta/llama-3.2-3b-instruct",
     );
-    const bindings = {
-      DB: scratchDatabase(fresh),
-      AI: { run: inference },
-      OPENROUTER_API_KEY: "synthetic-not-a-real-key",
-    };
-    // Exercise the real manual/nightly entry points with both providers present,
-    // not merely an unconfigured-provider early return. No private/live calls.
-    for (const user of ["local", "member"])
-      assert.equal(
-        (await application.runMemoryReview(bindings, user)).stopped,
-        "off",
-      );
-    assert.deepEqual(await application.overnightMemoryReview(bindings), {
-      users: 0,
-      calls: 0,
-      applied: 0,
-      failed: 0,
-    });
-    assert.equal(inference.mock.callCount(), 0);
-    assert.equal(network.mock.callCount(), 0);
     assert.deepEqual(
       orderedRows(fresh.prepare("SELECT * FROM memory_review_sources").all()),
       orderedRows(db.prepare("SELECT * FROM memory_review_sources").all()),

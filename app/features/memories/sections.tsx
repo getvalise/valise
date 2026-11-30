@@ -1,18 +1,16 @@
 import { SubNav } from "~/components/ui";
 
 /**
- * The Memories sections, shared by every page under /memories. Review carries
- * the number of questions nightly upkeep left for the person, so they learn
- * something waits without opening Review (J-0); none waiting draws nothing.
+ * The Memories sections, shared by every page under /memories. Tidy carries
+ * the number of questions drift hygiene left for the person, so they learn
+ * something waits without opening it; none waiting draws nothing. The
+ * nightly review's Review section was removed with it (ADR-0025).
  */
 export function MemorySections({
   current,
-  waiting,
   questions,
 }: {
-  current: "all" | "subjects" | "review" | "tidy";
-  /** Waiting questions; null when the count could not be read. */
-  waiting: number | null;
+  current: "all" | "subjects" | "tidy";
   /** Open drift-hygiene questions, where the page read them. */
   questions?: number | null;
 }) {
@@ -29,16 +27,6 @@ export function MemorySections({
           href: "/memories/subjects",
           label: "Subjects",
           current: current === "subjects",
-        },
-        {
-          href: "/memories?tab=review",
-          label: "Review",
-          current: current === "review",
-          count: waiting ?? undefined,
-          countLabel:
-            waiting === 1
-              ? "1 question waiting"
-              : `${waiting} questions waiting`,
         },
         {
           href: "/memories/tidy",

@@ -317,13 +317,14 @@ function Action({ account }: { account: AccountSpend }) {
         accounts that no longer exist.
       </p>
     );
+  // The memory review's caps went with it (ADR-0025); nothing else is capped
+  // per account yet.
   return (
     <p>
-      <a href={`#caps-${account.accountId}`}>Review caps for {account.name}</a>{" "}
-      <span className="muted">
-        below. Other categories have no per-account cap yet.
-        {account.email ? ` Contact: ${account.email}.` : ""}
-      </span>
+      No per-account cap applies.
+      {account.email ? (
+        <span className="muted"> Contact: {account.email}.</span>
+      ) : null}
     </p>
   );
 }

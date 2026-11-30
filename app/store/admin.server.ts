@@ -1,7 +1,3 @@
-import {
-  listReviewCosts,
-  writeReviewCaps,
-} from "~/concepts/memory-review-limits";
 import { readSpend } from "~/concepts/spend";
 import {
   type CreateInviteInput,
@@ -47,17 +43,6 @@ export async function requireAdminStore(
         issuePasswordReset(db, { userId, createdBy: principal.userId }),
       /** Estimated spend per account over 30 days. docs/design/spend.md. */
       readSpend: () => readSpend(db),
-      /** Every account's memory review money caps and today's reservations. */
-      listReviewCosts: () => listReviewCosts(db),
-      /** Set one account's daily review and ranking caps (ADR-0012, 2026-11-04 limits). */
-      setReviewCaps: async (
-        userId: string,
-        caps: { reviewMicrousd: number; rankingMicrousd: number },
-      ) => {
-        if ((await getUser(db, userId)) === null) return false;
-        await writeReviewCaps(db, userId, caps, principal.userId);
-        return true;
-      },
     }),
   };
 }
