@@ -18,7 +18,10 @@
       "!evals/fixtures/runs-index.sample.json",
       // Generated: journey runs write their own evidence.
       "!docs/testing/evidence",
-      "!worker-configuration.d.ts"
+      "!worker-configuration.d.ts",
+      // Generated: bundled by scripts/build-standard-hooks.mjs, checked for
+      // staleness by a test; formatting it would make it stale.
+      "!app/hooks/standard/transcript-upload.mjs"
     ]
   },
   "css": { "parser": { "tailwindDirectives": true } },

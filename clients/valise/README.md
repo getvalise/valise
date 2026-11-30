@@ -405,6 +405,16 @@ The runner refuses an output git would track, so a repository whose
 cloud runs. `HANDOFF_MODEL` picks another model. Each run reports what
 `claude -p` says it cost.
 
+### On a cloud VM
+
+Claude Code on the web runs a session in a discarded VM. The standard
+transcript upload hooks send its transcript to Valise: every 10 turns, and
+again at a clean exit. They act only where `VALISE_TOKEN` is set, so on a
+laptop, where `valise watch` sends sessions, they do nothing. The setup is
+the claude.ai account's plugins, one bearer token with `hooks:exec` and
+`transcripts:write`, and network access to Valise. It is written down,
+unverified, in `docs/operations/cloud-vm.md`.
+
 ## Trust
 
 This config file carries the same trust as `CLAUDE.md`, `AGENTS.md`, or any

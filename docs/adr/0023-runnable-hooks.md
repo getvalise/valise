@@ -625,3 +625,61 @@ sandbox; the owner's reading is the control.
     moves in code.
   - This repository's `.gitignore` now lists `HANDOFF.md`, so the handoff
     entry is accepted on a cloud VM working on valise itself.
+- 2026-11-30, the cloud VM journey: transcript upload entries, their offer
+  on /hooks, and the cloud setup, recorded before the control was built.
+  To-do todo:tdo_7d3019ef-3274-4b29-94ab-075c92adb1e1.
+  - Two standard entries share one script:
+    - `transcript-upload` on `Stop` with `every_turns: 10`
+    - `transcript-upload-end` on `SessionEnd`, the last pass when a clean
+      exit fires it
+    
+    Both run `["node", "./transcript-upload.mjs"]`. Outputs: none. Timeout
+    120 s, cap $0, 200 runs a day. A run is an upload and costs nothing at
+    list price.
+  - The script is generated. `scripts/build-standard-hooks.mjs` bundles
+    `app/hooks/standard/transcript-upload.src.mjs` with the CLI's own
+    `distill.mjs`, `sync.mjs` and `repoName`, unminified, into one file:
+    `transcript-upload.mjs`. Each hook file is cached alone, so it cannot
+    import the CLI. A test fails when the committed bundle differs from a
+    fresh build. One distiller and one resume protocol serve the CLI and
+    the VM, so the server's turn hashes agree with both.
+  - It uploads only where `VALISE_TOKEN` is set, which is a cloud VM. On a
+    laptop it returns at once, because `valise watch` sends sessions there.
+    - It reads the payload's `transcript_path` and distils it as
+      `claude-code`.
+    - It sends it with the CLI's resume handshake (`pushTurns`), with device
+      `VALISE_DEVICE` or the host name, and project from `repoName`.
+    - Its result is "N new turns sent (M in Valise)", or "held already".
+    - Repeating it is safe (ADR-0022).
+  - The token needs `transcripts:write`, besides `hooks:exec` for the
+    runner: one console-minted bearer with both.
+  - Getting them: the offer on `/hooks` from the handoff amendment becomes a
+    "Standard hooks" list.
+    - Each standard entry not present by name shows one line on what it
+      does and a Propose button. The upload pair is one row, which proposes
+      both.
+    - Same form, same landing on the review (for the pair, on
+      `transcript-upload`), same passkey approval for each version.
+    - With scripting off, the same form.
+  - Cloud setup is written down in `docs/operations/cloud-vm.md` and marked
+    unverified. The Context's rule stands: nobody has seen a cloud session
+    load the plugin from a repository's `.claude/settings.json`. The
+    document gives the owner the exact steps and what each should show.
+    Its "unverified" banner is removed only after those steps pass.
+  - Evidence boundary:
+    - The bundle is run against a stand-in Valise over HTTP, with a real
+      Claude Code transcript fixture: first upload, a repeat that sends
+      nothing, an appended turn, the laptop no-op, and a refusal.
+    - Through the real runner from a manifest.
+    - A Playwright walkthrough at 1280 and 390 px proposes the pair.
+    - A real cloud session is the owner's.
+  - Correction, from Claude Code's documentation on 2026-11-30: a cloud
+    session does not add the marketplaces a repository's
+    `.claude/settings.json` lists, because that needs the workspace trust
+    dialog it never shows. The route under "Credentials on each kind of
+    machine" therefore does not work. The documented route is the claude.ai
+    account's plugins (claude.ai/customize/plugins), which sync to cloud
+    sessions. `docs/operations/cloud-vm.md` follows it and stays marked
+    unverified until the owner's check passes. Two other things are not
+    documented: whether `claude` is on a cloud VM's PATH, which the cloud
+    handoff needs, and whether SessionEnd fires there.

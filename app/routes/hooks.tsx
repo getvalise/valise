@@ -29,10 +29,7 @@ import {
   reviewHref,
 } from "~/features/hooks/runnables";
 import { RunsView } from "~/features/hooks/runs";
-import {
-  STANDARD_HANDOFF,
-  STANDARD_HANDOFF_NAME,
-} from "~/hooks/standard/entries";
+import { STANDARD_OFFERS } from "~/hooks/standard/entries";
 import { nowSeconds } from "~/r2/objects";
 import type { Route } from "./+types/hooks";
 
@@ -150,14 +147,20 @@ export async function action({ context, request }: Route.ActionArgs) {
   const actor = await requireConsoleActor(context, request);
   const form = await request.formData();
   const intent = form.get("intent");
-  if (intent === "propose-standard-handoff") {
-    // Proposing only: nothing runs until the owner approves it with a
-    // passkey on the review this redirects to (ADR-0023, 2026-11-30).
-    const proposed =
-      await actor.store.hooks.runnables.propose(STANDARD_HANDOFF);
-    if ("error" in proposed)
-      return data({ error: proposed.error }, { status: 400 });
-    return redirect(reviewHref(STANDARD_HANDOFF_NAME));
+  if (intent === "propose-standard") {
+    // Proposing only: nothing runs until the owner approves each version
+    // with a passkey on the review this redirects to (ADR-0023, 2026-11-30).
+    const offer = STANDARD_OFFERS.find(
+      (item) => item.key === form.get("offer"),
+    );
+    if (!offer)
+      return data({ error: "No such standard hook." }, { status: 400 });
+    for (const entry of offer.entries) {
+      const proposed = await actor.store.hooks.runnables.propose(entry);
+      if ("error" in proposed)
+        return data({ error: proposed.error }, { status: 400 });
+    }
+    return redirect(reviewHref(offer.lands));
   }
   if (intent === "reject" || intent === "revoke") {
     // Approving is not here: it needs a passkey, through /passkeys.
@@ -221,9 +224,12 @@ export default function Hooks({ loaderData }: Route.ComponentProps) {
       {refused ? <p role="alert">{refused.error}</p> : null}
 
       <RunnableList
-        offerHandoff={
-          !runnables.some((row) => row.name === STANDARD_HANDOFF_NAME)
-        }
+        offers={STANDARD_OFFERS.filter(
+          (offer) =>
+            !offer.entries.every((entry) =>
+              runnables.some((row) => row.name === entry.name),
+            ),
+        ).map(({ key, label, description }) => ({ key, label, description }))}
         rows={runnables}
       />
 
