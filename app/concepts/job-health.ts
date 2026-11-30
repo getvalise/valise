@@ -8,6 +8,13 @@
  *
  * A row per job and account in `job_health`; `user_id` '' is a system-wide
  * job, shown to the owner and admins only.
+ *
+ * Retiring a job deletes its rows in the same PR, with a `-- valise:by-hand`
+ * migration (`DELETE FROM job_health WHERE job = '<name>'`). A row nothing
+ * refreshes any more reads as stale forever, and nothing here can tell a
+ * retired job from one whose cron stopped, which is the case this channel
+ * exists to report. `transcript_move` was the first: removed in #53, its row
+ * deleted by migration 0087.
  */
 
 export type JobOutcome = { ok: true } | { ok: false; error: string };
