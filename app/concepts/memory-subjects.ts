@@ -431,7 +431,7 @@ export async function changeSubjectMember(
   return dismissed.meta.changes > 0;
 }
 
-/** A subject as `search` and `get_brief` list it: enough to pass its id on. */
+/** A subject as `search` and `save_memory` name it: enough to pass its id on. */
 export type SubjectRef = {
   id: string;
   name: string;
@@ -494,44 +494,122 @@ export async function matchSubjects(
     }));
 }
 
+/** A memory id without its `memory:` prefix. */
+const rawMemoryId = (id: string) => id.replace(/^memory:/, "");
+
 /**
- * The brief's subjects: live subjects with a confirmed member in the
- * project, or any live subject without one, most recently changed first.
+ * Live subjects that memory hits are confirmed members of, most hits first:
+ * a search names the subjects its results belong to, so an agent can open
+ * one for the wider picture. ADR-0012, 2026-11-30.
  */
-export async function briefSubjects(
+export async function subjectsOfMemories(
   db: D1Database,
   userId: string,
-  project: string | null,
-  limit = 10,
-): Promise<{ limit: number; has_more: boolean; items: SubjectRef[] }> {
+  memoryIds: readonly string[],
+  limit = 5,
+): Promise<(SubjectRef & { in_results: number })[]> {
+  if (memoryIds.length === 0) return [];
   const { results } = await db
     .prepare(`SELECT s.subject_id, s.name, s.kind,
-      (SELECT COUNT(*) FROM memory_subject_members sm JOIN memories m ON m.memory_id = sm.memory_id
-        WHERE sm.subject_id = s.subject_id AND sm.removed_at IS NULL AND sm.confirmed_at IS NOT NULL
+      COUNT(DISTINCT hit.value) AS in_results,
+      (SELECT COUNT(*) FROM memory_subject_members all_sm JOIN memories m ON m.memory_id = all_sm.memory_id
+        WHERE all_sm.subject_id = s.subject_id AND all_sm.removed_at IS NULL AND all_sm.confirmed_at IS NOT NULL
           AND m.user_id = s.user_id AND m.deleted_at IS NULL) AS members
-      FROM memory_subjects s WHERE s.user_id = ? AND s.${LIVE}
-        AND (? IS NULL OR EXISTS (SELECT 1 FROM memory_subject_members sm
-          JOIN memories m ON m.memory_id = sm.memory_id
-          WHERE sm.subject_id = s.subject_id AND sm.removed_at IS NULL AND sm.confirmed_at IS NOT NULL
-            AND m.user_id = s.user_id AND m.deleted_at IS NULL AND m.project = ?))
-      ORDER BY s.updated_at DESC, s.subject_id LIMIT ?`)
-    .bind(userId, project, project, limit + 1)
+      FROM json_each(?) AS hit
+      JOIN memory_subject_members sm ON sm.memory_id = hit.value
+        AND sm.removed_at IS NULL AND sm.confirmed_at IS NOT NULL
+      JOIN memory_subjects s ON s.subject_id = sm.subject_id
+      WHERE s.user_id = ? AND s.${LIVE}
+      GROUP BY s.subject_id
+      ORDER BY in_results DESC, s.updated_at DESC, s.subject_id LIMIT ?`)
+    .bind(JSON.stringify(memoryIds.map(rawMemoryId)), userId, limit)
     .all<{
       subject_id: string;
       name: string;
       kind: SubjectKind;
       members: number;
+      in_results: number;
     }>();
-  return {
-    limit,
-    has_more: results.length > limit,
-    items: results.slice(0, limit).map((row) => ({
-      id: `subject:${row.subject_id}`,
-      name: row.name,
-      kind: row.kind,
-      members: row.members,
-    })),
-  };
+  return results.map((row) => ({
+    id: `subject:${row.subject_id}`,
+    name: row.name,
+    kind: row.kind,
+    members: row.members,
+    in_results: row.in_results,
+  }));
+}
+
+/** A subject a new memory may support, and why. */
+export type SubjectSuggestionRef = SubjectRef & { reason: string };
+
+/**
+ * Subjects a memory just saved may support: those its similar memories are
+ * confirmed members of, then those named like one of its tags. Subjects it
+ * already belongs to are left out. `save_memory` returns them so the agent
+ * attaches the memory while it still knows what the memory is about; nothing
+ * is written. ADR-0012, 2026-11-30.
+ */
+export async function suggestSubjectsForMemory(
+  db: D1Database,
+  userId: string,
+  memory: {
+    id: string;
+    tags: readonly string[];
+    similarIds: readonly string[];
+  },
+  limit = 3,
+): Promise<SubjectSuggestionRef[]> {
+  const { results } = await db
+    .prepare(`SELECT subject_id, name, kind, MAX(similar_hits) AS similar_hits,
+      MIN(tag) AS tag,
+      (SELECT COUNT(*) FROM memory_subject_members all_sm JOIN memories m ON m.memory_id = all_sm.memory_id
+        WHERE all_sm.subject_id = c.subject_id AND all_sm.removed_at IS NULL AND all_sm.confirmed_at IS NOT NULL
+          AND m.user_id = ?1 AND m.deleted_at IS NULL) AS members
+      FROM (
+        SELECT s.subject_id, s.name, s.kind, s.updated_at,
+          COUNT(DISTINCT sim.value) AS similar_hits, NULL AS tag
+          FROM json_each(?2) AS sim
+          JOIN memory_subject_members sm ON sm.memory_id = sim.value
+            AND sm.removed_at IS NULL AND sm.confirmed_at IS NOT NULL
+          JOIN memory_subjects s ON s.subject_id = sm.subject_id
+          WHERE s.user_id = ?1 AND s.${LIVE}
+          GROUP BY s.subject_id
+        UNION ALL
+        SELECT s.subject_id, s.name, s.kind, s.updated_at, 0, tag.value
+          FROM memory_subjects s, json_each(?3) AS tag
+          WHERE s.user_id = ?1 AND s.${LIVE}
+            AND ${slugSql("tag.value")} <> ''
+            AND ${slugSql("tag.value")} = ${slugSql("s.name")}
+      ) AS c
+      WHERE NOT EXISTS (SELECT 1 FROM memory_subject_members own
+        WHERE own.subject_id = c.subject_id AND own.memory_id = ?4)
+      GROUP BY subject_id
+      ORDER BY similar_hits DESC, MAX(updated_at) DESC, subject_id LIMIT ?5`)
+    .bind(
+      userId,
+      JSON.stringify(memory.similarIds.map(rawMemoryId)),
+      JSON.stringify(memory.tags),
+      rawMemoryId(memory.id),
+      limit,
+    )
+    .all<{
+      subject_id: string;
+      name: string;
+      kind: SubjectKind;
+      members: number;
+      similar_hits: number;
+      tag: string | null;
+    }>();
+  return results.map((row) => ({
+    id: `subject:${row.subject_id}`,
+    name: row.name,
+    kind: row.kind,
+    members: row.members,
+    reason:
+      row.similar_hits > 0
+        ? `${row.similar_hits} of the similar memories ${row.similar_hits === 1 ? "is" : "are"} in it`
+        : `tagged ${row.tag}`,
+  }));
 }
 
 /** A tag or name lowercased, spaces and underscores as hyphens: `Ada Lovelace` is `ada-lovelace`. */

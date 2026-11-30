@@ -230,7 +230,7 @@ describe("subjects while saving (ADR-0003, 2026-11-05)", () => {
     expect(count?.n).toBe(0);
   });
 
-  it("search names the subjects its query names; get_brief lists them by project", async () => {
+  it("search names the subjects its query names; get_brief lists none", async () => {
     const valise = (await ok("save_subject", { name: "Valise", kind: "topic" }))
       .id as string;
     await ok("save_subject", { name: "Ada Lovelace", kind: "person" });
@@ -261,14 +261,159 @@ describe("subjects while saving (ADR-0003, 2026-11-05)", () => {
       (await ok("search", { query: "valise", type: "todo" })).subjects,
     ).toBeUndefined();
 
-    expect((await ok("get_brief", { project: "valise" })).subjects).toEqual({
-      limit: 10,
-      has_more: false,
-      items: [{ id: valise, name: "Valise", kind: "topic", members: 1 }],
-    });
+    // A session's subject is not known before it asks (ADR-0012, 2026-11-30).
     expect(
-      ((await ok("get_brief", {})).subjects as { items: unknown[] }).items,
-    ).toHaveLength(3);
+      (await ok("get_brief", { project: "valise" })).subjects,
+    ).toBeUndefined();
+    expect((await ok("get_brief", {})).subjects).toBeUndefined();
+  });
+});
+
+describe("subjects where the work happens (ADR-0012, 2026-11-30)", () => {
+  it("search names the subjects its memory hits belong to, after the ones its query names", async () => {
+    const evals = (await ok("save_subject", { name: "Evals", kind: "topic" }))
+      .id as string;
+    const judges = (await ok("save_subject", { name: "Judges", kind: "topic" }))
+      .id as string;
+    await ok("save_subject", { name: "Untouched", kind: "topic" });
+    for (const title of [
+      "Seven models score the zebrafinch rubric",
+      "The zebrafinch rubric needs three repeats",
+    ])
+      await ok("save_memory", {
+        title,
+        body: `zebrafinch evidence for ${title}`,
+        type: "insight",
+        tags: ["rubric"],
+        subjects: [evals],
+      });
+    await ok("save_memory", {
+      title: "A zebrafinch judge disagrees with people",
+      body: "zebrafinch judge evidence",
+      type: "insight",
+      tags: ["rubric"],
+      subjects: [evals, judges],
+    });
+
+    expect((await ok("search", { query: "zebrafinch" })).subjects).toEqual([
+      { id: evals, name: "Evals", kind: "topic", members: 3, in_results: 3 },
+      { id: judges, name: "Judges", kind: "topic", members: 1, in_results: 1 },
+    ]);
+    // A named subject leads and is not listed twice.
+    expect(
+      (await ok("search", { query: "zebrafinch judges" })).subjects,
+    ).toEqual([
+      { id: judges, name: "Judges", kind: "topic", members: 1 },
+      { id: evals, name: "Evals", kind: "topic", members: 3, in_results: 1 },
+    ]);
+    // A deleted subject is not named.
+    await ok("edit_subject", { id: judges, deleted: true });
+    expect((await ok("search", { query: "zebrafinch" })).subjects).toEqual([
+      { id: evals, name: "Evals", kind: "topic", members: 3, in_results: 3 },
+    ]);
+  });
+
+  it("save_memory suggests the subjects of similar memories and of its tags, and writes nothing", async () => {
+    const evals = (await ok("save_subject", { name: "Evals", kind: "topic" }))
+      .id as string;
+    const hooks = (await ok("save_subject", { name: "Hooks", kind: "topic" }))
+      .id as string;
+    await ok("save_memory", {
+      title: "Lantern judges grade the rubric in three repeats",
+      body: "lantern evidence",
+      type: "insight",
+      tags: ["rubric"],
+      subjects: [evals],
+    });
+
+    const saved = await tool("save_memory", {
+      title: "Lantern judges need a fixed rubric",
+      body: "lantern rubric evidence",
+      type: "insight",
+      tags: ["hooks"],
+    });
+    expect(saved.isError).not.toBe(true);
+    const id = saved.structuredContent?.id as string;
+    const line = saved.content.map((block) => block.text).join("\n");
+    expect(line).toContain(
+      `"Evals" (${evals}: 1 of the similar memories is in it)`,
+    );
+    expect(line).toContain(`"Hooks" (${hooks}: tagged hooks)`);
+    expect(line).toContain(`add_members: ["${id}"]`);
+    // The receipt's frozen shape is unchanged.
+    expect(Object.keys(saved.structuredContent ?? {}).sort()).toEqual([
+      "id",
+      "metadata",
+      "similar",
+      "text",
+      "title",
+    ]);
+    const members = await db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM memory_subject_members WHERE memory_id = ?",
+      )
+      .bind(id.slice("memory:".length))
+      .first<{ n: number }>();
+    expect(members?.n).toBe(0);
+
+    // A subject the save already names is not suggested back.
+    const again = await tool("save_memory", {
+      title: "Hooks run before the lantern rubric",
+      body: "hook evidence",
+      type: "insight",
+      tags: ["hooks"],
+      subjects: [hooks],
+    });
+    expect(again.content.map((block) => block.text).join("\n")).not.toContain(
+      `"Hooks"`,
+    );
+  });
+
+  it("save_subject adds the memories it is created with, and says when it has none", async () => {
+    const a = await memory("Ada wrote the first program");
+    const created = await tool("save_subject", {
+      name: "Ada Lovelace",
+      kind: "person",
+      members: [a],
+    });
+    expect(created.isError).not.toBe(true);
+    expect(created.content).toHaveLength(1);
+    const id = created.structuredContent?.id as string;
+    expect(await ok("list_subjects", { name: "Ada" })).toMatchObject({
+      subjects: [{ id, members: 1 }],
+    });
+
+    // The retry adds to the existing subject.
+    const b = await memory("Ada worked with Babbage");
+    expect(
+      (
+        await tool("save_subject", {
+          name: "ada lovelace",
+          kind: "person",
+          members: [b],
+        })
+      ).structuredContent,
+    ).toMatchObject({ id, created: false });
+    expect(await ok("list_subjects", { name: "Ada" })).toMatchObject({
+      subjects: [{ id, members: 2 }],
+    });
+
+    const empty = await tool("save_subject", {
+      name: "Babbage",
+      kind: "person",
+    });
+    expect(empty.content[1]?.text).toMatch(/has no memories yet/);
+
+    // An unknown member is refused before the subject exists.
+    const refused = await tool("save_subject", {
+      name: "Menabrea",
+      kind: "person",
+      members: ["memory:mem_00000000-0000-4000-8000-000000000000"],
+    });
+    expect(refused.isError).toBe(true);
+    expect((await ok("list_subjects", { name: "Menabrea" })).subjects).toEqual(
+      [],
+    );
   });
 });
 

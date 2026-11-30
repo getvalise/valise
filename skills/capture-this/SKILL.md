@@ -97,6 +97,22 @@ showed. Do not turn the agent's choice into an approved rule.
 If the session only confirmed that a redirect shipped, save the live location
 as a `fact` when it is worth retrieving. Shipping work alone is not a decision.
 
+## Subjects
+
+A subject is a person or topic that memories support, so another agent can
+move from one topic to the next or read up on one. `search` names the
+subjects its results belong to, and `save_memory` names any the new memory
+may support: when the memory is about one, attach it with `edit_subject`
+`add_members`, or pass `subjects` on the save when you already have the id.
+Never guess an id.
+
+A subject is created together with its first memories. When you capture a
+person or topic from a thread, a meeting or a document, save the memories
+first, then call `save_subject` with their ids as `members`. A subject
+without memories leads nowhere. Create one only when the user asks for it or
+when several memories you are saving share a person or topic no subject
+covers yet.
+
 ## Unfinished work goes in a to-do
 
 When the session leaves work for another agent, that is a to-do, not a

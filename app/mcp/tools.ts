@@ -442,13 +442,13 @@ export async function createServer(
       // No related_library here: its reranked search was most of this call's
       // time and agents never followed it (ADR-0003, 2026-11-29). A to-do
       // fetch still offers one.
-      const [oriented, subjects] = await Promise.all([
+      // No subjects either: a session's subject is not known before it
+      // asks, so search and save_memory name them (ADR-0012, 2026-11-30).
+      return textResult(
         input.project && scoped.projects.items.length === 0
-          ? unknownProject(input.project, input.since, scoped)
+          ? await unknownProject(input.project, input.since, scoped)
           : scoped,
-        store.subjects.brief(input.project ?? null),
-      ]);
-      return textResult({ ...oriented, subjects });
+      );
     },
   );
 
@@ -738,12 +738,24 @@ export async function createServer(
         hits.map((hit) => hit.docKey),
       );
       const provenance = await store.provenance(hits);
-      // Subjects are not in search_docs; a memory search names the ones its
-      // query names, so a save can attach to them. ADR-0003, 2026-11-05.
-      const subjects =
+      // Subjects are not in search_docs. A memory search names the ones its
+      // query names (ADR-0003, 2026-11-05), then the ones its memory hits
+      // belong to, so the agent can open the wider picture or attach a save
+      // to them (ADR-0012, 2026-11-30).
+      const [named, ofHits] = await Promise.all([
         !byAuthor && (concept === undefined || concept === "memory")
-          ? await store.subjects.matching(input.query)
-          : [];
+          ? store.subjects.matching(input.query)
+          : [],
+        store.subjects.ofHits(
+          hits
+            .filter((hit) => hit.concept === "memory")
+            .map((hit) => hit.conceptId),
+        ),
+      ]);
+      const subjects = [
+        ...named,
+        ...ofHits.filter((hit) => !named.some((name) => name.id === hit.id)),
+      ].slice(0, SEARCH_SUBJECTS);
       const result = textResult({
         ...(subjects.length > 0 && { subjects }),
         results: hits.map((hit) => ({
@@ -968,7 +980,14 @@ export async function createServer(
       });
       // The receipt is a closed, cached schema, so the links it made are
       // left to fetch rather than a text block Claude Code would drop.
-      const held = await heldSupersedes(store, memory.id, supersedes);
+      const [held, subjectSuggestions] = await Promise.all([
+        heldSupersedes(store, memory.id, supersedes),
+        store.subjects.forNewMemory({
+          id: memory.id,
+          tags: memory.tags,
+          similarIds: similar.map((hit) => hit.id),
+        }),
+      ]);
       return {
         ...result,
         content: [
@@ -977,6 +996,14 @@ export async function createServer(
             ? [{ type: "text" as const, text: SIMILAR_NUDGE }]
             : []),
           ...held,
+          ...(subjectSuggestions.length > 0
+            ? [
+                {
+                  type: "text" as const,
+                  text: subjectNudge(memory.id, subjectSuggestions),
+                },
+              ]
+            : []),
         ],
       };
     },
@@ -1156,25 +1183,45 @@ export async function createServer(
       title: "Create a memory subject",
       annotations: toolHints("save_subject"),
       description:
-        "Create a subject to group memories about one person, topic, area or the user's profile. Names are unique per user, ignoring case: when one already exists, it is returned with created: false and nothing is created. Add memories and a summary with edit_subject.",
+        "Create a subject to group memories about one person, topic, area or the user's profile. Create it with the memories it is about: save them first, then pass their ids as members. Names are unique per user, ignoring case: when one already exists, it is returned with created: false, nothing is created, and members are added to it. Add a summary with edit_subject.",
       inputSchema: saveSubjectInput,
       outputSchema: saveSubjectOutput,
     },
-    async ({ name, kind, description = "" }) => {
+    async ({ name, kind, description = "", members = [] }) => {
+      // Checked before the create, so a bad id never leaves an empty subject.
+      for (const memory of new Set(members))
+        if (!(await store.memories.get(memory.slice("memory:".length))))
+          return toolError(`No active memory exists for ${memory}.`);
       const { id, created } = await store.subjects.create({
         name,
         kind,
         description,
       });
+      if (members.length > 0) {
+        const added = await editSubject(store, {
+          id: `subject:${id}`,
+          add_members: members,
+        });
+        if ("error" in added) return toolError(added.error);
+      }
       const subject = await store.subjects.get(id);
       if (!subject) return toolError(`No subject exists for subject:${id}.`);
-      return textResult({
+      const result = textResult({
         id: `subject:${id}`,
         name: subject.name,
         kind: subject.kind,
         created,
         ...consoleUrl(caller, `subject:${id}`),
       });
+      return subject.count > 0
+        ? result
+        : {
+            ...result,
+            content: [
+              ...result.content,
+              { type: "text" as const, text: EMPTY_SUBJECT_NUDGE },
+            ],
+          };
     },
   );
 
@@ -2065,6 +2112,25 @@ export const PROGRESS_NUDGE: string = nudges.claim_todo;
  * The text lives in JSON so `evals/run.mjs` sends the same string.
  */
 export const SIMILAR_NUDGE: string = nudges.save_memory;
+export const EMPTY_SUBJECT_NUDGE: string = nudges.save_subject;
+
+/** At most this many subjects lead a search's results. */
+const SEARCH_SUBJECTS = 5;
+
+/**
+ * The line `save_memory` adds when the new memory may support a subject: the
+ * receipt is a frozen schema, so the suggestions travel as text. Nothing is
+ * written until the agent attaches it. ADR-0012, 2026-11-30.
+ */
+function subjectNudge(
+  memoryId: string,
+  suggestions: readonly { id: string; name: string; reason: string }[],
+): string {
+  const listed = suggestions
+    .map((subject) => `"${subject.name}" (${subject.id}: ${subject.reason})`)
+    .join("; ");
+  return `${nudges.save_memory_subjects} Subjects: ${listed}. Attach it with edit_subject {id: <subject id>, add_members: ["${memoryId}"]}.`;
+}
 
 /**
  * One text block per `supersedes` link that did not take effect because the
