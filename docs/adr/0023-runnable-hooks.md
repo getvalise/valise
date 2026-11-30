@@ -673,3 +673,13 @@ sandbox; the owner's reading is the control.
     - Through the real runner from a manifest.
     - A Playwright walkthrough at 1280 and 390 px proposes the pair.
     - A real cloud session is the owner's.
+  - Correction, from Claude Code's documentation on 2026-11-30: a cloud
+    session does not add the marketplaces a repository's
+    `.claude/settings.json` lists, because that needs the workspace trust
+    dialog it never shows. The route under "Credentials on each kind of
+    machine" therefore does not work. The documented route is the claude.ai
+    account's plugins (claude.ai/customize/plugins), which sync to cloud
+    sessions. `docs/operations/cloud-vm.md` follows it and stays marked
+    unverified until the owner's check passes. Two other things are not
+    documented: whether `claude` is on a cloud VM's PATH, which the cloud
+    handoff needs, and whether SessionEnd fires there.

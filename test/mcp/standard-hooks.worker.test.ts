@@ -6,8 +6,14 @@ import {
   proposeRunnable,
   readHookFileText,
 } from "~/concepts/hook-runnables";
-import { STANDARD_HANDOFF } from "~/hooks/standard/entries";
+import {
+  STANDARD_HANDOFF,
+  STANDARD_OFFERS,
+  STANDARD_TRANSCRIPT_UPLOAD,
+  STANDARD_TRANSCRIPT_UPLOAD_END,
+} from "~/hooks/standard/entries";
 import script from "~/hooks/standard/handoff.mjs?raw";
+import upload from "~/hooks/standard/transcript-upload.mjs?raw";
 import { sha256Hex } from "~/r2/objects";
 
 // ADR-0023, amendment of 2026-11-30: the standard handoff entry the console
@@ -63,5 +69,38 @@ describe("the standard handoff entry", () => {
     );
     expect(await readHookFileText(env, "local", file)).toBe(script);
     expect(script).toMatch(/^#!\/usr\/bin\/env node\n/);
+  });
+
+  it("offers the upload pair as one row, sharing one stored bundle", async () => {
+    expect(STANDARD_OFFERS.map((offer) => offer.key)).toEqual([
+      "handoff",
+      "transcript-upload",
+    ]);
+    for (const entry of [
+      STANDARD_TRANSCRIPT_UPLOAD,
+      STANDARD_TRANSCRIPT_UPLOAD_END,
+    ])
+      expect(parseRunnableContent(entry)).not.toHaveProperty("error");
+    expect(STANDARD_TRANSCRIPT_UPLOAD).toMatchObject({
+      event: "Stop",
+      gates: { every_turns: 10 },
+    });
+    expect(STANDARD_TRANSCRIPT_UPLOAD_END.event).toBe("SessionEnd");
+    for (const entry of [
+      STANDARD_TRANSCRIPT_UPLOAD,
+      STANDARD_TRANSCRIPT_UPLOAD_END,
+    ]) {
+      const proposed = await proposeRunnable(env, entry, provenance);
+      if ("error" in proposed) throw new Error(proposed.error);
+    }
+    const entries = await listRunnables(env.DB, "local");
+    const files = entries.map((entry) => entry.pending?.files[0]);
+    expect(new Set(files.map((file) => file?.asset_id)).size).toBe(1);
+    expect(await readHookFileText(env, "local", files[0] as never)).toBe(
+      upload,
+    );
+    expect(upload).toContain(
+      "Generated from app/hooks/standard/transcript-upload.src.mjs",
+    );
   });
 });

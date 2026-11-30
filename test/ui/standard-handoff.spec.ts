@@ -84,3 +84,48 @@ test.describe("with scripting off", () => {
     await proposeAndReview(page, false);
   });
 });
+
+for (const width of [1280, 390]) {
+  test(`proposes the transcript upload pair from the standard hooks at ${width}px`, async ({
+    page,
+    baseURL,
+  }, testInfo) => {
+    if (!baseURL) throw new Error("no baseURL");
+    reset(baseURL);
+    await page.setViewportSize({ width, height: 900 });
+    await goto(page, "/hooks");
+    await expect(
+      page.getByRole("heading", { name: "Standard hooks" }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(`standard-hooks-${width}.png`),
+      fullPage: true,
+    });
+    await page
+      .getByRole("button", { name: "Propose the transcript upload hooks" })
+      .click();
+    await expect(page).toHaveURL(/\/hooks\?runnable=transcript-upload$/);
+    await expect(page.getByText("Waiting for your approval")).toBeVisible();
+    await expect(
+      page.getByText('["node","./transcript-upload.mjs"]'),
+    ).toBeVisible();
+    await expect(page.locator("pre.hook-file")).toContainText(
+      "Generated from app/hooks/standard/transcript-upload.src.mjs",
+    );
+    await noSideScroll(page);
+    await page.screenshot({
+      path: testInfo.outputPath(`upload-review-${width}.png`),
+      fullPage: true,
+    });
+    await goto(page, "/hooks");
+    for (const name of ["transcript-upload", "transcript-upload-end"])
+      await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Propose the transcript upload hooks" }),
+    ).toHaveCount(0);
+    // The handoff offer stays, since no entry is named handoff.
+    await expect(
+      page.getByRole("button", { name: "Propose the standard handoff hook" }),
+    ).toBeVisible();
+  });
+}

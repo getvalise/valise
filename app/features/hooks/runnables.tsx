@@ -35,11 +35,11 @@ export function reviewHref(name: string): string {
 
 export function RunnableList({
   rows,
-  offerHandoff,
+  offers,
 }: {
   rows: RunnableRow[];
-  /** No entry is named handoff yet, so the standard one can be proposed. */
-  offerHandoff: boolean;
+  /** Standard entries not yet present by name, which can be proposed. */
+  offers: { key: string; label: string; description: string }[];
 }) {
   return (
     <section aria-labelledby="runnable-hooks">
@@ -72,22 +72,30 @@ export function RunnableList({
           ))}
         </ul>
       )}
-      {offerHandoff ? (
-        <Form className="standard-hook" method="post">
-          <input name="intent" type="hidden" value="propose-standard-handoff" />
+      {offers.length ? (
+        <div className="standard-hooks">
+          <h3 className="eyebrow">Standard hooks</h3>
           <p className="muted">
-            The standard handoff hook writes HANDOFF.md when a long session
-            stops, with a small model, so the next session can pick up from it
-            and git. On a cloud machine it sends the note to Valise for the next
-            session's brief instead. Proposing it opens its review; it runs only
+            Shipped with Valise. Proposing one opens its review; it runs only
             once you approve it.
           </p>
-          <div className="row">
-            <button className="ghost" type="submit">
-              Propose the standard handoff hook
-            </button>
-          </div>
-        </Form>
+          <ul className="card-list">
+            {offers.map((offer) => (
+              <li key={offer.key}>
+                <Form className="standard-hook" method="post">
+                  <input name="intent" type="hidden" value="propose-standard" />
+                  <input name="offer" type="hidden" value={offer.key} />
+                  <p className="muted">{offer.description}</p>
+                  <div className="row">
+                    <button className="ghost" type="submit">
+                      {offer.label}
+                    </button>
+                  </div>
+                </Form>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </section>
   );
