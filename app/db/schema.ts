@@ -2127,7 +2127,7 @@ export const hookRecallInjections = sqliteTable(
 /**
  * One agent session's distilled conversation, as the Valise CLI sent it or an
  * import read it. A session is identified by its client, the device and the
- * client's own session id; the turns hang off it in `transcript_turns`.
+ * client's own session id; its turns are a JSON lines log in R2.
  * `chain_hash` folds every turn hash in order, so a writer can tell whether
  * its history and the server's agree before appending. ADR-0022.
  */
@@ -2156,10 +2156,9 @@ export const transcripts = sqliteTable(
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
     /**
-     * 1 when the session's turns live in its R2 log
-     * (`transcripts/<user>/<client>/<device>/<session>.jsonl`) and no longer
-     * in `transcript_turns`; null for a session not yet moved. ADR-0022,
-     * amendment of 2026-11-29.
+     * 1: the session's turns are its R2 log
+     * (`transcripts/<user>/<client>/<device>/<session>.jsonl`). Every row has
+     * held 1 since the move of 2026-11-30. ADR-0022, amendment of 2026-11-29.
      */
     logVersion: integer("log_version"),
     /** Counts kept at write time, so a list page reads no turns. */
@@ -2181,11 +2180,6 @@ export const transcripts = sqliteTable(
     ),
     index("transcripts_user").on(table.userId, table.updatedAt),
     index("transcripts_project").on(table.project),
-    // Only sessions not yet moved to R2, so the minute move job reads its
-    // backlog, not the table, and nothing once the move is done.
-    index("transcripts_unmoved")
-      .on(table.updatedAt)
-      .where(sql`${table.logVersion} IS NULL`),
     // Only sessions whose log changed since its last copy, so the minute
     // backup job reads what it owes, not the table.
     index("transcripts_log_backup")
@@ -2214,26 +2208,6 @@ export const transcriptMentions = sqliteTable(
     primaryKey({ columns: [table.transcriptId, table.ref] }),
     index("transcript_mentions_ref").on(table.ref, table.transcriptId),
   ],
-);
-
-/**
- * Append-only: one row per turn, at its position in the session. `kind` is
- * one of `TURN_KINDS` in `app/concepts/transcripts.ts`; no CHECK, so a new
- * kind is not a by-hand migration (ADR-0008). `hash` is the turn's own
- * digest, what a resend is compared against.
- */
-export const transcriptTurns = sqliteTable(
-  "transcript_turns",
-  {
-    transcriptId: text("transcript_id").notNull(),
-    position: integer("position").notNull(),
-    kind: text("kind").notNull(),
-    text: text("text").notNull(),
-    toolName: text("tool_name"),
-    at: integer("at"),
-    hash: text("hash").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.transcriptId, table.position] })],
 );
 
 // --- Drift hygiene ----------------------------------------------------------

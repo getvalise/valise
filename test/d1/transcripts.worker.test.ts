@@ -55,12 +55,7 @@ const first: TurnInput[] = [
 ];
 
 afterEach(async () => {
-  for (const table of [
-    "search_docs",
-    "transcript_mentions",
-    "transcript_turns",
-    "transcripts",
-  ])
+  for (const table of ["search_docs", "transcript_mentions", "transcripts"])
     await env.DB.prepare(`DELETE FROM ${table}`).run();
   for (const bucket of [env.BUNDLES, env.BACKUPS]) {
     const listed = await bucket.list();
@@ -342,15 +337,6 @@ describe("turns in R2", () => {
     },
   ];
 
-  async function turnRows(transcriptId: string) {
-    const row = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM transcript_turns WHERE transcript_id = ?",
-    )
-      .bind(transcriptId)
-      .first<{ n: number }>();
-    return row?.n ?? 0;
-  }
-
   async function mentions(transcriptId: string) {
     const { results } = await env.DB.prepare(
       "SELECT ref FROM transcript_mentions WHERE transcript_id = ? ORDER BY ref",
@@ -368,8 +354,6 @@ describe("turns in R2", () => {
     );
     if (!result.ok) throw new Error("refused");
     const id = result.transcript.transcriptId;
-    // The log is the only copy of the turns; D1 holds none.
-    expect(await turnRows(id)).toBe(0);
     expect(await readTranscript(env.DB, "local", id)).toMatchObject({
       logVersion: 1,
       prompts: 1,

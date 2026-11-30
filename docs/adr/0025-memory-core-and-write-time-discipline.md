@@ -264,7 +264,8 @@ transcript content:
 - Brief size: the characters of `get_brief`'s structured result and of the
   rendered brief, unscoped and for `valise`, and `mcp_calls.result_bytes` for
   `get_brief` over the preceding 30 days.
-- Corrections: from `transcript_turns`, the human turns in the preceding 30
+- Corrections: from the transcript logs in R2 (`transcript_turns` until
+  2026-11-30, ADR-0022), the human turns in the preceding 30
   days where the owner corrects an agent on something already saved in a
   memory, AGENTS.md or a skill, per 100 sessions, with the query and the
   judging rule stated so it can be run again.

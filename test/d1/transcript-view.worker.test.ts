@@ -51,7 +51,6 @@ function turns(input: Partial<TranscriptTurn>[]): TranscriptTurn[] {
 afterEach(async () => {
   for (const table of [
     "search_docs",
-    "transcript_turns",
     "transcripts",
     "todos",
     "memory_subject_members",

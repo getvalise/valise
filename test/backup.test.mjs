@@ -498,10 +498,11 @@ async function assertRestoredTodoGraph(
   }
 }
 
-test("a snapshot from before the review tables were dropped still verifies and restores the rest", async () => {
-  // ADR-0025, amendment of 2026-11-30: migration 0082 dropped the nightly
-  // review's twelve tables. Snapshots taken before it list them and hold
-  // their rows; the policy treats them as retired, never restored.
+test("a snapshot from before retired tables were dropped still verifies and restores the rest", async () => {
+  // Migration 0082 dropped the nightly review's twelve tables (ADR-0025) and
+  // 0084 dropped transcript_turns (ADR-0022), both amendments of 2026-11-30.
+  // Snapshots taken before them list those tables and hold their rows; the
+  // policy treats them as retired, never restored.
   assert.deepEqual(liveTables([...TABLES, ...RETIRED]), TABLES);
   assert.doesNotThrow(() => checkTables([...TABLES, ...RETIRED]));
   assert.throws(
@@ -513,7 +514,12 @@ test("a snapshot from before the review tables were dropped still verifies and r
     group_id text PRIMARY KEY NOT NULL, user_id text NOT NULL, state text NOT NULL);
     INSERT INTO memory_review_groups VALUES ('mrg_proposal', 'local', 'proposal');
     CREATE TABLE memory_lessons (memory_id text PRIMARY KEY NOT NULL, lesson text);
-    INSERT INTO memory_lessons VALUES ('mem_a', 'a lesson line');`);
+    INSERT INTO memory_lessons VALUES ('mem_a', 'a lesson line');
+    CREATE TABLE transcript_turns (
+    transcript_id text NOT NULL, position integer NOT NULL, kind text NOT NULL,
+    text text NOT NULL, tool_name text, at integer, hash text NOT NULL,
+    PRIMARY KEY (transcript_id, position));
+    INSERT INTO transcript_turns VALUES ('trn_log', 0, 'human', 'an old row', NULL, 1, 'h0');`);
   const fresh = openDump(schema.map((m) => m.sql).join("\n"));
   try {
     checkTables(
@@ -523,7 +529,11 @@ test("a snapshot from before the review tables were dropped still verifies and r
         .map((r) => r.name),
     );
     fresh.exec(await recoverySql(db, schema));
-    for (const table of ["memory_review_groups", "memory_lessons"])
+    for (const table of [
+      "memory_review_groups",
+      "memory_lessons",
+      "transcript_turns",
+    ])
       assert.equal(
         fresh
           .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = ?")
@@ -532,6 +542,10 @@ test("a snapshot from before the review tables were dropped still verifies and r
         `${table} is not recreated by a restore`,
       );
     assert.ok(fresh.prepare("SELECT COUNT(*) AS n FROM memories").get().n > 0);
+    assert.equal(
+      fresh.prepare("SELECT COUNT(*) AS n FROM transcripts").get().n,
+      2,
+    );
   } finally {
     db.close();
     fresh.close();
