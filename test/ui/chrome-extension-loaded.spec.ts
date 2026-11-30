@@ -429,20 +429,19 @@ test("loaded MV3 extension leads with sign-in, connects with OAuth in one click,
     await expect(pageCard).toContainText(
       "Read before the harbour meeting. Bring the map.",
     );
-    await showView(consolePage, "Documents");
-    await expect(cards).toHaveCount(1);
-    await expect(cards.locator(".library-organization .tag")).toHaveText([
-      suffix,
-    ]);
-    await cards
-      .getByRole("link", { name: `Preview ${title}`, exact: true })
-      .click();
-    await expect(consolePage.getByRole("dialog").locator("pre")).toContainText(
-      "Loaded extension article",
+    // The archive is the saved page's snapshot, in its pane rather than on
+    // Documents (ADR-0026, amendment of 2026-11-30).
+    const snapshot = pageCard.getByRole("region", { name: "Snapshot" });
+    const saved = await consolePage.request.get(
+      (await snapshot
+        .getByRole("link", { name: "Download" })
+        .getAttribute("href")) as string,
     );
-    await expect(
-      consolePage.getByRole("dialog").locator("pre"),
-    ).not.toContainText("private-form-secret");
+    const html = await saved.text();
+    expect(html).toContain("Loaded extension article");
+    expect(html).not.toContain("private-form-secret");
+    await showView(consolePage, "Documents");
+    await expect(cards).toHaveCount(0);
     await consolePage.screenshot({
       path: testInfo.outputPath("library-persisted.png"),
     });
