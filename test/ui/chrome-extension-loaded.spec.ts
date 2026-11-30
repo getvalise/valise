@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { launchExtension } from "./fixtures/extension";
 import { itemDetails, showView } from "./fixtures/library";
+import { localQuery } from "./fixtures/local-d1.mjs";
 import { expect, password, test } from "./fixtures/session";
 
 // Setup handles tokens. Capture only explicit, post-save screenshots.
@@ -52,12 +53,24 @@ test("loaded MV3 extension leads with sign-in, connects with OAuth in one click,
     }
 
     // A fresh install leads with sign-in and offers nothing that could save.
+    // The prompt carries the disclosure of what a save sends, and its one
+    // button agrees to it as it connects (Chrome Web Store user data policy).
     const fresh = await openPopup(false);
     await expect(fresh.locator("#status")).toHaveText("Not connected.");
     await expect(
-      fresh.getByRole("button", { name: "Connect to Valise", exact: true }),
+      fresh.getByRole("button", { name: "Agree and connect", exact: true }),
     ).toBeVisible();
     await expect(fresh.locator("#sign-in-host")).toHaveText("app.valise.run");
+    await expect(
+      fresh.getByRole("heading", { name: "What this extension sends" }),
+    ).toBeVisible();
+    await expect(fresh.locator("#disclosure li")).toHaveText([
+      "When you open it on a page: that page's address and title, to show whether you saved it already.",
+      "When you choose a save: the article's text, the whole page with its styles and images, or the text you selected, with the project, tags and note you add.",
+    ]);
+    await expect(fresh.locator("#disclosure")).toContainText(
+      "only to your Valise at app.valise.run",
+    );
     await expect(fresh.locator("#capture")).toBeHidden();
     await expect(
       fresh.getByRole("button", {
@@ -69,6 +82,24 @@ test("loaded MV3 extension leads with sign-in, connects with OAuth in one click,
     ).toBeHidden();
     await fresh.screenshot({ path: testInfo.outputPath("not-connected.png") });
     await fresh.close();
+    // Closing without agreeing records nothing.
+    const storedAgreement = async () => {
+      const page = await context.newPage();
+      await page.goto(`chrome-extension://${id}/settings.html`);
+      const stored = await page.evaluate(async () => {
+        const chrome = (
+          globalThis as unknown as {
+            chrome: {
+              storage: { local: { get(key: string): Promise<object> } };
+            };
+          }
+        ).chrome;
+        return chrome.storage.local.get("valiseDisclosure");
+      });
+      await page.close();
+      return stored as { valiseDisclosure?: { version: number } };
+    };
+    expect((await storedAgreement()).valiseDisclosure).toBeUndefined();
 
     // Point the extension at the local Worker. An endpoint without tokens is
     // what an expired or revoked grant leaves behind.
@@ -128,9 +159,10 @@ test("loaded MV3 extension leads with sign-in, connects with OAuth in one click,
     await expect(signIn.locator("#sign-in-host")).toHaveText(local);
     const firstConsent = consentWindow();
     await signIn
-      .getByRole("button", { name: "Connect to Valise", exact: true })
+      .getByRole("button", { name: "Agree and connect", exact: true })
       .click();
     await approve(await firstConsent, "consent.png");
+    expect((await storedAgreement()).valiseDisclosure?.version).toBe(1);
     // The Settings tab closes itself and returns to the page.
     await expect
       .poll(() =>
@@ -151,6 +183,54 @@ test("loaded MV3 extension leads with sign-in, connects with OAuth in one click,
       "todos:write",
     ]);
     await expect(connection).toContainText(`https://${id}.chromiumapp.org/`);
+
+    // Connected without the agreement, as an install from before the
+    // disclosure is: the popup shows the disclosure alone and sends nothing,
+    // not even the page's address, until Agree and continue.
+    await settings.evaluate(async () => {
+      const chrome = (
+        globalThis as unknown as {
+          chrome: {
+            storage: { local: { remove(key: string): Promise<void> } };
+          };
+        }
+      ).chrome;
+      await chrome.storage.local.remove("valiseDisclosure");
+    });
+    // The popup is its own CDP attachment, so this context never sees its
+    // requests; Valise's own call log does (every MCP path records a row).
+    const calls = () =>
+      Number(
+        (
+          localQuery(baseURL!, "SELECT count(*) AS n FROM mcp_calls") as {
+            n: number;
+          }[]
+        )[0].n,
+      );
+    const callsBefore = calls();
+    const unagreed = await openPopup(false);
+    await expect(
+      unagreed.getByRole("heading", { name: "Before you save" }),
+    ).toBeVisible();
+    await expect(unagreed.locator("#disclosure-host")).toHaveText(local);
+    await expect(
+      unagreed.getByRole("button", { name: "Connect to Valise" }),
+    ).toBeHidden();
+    await expect(unagreed.locator("#capture")).toBeHidden();
+    await unagreed.screenshot({ path: testInfo.outputPath("disclosure.png") });
+    expect(calls()).toBe(callsBefore);
+    await unagreed
+      .getByRole("button", { name: "Agree and continue", exact: true })
+      .click();
+    await expect(unagreed.locator("#capture")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await expect(unagreed.locator("#sign-in")).toBeHidden();
+    // The saved-state check is the first thing sent, after agreeing.
+    await expect.poll(calls).toBeGreaterThan(callsBefore);
+    await unagreed.close();
+    expect((await storedAgreement()).valiseDisclosure?.version).toBe(1);
 
     const popup = await openPopup();
     await expect(popup.locator("#selection")).toBeHidden();

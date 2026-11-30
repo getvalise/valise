@@ -34,9 +34,11 @@ extension's card. Rebuilding does not reset connection settings.
 ## Connect and revoke
 
 1. Open the extension. Until it is connected, the popup shows only a sign-in
-   prompt and its Connect to Valise button; there are no capture controls.
-   Choose Connect to Valise. The extension holds site access to
-   `app.valise.run` from install, so Chrome asks nothing for it.
+   prompt; there are no capture controls. The first time, the prompt says
+   what the extension sends and its button reads Agree and connect; once
+   agreed, it reads Connect to Valise ("Disclosure and consent" below).
+   Choose it. The extension holds site access to `app.valise.run` from
+   install, so Chrome asks nothing for it.
 2. The popup opens Settings in a tab, and a Chrome sign-in window opens on the
    Valise consent page. Sign in if asked. The page names the extension id and
    exactly four scopes: `todos:write`, `assets:read`, `assets:write` and
@@ -152,12 +154,61 @@ development. The endpoint must end at `/mcp`, without credentials, query or
 fragment. Local development connects to the local Worker's own consent page,
 never production.
 
+### Disclosure and consent
+
+The Chrome Web Store user data policy asks for a prominent disclosure in the
+extension's own interface, and a specific action agreeing to it, before an
+extension handles page content or browsing data
+([disclosure-requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements)).
+The owner kept the optional `https://*/*` host permission for self-hosted
+endpoints on 2026-11-30 (`todo:tdo_7b43874b-7ea2-4518-8aa7-8ea78ca365c8`),
+so the disclosure names the endpoint the user connects to, not only
+`app.valise.run`.
+
+- User job: know what leaves the browser, and where to, before anything
+  does, and agree to it once.
+- Default view, not connected and not agreed: the sign-in prompt with a
+  section "What this extension sends" between its sentence and its button.
+  Two items: on opening, the page's address and title, to show whether it is
+  saved; on a save, the article's text, the whole page with its styles and
+  images, or the selected text, with the project, tags and note. Then one
+  sentence: only to your Valise at `<host>`, only the tab the popup opened
+  on, nothing anywhere else, and closing the popup sends nothing. `<host>` is
+  the endpoint Connect signs in to.
+- Default view, connected and not agreed (a connection from 0.9.0 or
+  earlier, or one made in Settings without the popup): the same section
+  under the heading "Before you save", with no sign-in sentence and no
+  capture controls.
+- Primary action: Agree and connect on the sign-in prompt, which stores the
+  agreement and then connects as Connect to Valise does; Agree and continue
+  on "Before you save", which stores it and opens the capture view. There is
+  no second button: declining is closing the popup.
+- Disclosed secondary details: none. Settings and the listing's privacy
+  policy say more; the popup carries what the policy requires.
+- Failure states: storage that cannot be read or written fails the popup's
+  start with the usual error and sends nothing. A connection Valise ended,
+  or removed site access, shows the sign-in prompt, with the disclosure
+  until agreed.
+- Loading budget: one `chrome.storage.local` read on open, alongside the
+  connection's; no network call before agreement.
+- Evidence boundary: the agreement is `valiseDisclosure: { version, agreedAt
+  }` in `chrome.storage.local`. It is local to the browser profile, never
+  sent to Valise, and Disconnect leaves it. `DISCLOSURE_VERSION` in
+  `settings.mjs` goes up when what the extension sends changes, so everyone
+  sees the new text once. `test/ui/chrome-extension-loaded.spec.ts` checks
+  that a fresh install shows the disclosure and closing it stores nothing,
+  that Agree and connect stores it, and that a connected popup without it
+  shows "Before you save" and sends no request to `/mcp` until Agree and
+  continue.
+
 ### Popup interaction contract
 
 - User job: save the current page or a selection to Library, and get connected
   first when the extension is not.
 - Default view when not connected: the sign-in prompt, naming the host Chrome
-  will ask about, with Connect to Valise as its only primary action and
+  will ask about, with the disclosure above its button until the user has agreed
+  ("Disclosure and consent"), and Connect to Valise (Agree and connect
+  before agreement) as its only primary action and
   Settings in the header as its only other control. Not connected means no
   stored credential: a fresh install, a Disconnect, or a grant Valise refused
   to refresh. Removed
@@ -770,8 +821,10 @@ profile. These steps are for the owner's own Chrome, after a release.
 
 1. Rebuild (`npm run build --prefix clients/chrome-extension`) and choose
    Reload on the extension's card, without disconnecting first. The card
-   shows version 0.9.0.
-2. The upgrade. Open the extension on a normal web page. Save article or
+   shows version 0.10.0.
+2. The upgrade. Open the extension on a normal web page. It shows "Before
+   you save" with what the extension sends and Agree and continue, and no
+   capture controls. Choose Agree and continue. Save article or
    Save bookmark is enabled and saves on the 0.7.0 grant. Choose To-do in
    the switch at the top: the popup says adding to-dos needs one more
    permission and offers Reconnect to Valise. Choose it; the consent page

@@ -9,7 +9,9 @@ import {
 import { combobox } from "./combobox.mjs";
 import { refreshAccess } from "./oauth.mjs";
 import {
+  agree,
   connectEndpoint,
+  hasAgreed,
   hasCredential,
   hasEndpointAccess,
   readConnection,
@@ -53,6 +55,9 @@ let writing = false;
 const HIGHLIGHT_CSS =
   "::highlight(valise-article) { background-color: rgba(91, 42, 134, 0.16); }";
 let signInEndpoint;
+// Whether the user agreed to the disclosure of what the extension sends.
+// Nothing reaches Valise from this popup until they have.
+let agreed = false;
 // Built per save so a refresh in one popup starts from the stored tokens.
 const valise = () =>
   new ValiseClient(connection, undefined, () => refreshAccess(chrome));
@@ -82,13 +87,45 @@ function cannotCapture(message) {
   get("status").textContent = "Nothing can be saved from this page.";
 }
 
-/** Not connected: offer Connect and nothing that looks like it could save. */
+/**
+ * Not connected: offer Connect and nothing that looks like it could save.
+ * Until the user has agreed, the prompt carries the disclosure and its
+ * button agrees to it as it connects.
+ */
 function showSignIn(message) {
   showCaptureView(false);
   get("library").hidden = true;
-  get("sign-in-host").textContent = new URL(signInEndpoint).host;
+  const host = new URL(signInEndpoint).host;
+  get("sign-in-host").textContent = host;
+  get("disclosure-host").textContent = host;
+  get("sign-in-title").textContent = "Connect to Valise";
+  get("sign-in-intro").hidden = false;
+  get("disclosure").hidden = agreed;
+  get("connect").textContent = agreed
+    ? "Connect to Valise"
+    : "Agree and connect";
+  get("connect").hidden = false;
+  get("agree").hidden = true;
   get("sign-in").hidden = false;
   get("status").textContent = message;
+  get("error").hidden = true;
+}
+
+/**
+ * Connected before this disclosure existed, or before its text changed: the
+ * disclosure alone, before the popup sends the page's address to check it.
+ */
+function showDisclosure() {
+  showCaptureView(false);
+  get("library").hidden = true;
+  get("disclosure-host").textContent = new URL(connection.endpoint).host;
+  get("sign-in-title").textContent = "Before you save";
+  get("sign-in-intro").hidden = true;
+  get("disclosure").hidden = false;
+  get("connect").hidden = true;
+  get("agree").hidden = false;
+  get("sign-in").hidden = false;
+  get("status").textContent = "";
   get("error").hidden = true;
 }
 
@@ -570,11 +607,28 @@ async function openConnect() {
   }
 }
 
-get("connect").addEventListener("click", openConnect);
+get("connect").addEventListener("click", async () => {
+  if (!agreed) {
+    await agree(chrome);
+    agreed = true;
+  }
+  await openConnect();
+});
+get("agree").addEventListener("click", async () => {
+  try {
+    await agree(chrome);
+    agreed = true;
+    get("sign-in").hidden = true;
+    await start();
+  } catch (error) {
+    fail(error);
+  }
+});
 get("reconnect").addEventListener("click", openConnect);
 
 async function start() {
   connection = await readConnection(chrome);
+  agreed = await hasAgreed(chrome);
   signInEndpoint = connectEndpoint(connection);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
@@ -588,6 +642,7 @@ async function start() {
     return showSignIn(
       "Chrome site access to Valise was removed. Connect again to grant it.",
     );
+  if (!agreed) return showDisclosure();
   get("library").href = libraryLink("/library");
   get("library").hidden = false;
   if (!tab?.id || !/^https?:\/\//.test(tab.url || ""))

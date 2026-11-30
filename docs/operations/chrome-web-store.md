@@ -67,13 +67,14 @@ That brings three obligations:
   take "a specific action clearly agreeing"
   ([disclosure-requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements),
   2022-11-01, FAQ item 10). The page sets no threshold below which it stops
-  applying. **Valise does not meet this today.** The popup's sign-in prompt
-  says nothing about what a save sends, and the consent screen that lists the
-  four scopes is Valise's page, not the extension's. A save is always the
-  user's own click, which may satisfy a reviewer, but the literal rule asks
-  for a disclosure the user accepts. The fix is a disclosure on the sign-in
-  prompt that Connect to Valise accepts; it is a console-facing change, so it
-  needs its interaction contract first (AGENTS.md).
+  applying. Valise capture 0.10.0 meets it. Until the user agrees, the
+  popup's sign-in prompt carries a section "What this extension sends" and
+  its button reads Agree and connect; a connection made before 0.10.0 gets
+  the same section as "Before you save" with Agree and continue, and the
+  popup sends nothing, not even the page's address, until then. Closing the
+  popup is declining. The agreement is stored locally and versioned. The
+  interaction contract and the exact text are in `chrome-capture.md`,
+  "Disclosure and consent".
 
 **Remote code.** Calling remote code without declaring it is rejected; a
 `<script>` from outside the package, `eval` of fetched text and interpreters
@@ -102,7 +103,7 @@ anyway.
 | `storage` | Keeps the endpoint, the OAuth tokens and settings in `chrome.storage.local`, restricted to trusted extension contexts. Never synced. |
 | `identity` | Runs the OAuth sign-in to Valise with `chrome.identity.launchWebAuthFlow`. |
 | `https://app.valise.run/*` (host) | The Valise API that stores the user's captures. Required at install because a site-access prompt takes focus and Chrome closes a popup that loses it, ending Connect; `chrome-capture.md` records the 0.5.0 failure. |
-| `https://*/*`, `http://localhost/*`, `http://127.0.0.1/*` (optional host) | Asked for one host at a time, only when the user enters a self-hosted Valise endpoint in Settings, and removed when the endpoint changes. Never asked for to read pages. |
+| `https://*/*`, `http://localhost/*`, `http://127.0.0.1/*` (optional host) | Valise is open source and can be self-hosted at any HTTPS address. When the user enters their own Valise endpoint in Settings, the extension asks Chrome for that one host, so it can send captures to it; it is removed when the endpoint changes. It is never requested to read or change web pages: page access is `activeTab` only. Nothing is requested at install. |
 
 Install shows no warning for `activeTab`, `identity`, `scripting` or
 `storage`
@@ -115,8 +116,9 @@ pattern for hosts known only at runtime
 ([permissions API](https://developer.chrome.com/docs/extensions/reference/api/permissions),
 2026-11-06), but the minimum-permission rule covers optional permissions too,
 and review may take longer for broad host patterns. Whether an optional one
-triggers the longer review is unconfirmed. Dropping it would end self-hosted
-endpoints in the store build; that is an owner decision, not made here.
+triggers the longer review is unconfirmed. The owner kept it on 2026-11-30
+(`todo:tdo_7b43874b-7ea2-4518-8aa7-8ea78ca365c8`), so the store build
+connects to self-hosted endpoints, and the justification above says why.
 
 Data types to declare, from the categories in the user-data FAQ: website
 content (page HTML, article text, images and fonts of a saved page), web
@@ -155,10 +157,13 @@ Detailed description draft:
 > - Save highlight keeps the text you selected, with a note.
 > - To-do adds a task that links back to the page.
 >
-> The extension reads a page only when you open it on that tab, and sends it
-> only when you choose Save. It signs in through Valise with OAuth; tokens
-> stay in this browser profile and are never synced. Disconnect in Settings
-> or revoke the connection in Valise → Connections.
+> Before it sends anything, the extension shows what it sends and asks you
+> to agree. It reads a page only when you open it on that tab: it sends the
+> page's address and title to show whether you saved it, and the page itself
+> only when you choose a save. Everything goes to your own Valise and
+> nowhere else. It signs in through Valise with OAuth; tokens stay in this
+> browser profile and are never synced. Disconnect in Settings or revoke the
+> connection in Valise → Connections.
 
 ## Review
 
@@ -230,6 +235,5 @@ Detailed description draft:
    sample captures.
 5. Create the item, upload the ZIP from `npm run package:extension`, fill the listing, privacy practices and
    test instructions from this file, choose visibility, submit, and answer the
-   reviewers.
-6. Decide whether the store build keeps optional `https://*/*` for
-   self-hosted endpoints.
+   reviewers. Tell the reviewer in Test instructions that the popup shows the
+   disclosure first and Agree and connect accepts it.

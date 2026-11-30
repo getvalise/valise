@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Valise capture",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Archive the active page to Valise with its styles and images, save its article or selected text with a note, or add it as a to-do.",
   "icons": {
     "16": "icons/icon-16.png",

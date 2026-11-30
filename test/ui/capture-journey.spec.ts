@@ -63,6 +63,18 @@ async function connectWithToken(
     .click();
   await expect(settings.locator("#status")).toHaveText("Token saved.");
   await expect(settings.locator("#connected-how")).toHaveText("Pasted token");
+  // The popup's disclosure is agreed to in chrome-extension-loaded.spec.ts;
+  // this journey starts after it.
+  await settings.evaluate(async () => {
+    const chrome = (
+      globalThis as unknown as {
+        chrome: {
+          storage: { local: { set(values: object): Promise<void> } };
+        };
+      }
+    ).chrome;
+    await chrome.storage.local.set({ valiseDisclosure: { version: 1 } });
+  });
   await settings.close();
   return consolePage;
 }
