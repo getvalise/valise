@@ -188,6 +188,16 @@ copy is not taken at the snapshot's moment. A session whose log is behind its
 restored row, or missing, is resent by its writer. ADR-0022 holds the
 mechanism.
 
+## Amendment, 2026-11-30: a retired job takes its row with it
+
+`transcript_move` was removed in #53, but its `job_health` row stayed, and
+`jobAlerts` reported it stale in the console and the brief. Nothing in a row
+tells a retired job from one whose cron stopped, and hiding rows that have not
+refreshed would hide that second case. So a PR that removes a job also deletes
+its rows, with a `-- valise:by-hand` migration (`DELETE` is not additive).
+Migration 0087 deletes `transcript_move`'s row. The rule is stated in
+`app/concepts/job-health.ts`.
+
 ## Consequences
 
 Every installation deployed from `main` backs itself up daily with no host,
