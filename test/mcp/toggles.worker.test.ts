@@ -184,6 +184,7 @@ describe("built-in sync", () => {
   it("publishes the bundled skill, then reports current", async () => {
     expect(await syncBuiltinSkills(env, "local")).toEqual([
       { name: "capture-this", outcome: "published" },
+      { name: "runnable-hooks", outcome: "published" },
     ]);
 
     const head = await tool("get_skill", { name: "capture-this" });
@@ -198,6 +199,7 @@ describe("built-in sync", () => {
 
     expect(await syncBuiltinSkills(env, "local")).toEqual([
       { name: "capture-this", outcome: "current" },
+      { name: "runnable-hooks", outcome: "current" },
     ]);
   });
 
@@ -209,6 +211,7 @@ describe("built-in sync", () => {
     const report = await syncBuiltinSkills(env, "local");
     expect(report).toEqual([
       expect.objectContaining({ name: "capture-this", outcome: "held" }),
+      { name: "runnable-hooks", outcome: "current" },
     ]);
     // The edited head survived the sync.
     const head = await tool("get_skill", { name: "capture-this" });
@@ -224,6 +227,7 @@ describe("built-in sync", () => {
 
     expect(await syncBuiltinSkills(env, "local")).toEqual([
       expect.objectContaining({ name: "capture-this", outcome: "held" }),
+      { name: "runnable-hooks", outcome: "published" },
     ]);
 
     const head = await tool("get_skill", { name: "capture-this" });
