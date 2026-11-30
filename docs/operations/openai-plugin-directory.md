@@ -49,7 +49,7 @@ compatibility fallback" beside the newer root `plugin.json`
 |---|---|---|
 | `name` (kebab-case, at most 64), `version`, `description`, `author.name`. | submission | Yes |
 | `interface`: `displayName` and `shortDescription` (at most 30 each), `category`, `capabilities` (`[]` if none), `composerIcon`, `logo`. Optional `longDescription` (4,000), `developerName` (80), `defaultPrompt`, `brandColor`. | Yes, in `clients/valise/.codex-plugin/plugin.json` |
-| `websiteURL`, `supportURL`, `privacyPolicyURL`, `termsOfServiceURL`, all HTTPS, "required for MCP review". | Set to https://getvalise.dev, https://app.valise.run/support, https://app.valise.run/privacy and https://app.valise.run/terms (`docs/operations/legal-pages.md`) |
+| `websiteURL`, `supportURL`, `privacyPolicyURL`, `termsOfServiceURL`, all HTTPS, "required for MCP review". | Set to https://getvalise.dev, https://getvalise.dev/support/, https://getvalise.dev/privacy/ and https://getvalise.dev/terms/ (`docs/operations/legal-pages.md`) |
 | Icons: PNG, JPEG, WebP or SVG, square, at least 48 px, raster at most 4,096 px, at most 5 MiB, paths starting `./`, conventionally in `./assets/`. | `./assets/icon.png`, 512 px PNG, used for both |
 | The MCP file is `.mcp.json` at the plugin root. | submission ("save this as `.mcp.json`"); error `mcp_servers_missing` | Valise's is `.codex.mcp.json`, because `.mcp.json` is Claude Code's; the package writes `.mcp.json` from it |
 | "public submission rejects nonempty server headers". | submission | `.codex.mcp.json` sends `X-Valise-Plugin`; the package drops it |
@@ -85,7 +85,7 @@ files, 19,421 bytes, on 2026-11-29.
   and "unofficial connectors to third-party services" (plugin-guidelines).
 - The privacy policy states "the categories of personal data collected, the
   purposes of use, the categories of recipients, data retention timelines"
-  (plugin-guidelines). https://app.valise.run/privacy has each: a table of
+  (plugin-guidelines). https://getvalise.dev/privacy/ has each: a table of
   data with why and how long it is kept, and a table of recipients.
 - Suitable for users 13 to 17, not aimed at children under 13
   (plugin-guidelines).

@@ -6,7 +6,7 @@ import {
   googleSignInEnabled,
   requireSameOriginAction,
 } from "~/console/context.server";
-import { LegalFooter } from "~/features/legal/legal-page";
+import { LegalFooter, legalLinks } from "~/features/legal/legal-footer";
 import { sendVerificationEmail, verificationToken } from "~/lib/email.server";
 import { googleSignInPath } from "~/lib/google.server";
 import { hashPassword } from "~/lib/password.server";
@@ -49,6 +49,7 @@ export async function loader({ context, params, request }: Route.LoaderArgs) {
       ? googleSignInPath("/todos", params.code)
       : null,
     inviteCode: params.code,
+    legal: legalLinks(env.LEGAL_ORIGIN),
     error:
       error === null ? null : (ERRORS[error] ?? "Sign-in failed. Try again."),
   };
@@ -224,7 +225,7 @@ export default function Join({ loaderData }: Route.ComponentProps) {
       <p className="muted">
         Already have an account? <a href="/login">Sign in</a>.
       </p>
-      <LegalFooter />
+      <LegalFooter links={loaderData.legal} />
     </section>
   );
 }

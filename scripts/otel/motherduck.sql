@@ -17,7 +17,7 @@
 -- Retention (ADR-0024): a 90-day lifecycle rule on the bucket's `otel/`
 -- prefix, set once by the owner; a removed member's `user=` prefixes are
 -- deleted by the nightly cron (`app/otel/retention.ts`). The privacy policy
--- promises the same of the copy here (`app/routes/privacy.tsx`), so every
+-- promises the same of the copy here (getvalise.dev, `src/pages/privacy.html`), so every
 -- load ends by deleting rows from files dated more than 90 days ago, and a
 -- deleted member's rows go by hand with their account:
 --   DELETE FROM spans WHERE user_id = '…';  -- and logs, metric_points

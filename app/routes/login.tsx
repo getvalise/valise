@@ -1,13 +1,14 @@
 import { Form, redirect, useActionData } from "react-router";
 import { Field } from "~/components/ui";
 import {
+  consoleContext,
   consoleUser,
   googleSignInEnabled,
   localRedirectPath,
   passwordSession,
   requireSameOriginAction,
 } from "~/console/context.server";
-import { LegalFooter } from "~/features/legal/legal-page";
+import { LegalFooter, legalLinks } from "~/features/legal/legal-footer";
 import { googleSignInPath } from "~/lib/google.server";
 import type { Route } from "./+types/login";
 
@@ -36,6 +37,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const error = params.get("error");
   return {
     next,
+    legal: legalLinks(context.get(consoleContext).env.LEGAL_ORIGIN),
     googleHref: googleSignInEnabled(context) ? googleSignInPath(next) : null,
     googleError:
       error === null
@@ -125,7 +127,7 @@ export default function Login({ loaderData }: Route.ComponentProps) {
           </a>
         </>
       ) : null}
-      <LegalFooter />
+      <LegalFooter links={loaderData.legal} />
     </section>
   );
 }

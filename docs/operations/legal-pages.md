@@ -1,49 +1,53 @@
 # Legal pages
 
-`/privacy`, `/terms` and `/support` on app.valise.run are the public documents
-the Chrome Web Store, Anthropic's directory and OpenAI's directory link to
+The privacy policy, terms of service and support page that the Chrome Web
+Store, Anthropic's directory and OpenAI's directory link to
 (`chrome-web-store.md`, `claude-plugin-directory.md`,
-`openai-plugin-directory.md`). The routes are `app/routes/privacy.tsx`,
-`terms.tsx` and `support.tsx`; the layout and the owner placeholder are
-`app/features/legal/legal-page.tsx`. They replace the getvalise.dev pages the
-to-dos first named: the Worker already serves app.valise.run, so the pages
-ship and deploy with the code they describe.
+`openai-plugin-directory.md`) are pages of the getvalise.dev site:
 
-## Interaction contract
+- https://getvalise.dev/privacy/
+- https://getvalise.dev/terms/
+- https://getvalise.dev/support/
 
-- User job: a store reviewer, a directory user or a member reads what Valise
-  collects, why, who receives it and how long it is kept, the terms of use,
-  and how to get help, without an account.
-- Default view: one document in a single 46rem card on the sand ground,
-  without the console frame. Eyebrow "Valise" linking home, the title, a
-  one-line lede, "Last updated", then sections under hairlines. Tables in
-  the privacy policy stack into labelled cells below 48rem.
-- Primary action: none; it is a document. The footer of each page and of the
-  sign-in and invite forms links Privacy, Terms and Support, the current one
-  marked.
-- Disclosed secondary details: none. Each page is complete as served.
-- Failure states: none of its own. The routes have no loader and read no
-  session, so a signed-out request gets 200, never a redirect to `/login`.
-  The root loader's identity read is the only database read.
-- Loading budget: the root loader only; the text is static.
-- Evidence boundary: `test/ui/legal-pages.spec.ts` opens each page from the
-  sign-in footer at 1280 and 390 px signed out, checks the titles, the
-  current-page mark, no sideways scroll, the Limited Use statement and the
-  five named recipients, and renders all three without scripting.
-  `scripts/smoke.sh` checks the three answer 200 on a deployed origin and
-  that `/privacy` carries the Limited Use statement.
+Their source is `src/pages/privacy.html`, `terms.html` and `support.html` in
+the `getvalise/getvalise.dev` repository, which Workers Builds deploys from
+its own `main`. They describe the hosted service at app.valise.run and the
+operator, not the software, so they stay off the Worker: a Valise someone
+else hosts would otherwise serve this operator's policy at its own
+`/privacy`.
+
+The sign-in and invite forms (`app/routes/login.tsx`, `app/routes/join.tsx`)
+link the three under `LEGAL_ORIGIN`, set to `https://getvalise.dev` in
+`wrangler.jsonc`. `legalLinks()` in `app/features/legal/legal-footer.tsx`
+accepts only an https origin; unset, as in `scripts/self-host.mjs`'s
+generated config and on staging, the forms show no links.
+`test/ui/legal-pages.spec.ts` checks the links at 1280 and 390 px and
+without scripting; `test/mcp/legal-links.worker.test.ts` checks the URLs and
+the unset cases. The getvalise.dev pages are checked by that repository's
+build and `npm run shots`.
 
 ## Placeholders
 
-Facts only the owner can give are written `<Owner>…</Owner>` and render as a
-red bracketed `[OWNER: …]`. `grep -rn "<Owner>" app` lists them. Fill every
-one before merging: effective date, legal entity, postal address, contact
-email, governing law, courts with jurisdiction.
+Facts only the owner can give are written `<mark class="owner">[OWNER: …]</mark>`
+in the getvalise.dev pages and render in red. `grep -rn 'class="owner"' src`
+there lists them. Fill every one before merging that pull request: effective
+date, legal entity, postal address, contact email, governing law, courts
+with jurisdiction.
+
+## Owner decisions of 2026-11-30
+
+- No self-service account deletion: the policy promises deletion by hand on
+  request, with backups ageing out within about five weeks.
+- MotherDuck is named as a recipient of telemetry, and its copy is kept 90
+  days like the rest (`scripts/otel/motherduck.sql`).
+- Minimum age 13.
+- The pages live on getvalise.dev, not app.valise.run.
 
 ## Where each claim comes from
 
-A change to any of these files changes what the policy may say. Update the
-page in the same pull request.
+A change to any of these files changes what the policy may say. Open the
+matching getvalise.dev pull request alongside it, and name it in this
+repository's pull request.
 
 | Claim | Source |
 |---|---|
@@ -63,7 +67,7 @@ page in the same pull request.
 | Telemetry: spans without arguments, OTLP from agents under `telemetry:write`, Claude Code's email and account ids, 90-day R2 rule, removal the night after the `users` row goes | ADR-0024, `app/otel/retention.ts`, `app/auth/scopes.ts` (`NAMED_ONLY_SCOPES`) |
 | MotherDuck copy of telemetry kept 90 days; a deleted member's rows removed by hand | `scripts/otel/motherduck.sql` (retention `DELETE`s at the end of each load, the per-member `DELETE` in its header); owner decision of 2026-11-30 |
 | Daily backups: 7 daily and 4 weekly snapshots kept, Bucket Lock 30 days, so the oldest kept copy is about five weeks old | ADR-0019 and its amendment of 2026-11-30, `keptSnapshots()` in `app/backup/snapshot.ts`, `wrangler.jsonc` (`VALISE_BACKUP_KEEP`, `VALISE_BACKUP_WEEKLY`) |
-| No analytics or advertising scripts or cookies | no tracker in `app/`, `public/`; the only cookies are `valise_session`, the short-lived `valise_google_state` during Google sign-in (`app/lib/google.server.ts`), and the console's `sidebar_state` and `valise_theme` preferences |
+| No analytics or advertising scripts or cookies in the console | no tracker in `app/`, `public/`; the only cookies are `valise_session`, the short-lived `valise_google_state` during Google sign-in (`app/lib/google.server.ts`), and the console's `sidebar_state` and `valise_theme` preferences |
 | Chrome extension: reads the active tab after a click, sends address and title on open, page content on a save, only to the connected endpoint, tokens in `chrome.storage.local` never synced, consent first, optional host per endpoint | `docs/operations/chrome-capture.md` ("Connect and revoke", "Disclosure and consent", "Permissions and transport"), `docs/operations/chrome-web-store.md` |
 | Limited Use statement, verbatim | `docs/operations/chrome-web-store.md` ("Policy") |
 | Plugin headers and the failed-command search hook | `clients/valise/README.md` ("What the connector tells Valise"), `docs/operations/claude-plugin-directory.md` |
@@ -71,7 +75,7 @@ page in the same pull request.
 | TypeSafe receives the query and each candidate's title, snippet and 2 KiB of body | `app/search/jev.ts`, `app/search/rerank.ts` (`rerankText`, `RERANK_BODY_BYTES`), `wrangler.jsonc` (`VALISE_RERANK: hybrid`), ADR-0013 |
 | Resend sends the verification email | `app/lib/email.server.ts`; `app/backup/monitor.ts` mails only the operator |
 | Public pages open to anyone with the link | ADR-0026 |
-| A bookmark's page is fetched once, robots.txt respected | `app/concepts/sources.ts`, `app/mcp/source-tools.ts` |
+| A bookmark saved without its text: the page fetched from Valise's server, robots.txt not asked; an X post and its photos read from X's embed endpoints | `app/concepts/source-fetch.ts` (`fetchArticle`), `app/concepts/source-images.ts` (`captureImages`), `app/concepts/x-posts.ts`, ADR-0015 amendments of 2026-11-30 |
 | Skills downloaded from skills.sh and GitHub | `app/concepts/skills-registry.ts`, `app/concepts/skills-github.ts` |
 | Library export | `docs/operations/library-export.md` |
 | Vulnerability reports through GitHub's private reporting; one maintainer, no response deadline | `SECURITY.md` |
@@ -83,3 +87,9 @@ page in the same pull request.
 (`app/store/tenant.server.ts`) but nothing calls OpenRouter since ADR-0025
 removed the nightly memory review, so the policy does not name it. Name it
 again before any code sends it data.
+
+The "This site" section of the privacy policy describes getvalise.dev
+itself: no scripts, cookies or analytics, and the waitlist's email, source
+page and time in D1. Its sources are in that repository (`worker/index.js`,
+`migrations/0001_waitlist.sql`, `public/_headers`), listed in its
+`docs/brief.md`.
