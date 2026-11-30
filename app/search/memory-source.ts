@@ -29,14 +29,39 @@ export function supersededMemorySql(alias: string): string {
 export const UNUSED_AFTER_SECONDS = 90 * 86_400;
 
 /**
- * Not fetched or edited for ninety days: out of search and the brief, still
- * readable by id and in the console. A core memory is never forgotten. The
- * clock is read when the projection is written, so the nightly sweep in
- * `app/search/memory-use.ts` moves rows across the line as time passes.
+ * Not fetched or edited for ninety days. A core memory is never unused. Such
+ * a memory stays in search, ranked down (`UNUSED_BM25_FACTOR`,
+ * `rankUnusedDown`), so a query only it answers, such as an obscure bug's
+ * error text, still finds it; it leaves the brief, which has no query to
+ * match. Owner decision of 2026-11-30, amending ADR-0025, which took it out
+ * of search.
  */
 export function unusedMemorySql(alias: string, now = "unixepoch()"): string {
   return `(lower(${alias}.memory_type) <> 'core'
     AND MAX(${alias}.updated_at, COALESCE(${alias}.last_used_at, 0)) < ${now} - ${UNUSED_AFTER_SECONDS})`;
+}
+
+/** When an unused memory was last used or edited; NULL when it is not unused. */
+export function unusedSinceSql(alias: string): string {
+  return `CASE WHEN ${unusedMemorySql(alias)}
+    THEN MAX(${alias}.updated_at, COALESCE(${alias}.last_used_at, 0)) END`;
+}
+
+/**
+ * An unused memory's BM25 score is multiplied by this. BM25 scores are
+ * negative, better the lower, and do not compare across queries, so a factor
+ * rather than an offset: an unused memory outranks a current one only when it
+ * matches the query at least twice as well.
+ */
+export const UNUSED_BM25_FACTOR = 0.5;
+
+/**
+ * An unused memory's reranked score. Jev and Clef both answer the probability
+ * that the document answers the query, so squaring it keeps a strong match
+ * strong (0.95 to 0.90) and sinks a loose one (0.6 to 0.36).
+ */
+export function rankUnusedDown(score: number): number {
+  return score > 0 ? score * score : score;
 }
 
 /** The agent name the retired nightly memory review wrote under. ADR-0012. */
@@ -63,14 +88,22 @@ export function promotedMemorySql(alias: string): string {
 }
 
 /**
- * Live but kept out of search and the brief: superseded, demoted, promoted or
- * unused. Fetch still reads it. `now` is an SQL expression in Unix seconds,
- * for a reader with its own clock such as the brief; the projection and the
- * sweeps use the database's.
+ * Live but kept out of search and the brief: superseded, demoted or promoted.
+ * Fetch still reads it. An unused memory is not among them: it stays in
+ * search, ranked down.
  */
-export function unpublishedMemorySql(alias: string, now?: string): string {
+export function unpublishedMemorySql(alias: string): string {
   return `(${supersededMemorySql(alias)} OR ${demotedMemorySql(alias)}
-    OR ${promotedMemorySql(alias)} OR ${unusedMemorySql(alias, now)})`;
+    OR ${promotedMemorySql(alias)})`;
+}
+
+/**
+ * Kept out of what Valise offers without a query, the brief and promotion
+ * proposals: unpublished, or unused. `now` is an SQL expression in Unix
+ * seconds, for a reader with its own clock such as the brief.
+ */
+export function unofferedMemorySql(alias: string, now?: string): string {
+  return `(${unpublishedMemorySql(alias)} OR ${unusedMemorySql(alias, now)})`;
 }
 
 export const memoryAffectedSql = `m.memory_id = ? OR m.memory_id IN (

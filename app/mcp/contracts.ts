@@ -160,6 +160,9 @@ export const searchOutput = z.looseObject({
         saved_by: z.string().optional(),
         // Memory hits saved since 2026-11-29 only (ADR-0025).
         provenance: z.enum(MEMORY_PROVENANCES).optional(),
+        // Memory hits nobody has fetched or edited for ninety days: when one
+        // last was. They rank below a current hit that matches as well.
+        unused_since: z.number().optional(),
         updated_at: z.number(),
         // To-do hits only, so a skill or memory hit still matches the
         // schema clients cached before these existed (ADR-0003).

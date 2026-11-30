@@ -1,6 +1,7 @@
 import { byline } from "~/concepts/agent-names";
 import type { MemoryProvenance } from "~/concepts/memory-provenance";
 import type { SearchConcept } from "~/db/schema";
+import { unusedSinceSql } from "~/search/memory-source";
 
 /**
  * When a hit was first saved and by whom, so an agent can judge whether a
@@ -16,6 +17,12 @@ export type HitProvenance = {
    * so an agent can weigh a claim by who made it. ADR-0025.
    */
   provenance?: MemoryProvenance;
+  /**
+   * Memory hits nobody has fetched or edited for ninety days: when one last
+   * was, in Unix seconds. Such a hit ranks below a current one that matches
+   * as well (ADR-0025, 2026-11-30).
+   */
+  unused_since?: number;
 };
 
 type Row = {
@@ -25,6 +32,7 @@ type Row = {
   agent: string | null;
   session_name: string | null;
   provenance: MemoryProvenance | null;
+  unused_since: number | null;
 };
 
 /**
@@ -49,26 +57,26 @@ export async function readProvenance(
     .prepare(
       `SELECT 'memory' AS concept, memory_id AS id, created_at,
               source_agent AS agent, source_session_name AS session_name,
-              provenance
+              provenance, ${unusedSinceSql("memories")} AS unused_since
          FROM memories
         WHERE user_id = ?1 AND memory_id IN (SELECT value FROM json_each(?2))
        UNION ALL
-       SELECT 'todo', todo_id, created_at, source_agent, source_session_name, NULL
+       SELECT 'todo', todo_id, created_at, source_agent, source_session_name, NULL, NULL
          FROM todos
         WHERE user_id = ?1 AND todo_id IN (SELECT value FROM json_each(?3))
        UNION ALL
        SELECT 'skill', s.skill_id, s.created_at,
               (SELECT v.created_by FROM skill_versions v
                 WHERE v.skill_id = s.skill_id ORDER BY v.version LIMIT 1),
-              NULL, NULL
+              NULL, NULL, NULL
          FROM skills s
         WHERE s.user_id = ?1 AND s.skill_id IN (SELECT value FROM json_each(?4))
        UNION ALL
-       SELECT 'source', source_id, created_at, source_agent, NULL, NULL
+       SELECT 'source', source_id, created_at, source_agent, NULL, NULL, NULL
          FROM sources
         WHERE user_id = ?1 AND source_id IN (SELECT value FROM json_each(?5))
        UNION ALL
-       SELECT 'asset', asset_id, created_at, source_agent, NULL, NULL
+       SELECT 'asset', asset_id, created_at, source_agent, NULL, NULL, NULL
          FROM assets
         WHERE user_id = ?1 AND asset_id IN (SELECT value FROM json_each(?6))`,
     )
@@ -88,7 +96,8 @@ export async function readProvenance(
         await db
           .prepare(
             `SELECT 'transcript' AS concept, transcript_id AS id, created_at,
-                    source_agent AS agent, NULL AS session_name, NULL AS provenance
+                    source_agent AS agent, NULL AS session_name, NULL AS provenance,
+                    NULL AS unused_since
                FROM transcripts
               WHERE user_id = ?1 AND transcript_id IN (SELECT value FROM json_each(?2))`,
           )
@@ -101,6 +110,7 @@ export async function readProvenance(
       created_at: row.created_at,
       saved_by: byline(row.agent, row.session_name),
       ...(row.provenance && { provenance: row.provenance }),
+      ...(row.unused_since !== null && { unused_since: row.unused_since }),
     });
   return out;
 }

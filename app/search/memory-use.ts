@@ -8,7 +8,8 @@ import type { VectorAdmissionEnv } from "~/search/vector-outbox";
  * keeps thirty days, so the nightly fold carries each memory's newest fetch
  * onto its row before the log forgets it. The fold runs at night rather than
  * on the fetch itself, so a read never writes to `memories` (ADR-0006): a
- * memory fetched today returns to search after tonight's run.
+ * memory fetched today stops ranking down, and returns to the brief, after
+ * tonight's run.
  */
 export async function foldMemoryUse(
   db: D1Database,
@@ -38,10 +39,10 @@ const SWEEP_BATCH = 200;
 
 /**
  * Memories whose search row disagrees with whether they are published now:
- * indexed but archived, superseded or unused, or published but missing. Time
- * alone moves a memory across the ninety-day line, with no write to
- * reproject it, so this finds both directions and reprojects each through
- * its ordinary projection statements, vectors included. Bounded per call.
+ * indexed but archived, superseded, demoted or promoted, or published but
+ * missing, such as a memory a build before 2026-11-30 withdrew as unused.
+ * Each is reprojected through its ordinary projection statements, vectors
+ * included. Bounded per call.
  */
 export async function sweepMemoryPublication(
   env: { DB: D1Database } & VectorAdmissionEnv,

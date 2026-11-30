@@ -1,4 +1,5 @@
 import type { SearchConcept } from "~/db/schema";
+import { UNUSED_BM25_FACTOR, unusedMemorySql } from "~/search/memory-source";
 import { ALL_CONCEPTS } from "~/search/reindex";
 
 /**
@@ -35,6 +36,13 @@ export type SearchFilters = {
    * the every-term pass never comes back empty, so the fallback never runs.
    */
   match?: "all-then-any" | "any";
+  /**
+   * Rank a memory nobody has used in ninety days below a current one that
+   * matches as well (ADR-0025, 2026-11-30). On unless false: a caller
+   * looking for duplicates, such as the save-time similar check, wants an
+   * old memory at its plain rank.
+   */
+  rankUnusedDown?: boolean;
 };
 
 export type SearchHit = {
@@ -113,13 +121,24 @@ function buildSearchStatement(
   const limit = Math.min(filters.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
   binds.push(limit);
 
+  // A memory row joins only to rank an unused one down; every other concept
+  // keeps its plain BM25 score.
+  const rankDown =
+    filters.rankUnusedDown === false
+      ? ""
+      : ` * (CASE WHEN ${unusedMemorySql("m")} THEN ${UNUSED_BM25_FACTOR} ELSE 1 END)`;
+  const memoryJoin = rankDown
+    ? `LEFT JOIN memories m ON si.concept = 'memory'
+       AND m.memory_id = si.concept_id AND m.user_id = si.user_id`
+    : "";
   const sql = `
 SELECT si.doc_key, si.concept, si.concept_id, si.project, si.title,
        snippet(search_docs_fts, 1, '[', ']', '…', ${SNIPPET_TOKENS}) AS snip,
-       bm25(search_docs_fts, ${BM25_WEIGHTS}) AS score,
+       bm25(search_docs_fts, ${BM25_WEIGHTS})${rankDown} AS score,
        si.updated_at
   FROM search_docs_fts
   JOIN search_docs si ON si.id = search_docs_fts.rowid
+  ${memoryJoin}
  WHERE ${where.join("\n   AND ")}
  ORDER BY score
  LIMIT ?`;

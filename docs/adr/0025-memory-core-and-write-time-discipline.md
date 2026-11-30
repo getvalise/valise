@@ -475,3 +475,37 @@ taken before step two. The recovery policy lists the dropped tables as
 retired, so the new code still verifies and restores those snapshots and
 skips the retired rows. Snapshots are kept for 30 days, so step two also
 ships a read-only export the owner runs before migrating.
+
+## Amendment, 2026-11-30: unused memories rank down rather than leave search
+
+Owner decision of 2026-11-30, `todo:tdo_222171af-1fcb-4b30-84a3-ea2292e8221a`.
+Forget by use took a memory nobody had fetched or edited for 90 days out of
+search. A memory that old is often the only record of something rare, such as
+an obscure bug, and a query naming its error text should still find it a year
+later. The confusion an old memory causes comes from retrieval without a
+specific query: the brief, and broad queries where it outranks a current
+memory.
+
+An unused memory now stays in search, ranked down, and leaves only the brief
+and promotion proposals (`unofferedMemorySql` in
+`app/search/memory-source.ts`). `unpublishedMemorySql`, which takes a memory
+out of search, is superseded, demoted or promoted. In FTS order an unused
+memory's BM25 score is halved, so it outranks a current memory only when it
+matches at least twice as well. After reranking, its Jev or Clef probability
+is squared: 0.95 becomes 0.90 and 0.6 becomes 0.36, so a strong match stays
+near the top and a loose one sinks. A vector candidate is looked up beside
+the reranker call, since it never passed through the FTS query. A hit says
+`unused_since`. The save-time similar check ranks unused memories evenly,
+because restating one is still a restatement. A core memory is never unused.
+
+The nightly `memory_use` job still folds fetches onto `last_used_at`, so a
+memory found and fetched stops ranking down the next night. Its sweep now
+restores any memory missing from search that should be there; no production
+memory had reached 90 days, so it restores none there.
+
+Both rank-down rules are covered by tests. The halving is in
+`test/mcp/memory-discipline.worker.test.ts`: an unused memory falls below
+current ones, a query only it answers still returns it first, it leaves the
+brief, and a fetch lifts it the next night. The squaring is in
+`test/mcp/rerank.worker.test.ts`, where Jev's best candidate drops among the
+loose matches once unused.
