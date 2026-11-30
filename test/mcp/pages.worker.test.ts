@@ -13,6 +13,8 @@ import { loader as pageRoute } from "~/routes/library-page";
 /**
  * Pages, ADR-0026: update_asset's page, the public and signed paths, their
  * fixed headers, the folder files a page may load, and the pages host gate.
+ * Amendment of 2026-11-30: every HTML file opens for its owner, a row means
+ * a public link, files keep versions, and a bookmark's snapshot is no page.
  */
 
 const ORIGIN = "http://localhost";
@@ -29,10 +31,14 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const table of [
     "pages",
+    "source_revision_assets",
+    "source_revisions",
+    "sources",
     "search_docs",
     "asset_folder_files",
     "assets",
     "asset_folders",
+    "asset_versions",
     "objects",
     "mcp_calls",
     "bearer_token_grants",
@@ -103,7 +109,12 @@ async function upload(
   fileName: string,
   contentType: string,
   body: string,
-  options: { folder?: string; userId?: string } = {},
+  options: {
+    folder?: string;
+    userId?: string;
+    versionOf?: string;
+    note?: string;
+  } = {},
 ): Promise<string> {
   const bytes = new TextEncoder().encode(body);
   const begun = await tool(
@@ -113,10 +124,13 @@ async function upload(
       content_type: contentType,
       size: bytes.byteLength,
       ...(options.folder ? { folder: options.folder } : {}),
+      ...(options.versionOf ? { version_of: options.versionOf } : {}),
+      ...(options.note ? { version_note: options.note } : {}),
     },
     ["assets:write"],
     options.userId,
   );
+  expect(begun.isError, text(begun)).toBeFalsy();
   const out = begun.structuredContent as {
     id: string;
     upload: { url: string; headers: Record<string, string> };
@@ -148,8 +162,9 @@ async function openPrivately(
   assetId: string,
   userId = "local",
   origin = ORIGIN,
+  version?: number,
 ) {
-  const url = `${origin}/library/page/${assetId}`;
+  const url = `${origin}/library/page/${assetId}${version ? `?version=${version}` : ""}`;
   const cookie = await createSessionCookie(
     { DB: env.DB, SESSION_SECRET: "local-test-session-secret" },
     new Request(url),
@@ -172,20 +187,26 @@ async function openPrivately(
 }
 
 describe("update_asset page", () => {
-  it("publishes an HTML file privately and reports the console link", async () => {
+  it("reports every HTML file's private link before anything is shared", async () => {
     const id = await upload("room.html", "text/html", HTML);
-    const result = await publish(id, "private");
-    expect(result.isError, text(result)).toBeFalsy();
-    expect(pageOf(result)).toEqual({
-      visibility: "private",
-      url: `${ORIGIN}/library/page/${bare(id)}`,
-    });
     const fetched = await tool("fetch", { id }, ["search:read"]);
     expect(fetched.isError, text(fetched)).toBeFalsy();
     const document = JSON.parse(fetched.content?.[0]?.text ?? "{}") as {
-      metadata: { page: PageOut };
+      metadata: { page: PageOut; version: number; versions: number };
     };
-    expect(document.metadata.page).toEqual(pageOf(result));
+    expect(document.metadata.page).toEqual({
+      visibility: "private",
+      url: `${ORIGIN}/library/page/${bare(id)}`,
+    });
+    expect(document.metadata.version).toBe(1);
+    expect(document.metadata.versions).toBe(1);
+    const result = await publish(id, "private");
+    expect(result.isError, text(result)).toBeFalsy();
+    expect(pageOf(result)).toEqual(document.metadata.page);
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages").first<{
+      n: number;
+    }>();
+    expect(rows?.n).toBe(0);
   });
 
   it("refuses a file that is not HTML and changes nothing", async () => {
@@ -210,7 +231,7 @@ describe("update_asset page", () => {
     expect(rows?.n).toBe(0);
   });
 
-  it("keeps the link across private and public, and makes a new one after off", async () => {
+  it("keeps a shared link while shared, and makes a new one after stopping", async () => {
     const id = await upload("room.html", "text/html", HTML);
     const first = pageOf(await publish(id, "public"));
     // MCP names APP_ORIGIN as its origin, so its links use the pages host.
@@ -218,20 +239,217 @@ describe("update_asset page", () => {
       /^https:\/\/pages\.valise\.run\/p\/[\w-]{22}\/$/,
     );
     expect((await SELF.fetch(first?.url ?? "")).status).toBe(200);
+    expect(pageOf(await publish(id, "public"))?.url).toBe(first?.url);
 
-    await publish(id, "private");
-    const hidden = await SELF.fetch(first?.url ?? "");
-    expect(hidden.status).toBe(404);
-
-    const again = pageOf(await publish(id, "public"));
-    expect(again?.url).toBe(first?.url);
-
-    const off = await publish(id, "off");
-    expect(pageOf(off)).toBeNull();
+    const stopped = await publish(id, "private");
+    expect(pageOf(stopped)?.visibility).toBe("private");
     expect((await SELF.fetch(first?.url ?? "")).status).toBe(404);
 
-    const fresh = pageOf(await publish(id, "public"));
-    expect(fresh?.url).not.toBe(first?.url);
+    const again = pageOf(await publish(id, "public"));
+    expect(again?.url).not.toBe(first?.url);
+    await publish(id, "off");
+    expect((await SELF.fetch(again?.url ?? "")).status).toBe(404);
+  });
+
+  it("reads a private row from before 2026-11-30 as unshared and replaces its slug", async () => {
+    const id = await upload("room.html", "text/html", HTML);
+    await env.DB.prepare(
+      `INSERT INTO pages (page_id, user_id, asset_id, visibility, slug, created_at, updated_at)
+       VALUES ('pg_00000000-0000-4000-8000-000000000001', 'local', ?, 'private', 'oldOldOldOldOldOldOld1', 1, 1)`,
+    )
+      .bind(bare(id))
+      .run();
+    expect(
+      (await SELF.fetch(`${ORIGIN}/p/oldOldOldOldOldOldOld1/`)).status,
+    ).toBe(404);
+    const shared = pageOf(await publish(id, "public"));
+    expect(shared?.url).not.toContain("oldOldOldOldOldOldOld1");
+    expect(
+      (await SELF.fetch(`${ORIGIN}/p/oldOldOldOldOldOldOld1/`)).status,
+    ).toBe(404);
+  });
+
+  it("refuses to share a bookmark's snapshot and names its source", async () => {
+    const id = await upload("capture.html", "text/html", HTML);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO sources (source_id, user_id, kind, title, url, revision, source_agent, source_client, created_at, updated_at)
+         VALUES ('src_00000000-0000-4000-8000-000000000001', 'local', 'document', 'Captured', 'https://example.test/a', 1, 'test', 'test', 1, 1)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO source_revisions (revision_id, source_id, revision, kind, title, url, source_agent, source_client, created_at)
+         VALUES ('srv_1', 'src_00000000-0000-4000-8000-000000000001', 1, 'document', 'Captured', 'https://example.test/a', 'test', 'test', 1)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO source_revision_assets (source_id, revision, asset_id, position)
+         VALUES ('src_00000000-0000-4000-8000-000000000001', 1, ?, 0)`,
+      ).bind(bare(id)),
+    ]);
+    const result = await publish(id, "public");
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(
+      "snapshot of source:src_00000000-0000-4000-8000-000000000001",
+    );
+    const fetched = await tool("fetch", { id }, ["search:read"]);
+    const document = JSON.parse(fetched.content?.[0]?.text ?? "{}") as {
+      metadata: { page: PageOut; snapshot_of: string };
+    };
+    expect(document.metadata.page).toBeNull();
+    expect(document.metadata.snapshot_of).toBe(
+      "source:src_00000000-0000-4000-8000-000000000001",
+    );
+    expect((await openPrivately(bare(id))).status).toBe(404);
+  });
+});
+
+describe("versions", () => {
+  it("stores new bytes under the same id, keeps the shared link, and opens any version", async () => {
+    const id = await upload("room.html", "text/html", HTML);
+    const shared = pageOf(await publish(id, "public"))?.url ?? "";
+    const second = "<!doctype html><p id=wren>Wren, second</p>";
+    const begun = await tool(
+      "upload_asset",
+      {
+        file_name: "room-v2.html",
+        content_type: "text/html",
+        size: new TextEncoder().encode(second).byteLength,
+        version_of: id,
+        version_note: "A second sentence.",
+      },
+      ["assets:write"],
+    );
+    expect(begun.isError, text(begun)).toBeFalsy();
+    const out = begun.structuredContent as {
+      id: string;
+      version: number;
+      page_url: string;
+      upload: { url: string; headers: Record<string, string> };
+    };
+    expect(out.id).toBe(id);
+    expect(out.version).toBe(2);
+    expect(out.page_url).toBe(`${ORIGIN}/library/page/${bare(id)}`);
+    const put = await SELF.fetch(out.upload.url, {
+      method: "PUT",
+      headers: out.upload.headers,
+      body: second,
+    });
+    expect(put.status, await put.clone().text()).toBe(200);
+    expect((await put.json()) as { id: string; version: number }).toMatchObject(
+      { id, version: 2 },
+    );
+
+    // One asset, two versions; the pending row is gone.
+    const counts = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM assets WHERE user_id = 'local') AS assets,
+              (SELECT COUNT(*) FROM asset_versions WHERE asset_id = ?) AS versions,
+              (SELECT note FROM asset_versions WHERE asset_id = ? AND version = 2) AS note`,
+    )
+      .bind(bare(id), bare(id))
+      .first<{ assets: number; versions: number; note: string }>();
+    expect(counts).toEqual({
+      assets: 1,
+      versions: 2,
+      note: "A second sentence.",
+    });
+    const served = await SELF.fetch(shared);
+    expect(await served.text()).toBe(second);
+
+    const fetched = await tool("fetch", { id }, ["search:read"]);
+    const document = JSON.parse(fetched.content?.[0]?.text ?? "{}") as {
+      metadata: { version: number; file_name: string; page: PageOut };
+    };
+    expect(document.metadata.version).toBe(2);
+    expect(document.metadata.file_name).toBe("room-v2.html");
+    expect(document.metadata.page?.url).toBe(shared);
+
+    const first = await openPrivately(bare(id), "local", ORIGIN, 1);
+    expect(first.status).toBe(303);
+    const location = first.headers.get("location") ?? "";
+    expect(location).toMatch(/\/v\/ast_[0-9a-f-]{36}\/1\/\d+\/[\w-]{43}\/$/);
+    expect(await (await SELF.fetch(location)).text()).toBe(HTML);
+    expect((await openPrivately(bare(id), "local", ORIGIN, 3)).status).toBe(
+      404,
+    );
+  });
+
+  it("refuses a different type, a folder or an expiry, and a file that is gone", async () => {
+    const id = await upload("room.html", "text/html", HTML);
+    const refused = async (args: Record<string, unknown>, says: string) => {
+      const result = await tool(
+        "upload_asset",
+        { file_name: "x", size: 3, version_of: id, ...args },
+        ["assets:write"],
+      );
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+      expect(text(result)).toContain(says);
+    };
+    await refused(
+      { content_type: "text/plain" },
+      "a version must be the same type",
+    );
+    await refused({ content_type: "text/html", folder: id }, "without folder");
+    await refused(
+      { content_type: "text/html", expires_in_seconds: 3600 },
+      "without folder or expires_in_seconds",
+    );
+    await refused(
+      {
+        content_type: "text/html",
+        version_of: "asset:ast_00000000-0000-4000-8000-000000000000",
+      },
+      "No ready file exists",
+    );
+    const pending = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM assets WHERE state = 'pending'",
+    ).first<{ n: number }>();
+    expect(pending?.n).toBe(0);
+  });
+
+  it("commits nothing when the file was deleted before the bytes arrived", async () => {
+    const id = await upload("room.html", "text/html", HTML);
+    const begun = await tool(
+      "upload_asset",
+      {
+        file_name: "room.html",
+        content_type: "text/html",
+        size: 4,
+        version_of: id,
+      },
+      ["assets:write"],
+    );
+    const out = begun.structuredContent as {
+      upload: { url: string; headers: Record<string, string> };
+    };
+    expect(await deleteAsset(env, "local", bare(id))).toEqual({
+      deleted: true,
+    });
+    const put = await SELF.fetch(out.upload.url, {
+      method: "PUT",
+      headers: out.upload.headers,
+      body: "late",
+    });
+    expect(put.status).toBe(503);
+    const objects = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM objects",
+    ).first<{ n: number }>();
+    expect(objects?.n).toBe(0);
+  });
+
+  it("deletes every version's bytes with the file", async () => {
+    const id = await upload("room.html", "text/html", HTML);
+    await upload("room.html", "text/html", "<p>two</p>", { versionOf: id });
+    await upload("room.html", "text/html", "<p>three</p>", { versionOf: id });
+    const before = await env.BUNDLES.list({ prefix: "" });
+    expect(before.objects.length).toBe(3);
+    expect(await deleteAsset(env, "local", bare(id))).toEqual({
+      deleted: true,
+    });
+    const rows = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM objects) AS objects,
+              (SELECT COUNT(*) FROM asset_versions) AS versions`,
+    ).first<{ objects: number; versions: number }>();
+    expect(rows).toEqual({ objects: 0, versions: 0 });
+    expect((await env.BUNDLES.list()).objects.length).toBe(0);
   });
 });
 
@@ -307,14 +525,13 @@ describe("serving a public page", () => {
 });
 
 describe("opening a private page", () => {
-  it("signs a view for the owner's session and serves it uncached", async () => {
+  it("signs a view of any HTML file for the owner's session, unshared, uncached", async () => {
     const id = await upload("room.html", "text/html", HTML);
-    await publish(id, "private");
     const redirect = await openPrivately(bare(id));
     expect(redirect.status).toBe(303);
     const location = redirect.headers.get("location") ?? "";
     expect(location).toMatch(
-      /^http:\/\/localhost\/v\/pg_[0-9a-f-]{36}\/\d+\/[\w-]{43}\/$/,
+      /^http:\/\/localhost\/v\/ast_[0-9a-f-]{36}\/1\/\d+\/[\w-]{43}\/$/,
     );
     const response = await SELF.fetch(location);
     expect(response.status).toBe(200);
@@ -327,25 +544,23 @@ describe("opening a private page", () => {
 
   it("refuses another user's session", async () => {
     const id = await upload("room.html", "text/html", HTML);
-    await publish(id, "private");
     const response = await openPrivately(bare(id), "other");
     expect(response.status).toBe(404);
   });
 
   it("refuses a tampered or expired signature", async () => {
     const id = await upload("room.html", "text/html", HTML);
-    await publish(id, "private");
     const location =
       (await openPrivately(bare(id))).headers.get("location") ?? "";
     const tampered = location.replace(/\/([\w-]{43})\/$/, (_m, sig: string) =>
       sig.startsWith("A") ? `/B${sig.slice(1)}/` : `/A${sig.slice(1)}/`,
     );
     expect((await SELF.fetch(tampered)).status).toBe(403);
-    const pageId = /\/v\/(pg_[0-9a-f-]{36})\//.exec(location)?.[1] ?? "";
+    const assetId = /\/v\/(ast_[0-9a-f-]{36})\//.exec(location)?.[1] ?? "";
     const past = Math.floor(Date.now() / 1000) - 10;
-    const signature = await digest(PEPPER, `page-view:${pageId}:${past}`);
+    const signature = await digest(PEPPER, `page-view:${assetId}:1:${past}`);
     const expired = await SELF.fetch(
-      `${ORIGIN}/v/${pageId}/${past}/${signature}/`,
+      `${ORIGIN}/v/${assetId}/1/${past}/${signature}/`,
     );
     expect(expired.status).toBe(403);
     expect(await expired.text()).toContain("Open the page from Library again");
@@ -386,12 +601,11 @@ describe("the pages host", () => {
     // which refuses page paths (the 404 seen on production, 2026-11-29).
     expect(env.APP_ORIGIN).toBe(hosts.APP_ORIGIN);
     const id = await upload("room.html", "text/html", HTML);
-    await publish(id, "private");
     const redirect = await openPrivately(bare(id), "local", hosts.APP_ORIGIN);
     expect(redirect.status).toBe(303);
     const location = redirect.headers.get("location") ?? "";
     expect(location).toMatch(
-      /^https:\/\/pages\.valise\.run\/v\/pg_[0-9a-f-]{36}\/\d+\/[\w-]{43}\/$/,
+      /^https:\/\/pages\.valise\.run\/v\/ast_[0-9a-f-]{36}\/1\/\d+\/[\w-]{43}\/$/,
     );
     const response = await SELF.fetch(location);
     expect(response.status).toBe(200);

@@ -111,38 +111,12 @@ test("captures a rendered DOM without form secrets or executable content, then s
   const highlight = await client.saveHighlight(selection, {
     tags: ["chrome-capture", suffix],
   });
-  // The snapshot is both a document and the saved page that keeps it; each
-  // has its own Library tab.
+  // The snapshot belongs to the saved page that keeps it: it is no
+  // Documents row, and the page's pane holds it (ADR-0026, 2026-11-30).
   await page.goto(`${baseURL}/library?view=documents`);
-  const original = page.locator(".library-item", {
-    has: page.locator(`input[name="id"][value="${saved.assetId}"]`),
-  });
   await expect(
-    original.getByRole("heading", { name: title, exact: true }),
-  ).toBeVisible();
-  await expect(original.locator(".library-organization .tag")).toHaveText([
-    "chrome-capture",
-    suffix,
-  ]);
-  await original
-    .getByRole("link", { name: `Preview ${title}`, exact: true })
-    .click();
-  await expect(page.getByRole("dialog").locator("pre")).toContainText(
-    "<h1>Rendered wren article</h1>",
-  );
-  await expect(page.getByRole("dialog").locator("iframe")).toHaveCount(0);
-  const download = page
-    .getByRole("dialog")
-    .getByRole("link", { name: "Download" });
-  const response = await page.request.get(
-    (await download.getAttribute("href")) as string,
-  );
-  expect(response.headers()["content-disposition"]).toMatch(/^attachment;/);
-  expect(response.headers()["content-type"]).toBe("application/octet-stream");
-  expect(await response.text()).toBe(snapshot.html);
-  await page.keyboard.press("Escape");
-  // Let the preview finish closing before switching tabs.
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+    page.locator(`.library-item input[name="id"][value="${saved.assetId}"]`),
+  ).toHaveCount(0);
 
   await showView(page, "Bookmarks");
   const pageCard = page.locator(".library-item", {
@@ -153,6 +127,19 @@ test("captures a rendered DOM without form secrets or executable content, then s
     "chrome-capture",
     suffix,
   ]);
+  await expect(pageCard.locator(".library-byline")).toContainText("Snapshot");
+  await itemDetails(pageCard);
+  const snapshotSection = pageCard.getByRole("region", { name: "Snapshot" });
+  await expect(
+    snapshotSection.getByRole("link", { name: "View snapshot" }),
+  ).toHaveAttribute("href", `/library/archive/${saved.assetId.slice(6)}`);
+  const download = snapshotSection.getByRole("link", { name: "Download" });
+  const response = await page.request.get(
+    (await download.getAttribute("href")) as string,
+  );
+  expect(response.headers()["content-disposition"]).toMatch(/^attachment;/);
+  expect(response.headers()["content-type"]).toBe("application/octet-stream");
+  expect(await response.text()).toBe(snapshot.html);
   const highlightCard = page.locator(".library-item", {
     has: page.getByRole("heading", {
       name: `${title} — Highlight`,

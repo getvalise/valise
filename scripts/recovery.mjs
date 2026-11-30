@@ -178,6 +178,8 @@ export function beforeTableRestore(table) {
   // containers/membership before restoring these two authoritative tables.
   if (table === "asset_folders")
     return ["DELETE FROM asset_folder_files;", "DELETE FROM asset_folders;"];
+  // The same for the version 1 rows the asset INSERT trigger wrote.
+  if (table === "asset_versions") return ["DELETE FROM asset_versions;"];
   return [];
 }
 

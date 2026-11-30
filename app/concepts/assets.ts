@@ -1,4 +1,7 @@
-import { AUTO_PROCESSING_BYTES } from "~/concepts/asset-formats";
+import {
+  AUTO_PROCESSING_BYTES,
+  processingFormat,
+} from "~/concepts/asset-formats";
 import { type Passage, passageCitation } from "~/concepts/asset-passages";
 import { queueAssetProcessing } from "~/concepts/asset-processing";
 import {
@@ -87,6 +90,12 @@ export type Asset = {
   createdAt: number;
   updatedAt: number;
   finalizedAt: number | null;
+  /** The current version's number; null until the file has bytes. */
+  version: number | null;
+  /** When the current version was stored; null until it was. */
+  versionAt: number | null;
+  /** Set only on a pending upload of a new version, ADR-0026. */
+  versionOf: string | null;
 };
 
 export class AssetRefused extends Error {}
@@ -105,9 +114,22 @@ SELECT a.asset_id AS assetId, a.user_id AS userId, a.state, a.object_id AS objec
        a.source_session AS sourceSession, a.upload_expires_at AS uploadExpiresAt,
        a.expires_at AS expiresAt, a.archived_at AS archivedAt, a.failure,
        a.created_at AS createdAt, a.updated_at AS updatedAt,
-       a.finalized_at AS finalizedAt
+       a.finalized_at AS finalizedAt, a.version_of AS versionOf,
+       v.version, v.created_at AS versionAt
   FROM assets a
-  LEFT JOIN objects o ON o.object_id = a.object_id`;
+  LEFT JOIN objects o ON o.object_id = a.object_id
+  LEFT JOIN asset_versions v ON v.asset_id = a.asset_id
+   AND v.version = (SELECT MAX(version) FROM asset_versions m WHERE m.asset_id = a.asset_id)`;
+
+/**
+ * An HTML file a source links, at any revision, is that source's snapshot:
+ * part of its bookmark, listed neither on Pages nor on Documents, and never
+ * shared. ADR-0026, amendment of 2026-11-30.
+ */
+export const SNAPSHOT_SQL = (alias: string) =>
+  `(${alias}.content_type = 'text/html' AND EXISTS (SELECT 1 FROM source_revision_assets sra
+     JOIN sources src ON src.source_id = sra.source_id
+     WHERE sra.asset_id = ${alias}.asset_id AND src.user_id = ${alias}.user_id))`;
 
 /** `asset:ast_…` → `ast_…`, or null for anything else. */
 export function assetIdOf(id: string): string | null {
@@ -185,6 +207,7 @@ export async function listAssetsPage(
       AND (a.expires_at IS NULL OR a.expires_at > ?)
       AND (a.archived_at IS NOT NULL) = ? ${where.sql}
       ${options.durableOnly ? "AND NOT (a.source_agent = 'raindrop-import' AND EXISTS (SELECT 1 FROM json_each(a.tags_json) WHERE value = 'import-snapshot'))" : ""}
+      ${options.contentType === "text/html" ? `AND NOT ${SNAPSHOT_SQL("a")}` : ""}
     ORDER BY a.created_at DESC, a.asset_id DESC LIMIT ?`)
     .bind(
       userId,
@@ -307,6 +330,13 @@ export type BeginAssetUpload = {
   expiresInSeconds?: number;
   /** A folder `joinableFolder` returned; the new file becomes its member. */
   folderId?: string;
+  /**
+   * A stored file this upload is a new version of. The pending row carries
+   * it; finalize appends the version to that file and deletes the row.
+   */
+  versionOf?: string;
+  /** One line on what changed, kept on the version. */
+  versionNote?: string;
 };
 
 export type BegunUpload = {
@@ -329,7 +359,27 @@ export async function beginAssetUpload(
       `That file is ${input.size} bytes; the limit is ${MAX_ASSET_BYTES}.`,
     );
   }
-  const expiresAt = expiryFrom(input.expiresInSeconds);
+  const target =
+    input.versionOf === undefined
+      ? null
+      : await readAsset(env.DB, provenance.userId, input.versionOf);
+  if (input.versionOf !== undefined) {
+    if (target === null)
+      throw new AssetRefused(
+        `No ready file exists for ${assetRef(input.versionOf)}. Nothing was uploaded.`,
+      );
+    if (input.folderId !== undefined || input.expiresInSeconds !== undefined)
+      throw new AssetRefused(
+        "A new version keeps its file's folder and retention; send version_of without folder or expires_in_seconds.",
+      );
+    const type = cleanType(input.contentType || target.contentType);
+    if (type !== target.contentType)
+      throw new AssetRefused(
+        `${assetRef(target.assetId)} is ${target.contentType}; a version must be the same type, not ${type}. Upload a different type as a new file. Nothing was uploaded.`,
+      );
+  }
+  const expiresAt =
+    target === null ? expiryFrom(input.expiresInSeconds) : target.expiresAt;
   const assetId = `ast_${crypto.randomUUID()}`;
   const token = `vlu_${randomBase64Url(32)}`;
   const now = nowSeconds();
@@ -340,15 +390,19 @@ export async function beginAssetUpload(
        declared_size, declared_sha256, project, tags_json,
        source_agent, source_client, source_session,
        upload_token_digest, upload_expires_at, expires_at,
-       created_at, updated_at
-     ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       created_at, updated_at, version_of
+     ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     assetId,
     provenance.userId,
-    input.title?.trim() || fileName,
-    input.description?.trim() ?? "",
+    target?.title ?? (input.title?.trim() || fileName),
+    // A version upload's row is never listed; its description carries the
+    // version's note until finalize copies it onto the version.
+    target
+      ? (input.versionNote?.trim() ?? "")
+      : (input.description?.trim() ?? ""),
     fileName,
-    cleanType(input.contentType ?? ""),
+    target?.contentType ?? cleanType(input.contentType ?? ""),
     input.size,
     input.sha256?.toLowerCase() ?? null,
     input.project ?? null,
@@ -361,6 +415,7 @@ export async function beginAssetUpload(
     expiresAt,
     now,
     now,
+    target?.assetId ?? null,
   );
   try {
     // The insert trigger files the asset in its own folder; the move in the
@@ -492,10 +547,14 @@ export async function receiveAssetUpload(
   }
   return Response.json(
     {
-      id: assetRef(assetId),
+      // A version upload answers with the file it versions, ADR-0026.
+      id: assetRef(outcome.asset.assetId),
       state: outcome.asset.state,
       size: bytes.byteLength,
       sha256,
+      ...(outcome.asset.version !== null && outcome.asset.version > 1
+        ? { version: outcome.asset.version }
+        : {}),
     },
     { headers: { "cache-control": "no-store" } },
   );
@@ -559,6 +618,13 @@ export async function finalizeAssetUpload(
     httpMetadata: { contentType: asset.contentType },
     customMetadata: { sha256 },
   });
+  if (asset.versionOf !== null)
+    return commitVersion(env, asset, asset.versionOf, {
+      objectId,
+      r2Key,
+      size: bytes.byteLength,
+      sha256,
+    });
   const now = nowSeconds();
   let committed: boolean;
   try {
@@ -619,6 +685,142 @@ export async function finalizeAssetUpload(
     return { ok: true, asset: current };
   }
   return { ok: false, reason: "the upload changed state while finalizing" };
+}
+
+/**
+ * A version upload's bytes, verified, become the next version of the file
+ * it names, in one batch: the object, the version, the file repointed at it
+ * and its projection, and the pending row deleted. Every statement is
+ * guarded on the pending row and on the file still being ready, so a file
+ * deleted meanwhile, or a second finalize, commits nothing.
+ */
+async function commitVersion(
+  env: AssetEnv,
+  pending: Asset,
+  targetId: string,
+  object: { objectId: string; r2Key: string; size: number; sha256: string },
+): Promise<FinalizeOutcome> {
+  const { userId } = pending;
+  const now = nowSeconds();
+  const live = `EXISTS (SELECT 1 FROM assets WHERE asset_id = ? AND user_id = ? AND state = 'pending' AND version_of = ?)
+    AND EXISTS (SELECT 1 FROM assets WHERE asset_id = ? AND user_id = ? AND state = 'ready')`;
+  const guard = [pending.assetId, userId, targetId, targetId, userId];
+  let committed: boolean;
+  try {
+    const results = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO objects (
+           object_id, user_id, r2_key, name, content_type, size, sha256, created_at
+         )
+         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${live}`,
+      ).bind(
+        object.objectId,
+        userId,
+        object.r2Key,
+        pending.fileName,
+        pending.contentType,
+        object.size,
+        object.sha256,
+        now,
+        ...guard,
+      ),
+      env.DB.prepare(
+        `INSERT INTO asset_versions (asset_id, version, object_id, file_name, note,
+           source_agent, source_client, source_session, created_at)
+         SELECT ?, 1 + COALESCE((SELECT MAX(version) FROM asset_versions WHERE asset_id = ?), 0),
+           ?, ?, ?, ?, ?, ?, ? WHERE ${live}`,
+      ).bind(
+        targetId,
+        targetId,
+        object.objectId,
+        pending.fileName,
+        pending.description,
+        pending.sourceAgent,
+        pending.sourceClient,
+        pending.sourceSession,
+        now,
+        ...guard,
+      ),
+      env.DB.prepare(
+        `UPDATE assets SET object_id = ?, file_name = ?, updated_at = ?
+          WHERE asset_id = ? AND user_id = ? AND state = 'ready'
+            AND EXISTS (SELECT 1 FROM assets WHERE asset_id = ? AND user_id = ? AND state = 'pending' AND version_of = ?)`,
+      ).bind(
+        object.objectId,
+        pending.fileName,
+        now,
+        targetId,
+        userId,
+        pending.assetId,
+        userId,
+        targetId,
+      ),
+      ...assetSearchStatements(env.DB, targetId, userId),
+      env.DB.prepare(
+        "DELETE FROM assets WHERE asset_id = ? AND user_id = ? AND state = 'pending'",
+      ).bind(pending.assetId, userId),
+    ]);
+    committed = (results[2]?.meta.changes ?? 0) > 0;
+  } catch (error) {
+    await env.BUNDLES.delete(object.r2Key);
+    throw error;
+  }
+  await env.BUNDLES.delete(
+    committed
+      ? [uploadKey(userId, pending.assetId)]
+      : [object.r2Key, uploadKey(userId, pending.assetId)],
+  );
+  const current = await readAsset(env.DB, userId, targetId);
+  if (!committed || current === null)
+    return {
+      ok: false,
+      reason: `${assetRef(targetId)} is no longer a ready file; upload the bytes as a new file`,
+    };
+  try {
+    if (
+      processingFormat(current.fileName, current.contentType) &&
+      (current.size ?? current.declaredSize) <= AUTO_PROCESSING_BYTES
+    )
+      await queueAssetProcessing(env, userId, targetId, true);
+  } catch {
+    /* The library offers a bounded retry. */
+  }
+  return { ok: true, asset: current };
+}
+
+export type AssetVersion = {
+  version: number;
+  objectId: string;
+  fileName: string;
+  note: string;
+  size: number;
+  sha256: string;
+  sourceAgent: string;
+  sourceClient: string;
+  createdAt: number;
+};
+
+/** A ready file's versions, newest first; empty for anything else. */
+export async function listAssetVersions(
+  db: D1Database,
+  userId: string,
+  assetId: string,
+): Promise<AssetVersion[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT v.version, v.object_id AS objectId, v.file_name AS fileName, v.note,
+              o.size, o.sha256, v.source_agent AS sourceAgent,
+              v.source_client AS sourceClient, v.created_at AS createdAt
+         FROM asset_versions v
+         JOIN assets a ON a.asset_id = v.asset_id
+         JOIN objects o ON o.object_id = v.object_id
+        WHERE v.asset_id = ? AND a.user_id = ? AND a.state = 'ready'
+          AND a.purpose IS NULL AND (a.expires_at IS NULL OR a.expires_at > unixepoch())
+        ORDER BY v.version DESC`,
+    )
+    .bind(assetId, userId)
+    .all<AssetVersion>();
+  return results;
 }
 
 export type AssetPatch = {

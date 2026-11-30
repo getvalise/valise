@@ -5,8 +5,10 @@ opens it finds the article on the active tab, tints it on the page, and asks
 Valise whether the page is already saved. Save article, or Save bookmark on a
 page with no article, keeps the page on a `bookmark` source with the article
 and no archive. Archive full page keeps the page as a Library folder: an inert
-HTML file, the stylesheet it used, and its images and fonts, linked to a
-`document` source that also carries the article. Save highlight keeps
+HTML file, the stylesheet it used, and its images, linked to a `document`
+source that also carries the article. Fonts are not kept. The HTML is the
+source's snapshot: Library shows it on the bookmark, not on Pages or
+Documents (ADR-0026, amendment of 2026-11-30). Save highlight keeps
 selected text as a `reference` source. Captures receive the chosen tags and,
 optionally, one project, and a page save's tags and project stay editable in
 the popup after it. Library reads a saved article at `/library/read/<source id>` and
@@ -468,7 +470,7 @@ Archive full page uploads the HTML first, then every resource into the HTML's
 folder, then the source:
 
 ```text
-capturePage → HTML + resources (page.css, img-NNN.*, font-NNN.*) as base64
+capturePage → HTML + resources (page.css, img-NNN.*) as base64
 upload_asset (file_name, text/html, size, SHA-256, title, tags, description)
 HTTP PUT to returned same-origin /uploads/<asset-id>?token=… → ready asset, matching size + SHA-256
 for each resource, four at a time:
@@ -572,8 +574,12 @@ the asset description records the representation version, time and original URL.
 ## Snapshot representation and delivery
 
 `inert-dom-v4` is a UTF-8, doctype-prefixed HTML representation of the current
-main-frame DOM, including dynamically rendered text, with the stylesheet,
-images and fonts it uses stored beside it in the same Library folder. It is
+main-frame DOM, including dynamically rendered text, with the stylesheet
+and images it uses stored beside it in the same Library folder. Fonts are
+not kept: `@font-face` rules are left out of `page.css`, so no font is
+fetched and the snapshot renders in the viewer's fonts. A page that draws
+icons with an icon font shows the ligature's text in their place. Captures
+before 0.11.0 kept fonts as `font-NNN.*`. It is
 not a bookmark, a server-side refetch, the original HTTP response, a
 pixel-perfect archive, or extracted/indexed text. The HTML file is the
 original immutable asset for this capture. Valise verifies the SHA-256 and
@@ -611,7 +617,7 @@ hang off them. Event handlers, `srcset`, `sizes`, `srcdoc`, form actions,
 `data-*` and executable link schemes do not survive.
 
 Resources are named within the folder: `page.css`, `img-001.png`,
-`font-001.woff2`, unique by construction and matching
+unique by construction and matching
 `^[a-z0-9][a-z0-9.-]{0,99}$`.
 
 - `page.css` is every enabled stylesheet in document order, `<style>`,
@@ -627,9 +633,8 @@ Resources are named within the folder: `page.css`, `img-001.png`,
   `src` when the image could not be stored.
 - Same-origin fetches use `credentials: "same-origin"`; cross-origin ones use
   `mode: "cors", credentials: "omit"`, so a cross-origin resource without CORS
-  headers is not kept. Only the types the viewer serves are kept: PNG, JPEG,
-  GIF, WebP, AVIF, SVG, ICO, WOFF2, WOFF, TTF and OTF. A font served as
-  `application/octet-stream` is kept by its file extension.
+  headers is not kept. Only image types are kept: PNG, JPEG, GIF, WebP,
+  AVIF, SVG and ICO.
 - At most 98 resources and 40 MiB in total, 25 MiB each, so the folder stays
   within 100 files. Past that a resource is skipped and counted.
 
@@ -821,7 +826,7 @@ profile. These steps are for the owner's own Chrome, after a release.
 
 1. Rebuild (`npm run build --prefix clients/chrome-extension`) and choose
    Reload on the extension's card, without disconnecting first. The card
-   shows version 0.10.0.
+   shows version 0.11.0.
 2. The upgrade. Open the extension on a normal web page. It shows "Before
    you save" with what the extension sends and Agree and continue, and no
    capture controls. Choose Agree and continue. Save article or

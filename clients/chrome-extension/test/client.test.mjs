@@ -709,7 +709,7 @@ test("uploads every resource into the HTML's folder, verified, and links only th
     resource("page.css", "text/css", 'body{background:url("img-001.png")}'),
     resource("img-001.png", "image/png", "png bytes"),
     resource("img-002.jpg", "image/jpeg", "jpeg bytes"),
-    resource("font-001.woff2", "font/woff2", "woff2 bytes"),
+    resource("img-004.svg", "image/svg+xml", "<svg/>"),
     resource("img-003.gif", "image/gif", "gif bytes"),
   ];
   const saved = await new ValiseClient(connection, fetcher).saveArchive(

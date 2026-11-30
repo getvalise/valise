@@ -468,7 +468,7 @@ const PNG = Buffer.from(
   "base64",
 );
 
-test("J1 capture: the archive keeps the page's stylesheet and images in one folder and renders them", async ({
+test("J1 capture: the archive keeps the page's stylesheet and images in one folder, no fonts, and renders them", async ({
   baseURL,
 }, testInfo) => {
   test.setTimeout(120_000);
@@ -486,10 +486,13 @@ test("J1 capture: the archive keeps the page's stylesheet and images in one fold
       if (path === "/assets/site.css")
         return route.fulfill({
           contentType: "text/css",
-          body: `.hero { width: 40px; height: 40px; background-image: url("hero.png"); }`,
+          body: `@font-face { font-family: "Harbour"; src: url("harbour.woff2") format("woff2"); }
+.hero { width: 40px; height: 40px; background-image: url("hero.png"); font-family: "Harbour", serif; }`,
         });
       if (path === "/assets/hero.png" || path === "/assets/photo.png")
         return route.fulfill({ contentType: "image/png", body: PNG });
+      if (path === "/assets/harbour.woff2")
+        return route.fulfill({ contentType: "font/woff2", body: "wOF2" });
       return route.fulfill({ status: 404, body: "" });
     });
     const consolePage = await connectWithToken(extension, baseURL!, suffix);
@@ -523,7 +526,14 @@ test("J1 capture: the archive keeps the page's stylesheet and images in one fold
     const css = await consolePage.request.get(sibling("page.css"));
     expect(css.status()).toBe(200);
     expect(css.headers()["content-type"]).toBe("text/css; charset=utf-8");
-    expect(await css.text()).toContain('url("img-');
+    const sheet = await css.text();
+    expect(sheet).toContain('url("img-');
+    // No fonts (ADR-0026, 2026-11-30): the @font-face rule is left out and
+    // no font file is kept; "3 files" above counts page.css and two images.
+    expect(sheet).not.toContain("@font-face");
+    expect(
+      (await consolePage.request.get(sibling("font-001.woff2"))).status(),
+    ).toBe(404);
     for (const name of ["img-001.png", "img-002.png"]) {
       const image = await consolePage.request.get(sibling(name));
       expect(image.status()).toBe(200);

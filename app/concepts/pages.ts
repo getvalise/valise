@@ -3,6 +3,7 @@ import {
   digest,
   readAsset,
   readAssetObject,
+  SNAPSHOT_SQL,
   sameDigest,
 } from "~/concepts/assets";
 import { nowSeconds } from "~/r2/objects";
@@ -77,7 +78,7 @@ const TEXT_TYPES = new Set([
 
 const PUBLIC_PATH = /^\/p\/([\w-]{22})(?:(\/)([^/]*))?$/;
 const VIEW_PATH =
-  /^\/v\/(pg_[0-9a-f-]{36})\/(\d{1,12})\/([\w-]{43})(?:(\/)([^/]*))?$/;
+  /^\/v\/(ast_[0-9a-f-]{36})\/(\d{1,6})\/(\d{1,12})\/([\w-]{43})(?:(\/)([^/]*))?$/;
 
 const SELECT_PAGE = `SELECT page_id AS pageId, user_id AS userId, asset_id AS assetId,
        visibility, slug, created_at AS createdAt, updated_at AS updatedAt
@@ -125,14 +126,20 @@ export function isPagePath(pathname: string): boolean {
   return pathname.startsWith("/p/") || pathname.startsWith("/v/");
 }
 
-/** The owner's page for an asset, or null. */
+/**
+ * The owner's shared page for an asset, or null. A row means a public link;
+ * a `private` row, which only the control before 2026-11-30 wrote, reads as
+ * not shared. ADR-0026, amendment of 2026-11-30.
+ */
 export async function readPage(
   db: D1Database,
   userId: string,
   assetId: string,
 ): Promise<Page | null> {
   return db
-    .prepare(`${SELECT_PAGE} WHERE user_id = ? AND asset_id = ?`)
+    .prepare(
+      `${SELECT_PAGE} WHERE user_id = ? AND asset_id = ? AND visibility = 'public'`,
+    )
     .bind(userId, assetId)
     .first<Page>();
 }
@@ -146,7 +153,7 @@ export async function readPagesFor(
   if (assetIds.length === 0) return new Map();
   const { results } = await db
     .prepare(
-      `${SELECT_PAGE} WHERE user_id = ? AND asset_id IN (SELECT value FROM json_each(?))`,
+      `${SELECT_PAGE} WHERE user_id = ? AND visibility = 'public' AND asset_id IN (SELECT value FROM json_each(?))`,
     )
     .bind(userId, JSON.stringify(assetIds))
     .all<Page>();
@@ -155,12 +162,40 @@ export async function readPagesFor(
 
 export type SetPageOutcome =
   | { ok: true; page: Page | null }
-  | { ok: false; reason: "missing" | "not_html"; contentType?: string };
+  | {
+      ok: false;
+      reason: "missing" | "not_html" | "snapshot";
+      contentType?: string;
+      sourceId?: string;
+    };
+
+/** The source each of these HTML files is a snapshot of, keyed by asset id. */
+export async function snapshotSources(
+  db: D1Database,
+  userId: string,
+  assetIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (assetIds.length === 0) return new Map();
+  const { results } = await db
+    .prepare(
+      `SELECT sra.asset_id AS assetId, MAX(sra.source_id) AS sourceId
+         FROM source_revision_assets sra
+         JOIN sources src ON src.source_id = sra.source_id AND src.user_id = ?
+         JOIN assets a ON a.asset_id = sra.asset_id AND a.content_type = 'text/html'
+        WHERE sra.asset_id IN (SELECT value FROM json_each(?))
+        GROUP BY sra.asset_id`,
+    )
+    .bind(userId, JSON.stringify(assetIds))
+    .all<{ assetId: string; sourceId: string }>();
+  return new Map(results.map((row) => [row.assetId, row.sourceId]));
+}
 
 /**
- * Publish, switch or turn off an asset's page. Only a ready HTML asset of
- * the owner's can carry one. Switching keeps the slug; off deletes the row,
- * so publishing again makes a new link.
+ * Share an HTML file at a public link, or stop sharing it. Every HTML file
+ * opens for its owner without this; a row means a public link. Sharing a
+ * file that is already shared keeps its link. Sharing anew always makes a
+ * new slug, so a link once stopped cannot come back. `private` and `off`
+ * both stop sharing.
  */
 export async function setPage(
   env: PageEnv,
@@ -173,35 +208,42 @@ export async function setPage(
     return { ok: false, reason: "missing" };
   if (asset.contentType !== "text/html")
     return { ok: false, reason: "not_html", contentType: asset.contentType };
-  if (visibility === "off") {
+  const snapshotOf = (await snapshotSources(env.DB, userId, [assetId])).get(
+    assetId,
+  );
+  if (snapshotOf !== undefined)
+    return { ok: false, reason: "snapshot", sourceId: snapshotOf };
+  if (visibility !== "public") {
     await env.DB.prepare("DELETE FROM pages WHERE user_id = ? AND asset_id = ?")
       .bind(userId, assetId)
       .run();
     return { ok: true, page: null };
   }
+  const shared = await readPage(env.DB, userId, assetId);
+  if (shared !== null) return { ok: true, page: shared };
   const now = nowSeconds();
-  await env.DB.prepare(
-    `INSERT INTO pages (page_id, user_id, asset_id, visibility, slug, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(asset_id) DO UPDATE SET visibility = excluded.visibility,
-       updated_at = excluded.updated_at
-     WHERE pages.user_id = excluded.user_id`,
-  )
-    .bind(
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM pages WHERE user_id = ? AND asset_id = ?").bind(
+      userId,
+      assetId,
+    ),
+    env.DB.prepare(
+      `INSERT INTO pages (page_id, user_id, asset_id, visibility, slug, created_at, updated_at)
+       VALUES (?, ?, ?, 'public', ?, ?, ?)`,
+    ).bind(
       `pg_${crypto.randomUUID()}`,
       userId,
       assetId,
-      visibility,
       randomSlug(),
       now,
       now,
-    )
-    .run();
+    ),
+  ]);
   return { ok: true, page: await readPage(env.DB, userId, assetId) };
 }
 
 /**
- * The address a person opens: the public link, or for a private page the
+ * The address a person opens: the public link of a shared page, or the
  * console route that checks the session and signs a view.
  */
 export function pageLink(
@@ -209,27 +251,44 @@ export function pageLink(
   page: Pick<Page, "visibility" | "slug" | "assetId">,
   appOrigin: string,
 ): { visibility: PageVisibility; url: string } {
-  return {
-    visibility: page.visibility,
-    url:
-      page.visibility === "public"
-        ? new URL(`/p/${page.slug}/`, pagesOrigin(env, appOrigin)).href
-        : new URL(`/library/page/${page.assetId}`, appOrigin).href,
-  };
+  return page.visibility === "public"
+    ? {
+        visibility: "public",
+        url: new URL(`/p/${page.slug}/`, pagesOrigin(env, appOrigin)).href,
+      }
+    : privatePageLink(page.assetId, appOrigin);
 }
 
-/** A signed view of a page, for its owner's session to redirect to. */
+/** Where the owner opens any HTML file of theirs as a page. */
+export function privatePageLink(
+  assetId: string,
+  appOrigin: string,
+  version?: number,
+): { visibility: "private"; url: string } {
+  const url = new URL(`/library/page/${assetId}`, appOrigin);
+  if (version !== undefined) url.searchParams.set("version", String(version));
+  return { visibility: "private", url: url.href };
+}
+
+/**
+ * A signed view of one version of an HTML file, for its owner's session to
+ * redirect to. It names the asset, not a page row: every HTML file opens
+ * for its owner, shared or not.
+ */
 export async function issuePageView(
   env: PageEnv,
-  page: Pick<Page, "pageId">,
+  view: { assetId: string; version: number },
   appOrigin: string,
 ): Promise<string> {
   const pepper = env.TOKEN_PEPPER;
   if (!pepper) throw new Error("TOKEN_PEPPER is required to sign page views.");
   const expires = nowSeconds() + PAGE_VIEW_TTL_SECONDS;
-  const signature = await digest(pepper, viewMessage(page.pageId, expires));
+  const signature = await digest(
+    pepper,
+    viewMessage(view.assetId, view.version, expires),
+  );
   return new URL(
-    `/v/${page.pageId}/${expires}/${signature}/`,
+    `/v/${view.assetId}/${view.version}/${expires}/${signature}/`,
     pagesOrigin(env, appOrigin),
   ).href;
 }
@@ -242,7 +301,7 @@ export async function issuePageView(
 export async function servePage(env: PageEnv, url: URL): Promise<Response> {
   const route = await resolvePageRoute(env, url);
   if ("response" in route) return route.response;
-  const { page, prefix, name, visibility } = route;
+  const { page, prefix, name, visibility, version } = route;
   if (name === null)
     return new Response(null, {
       status: 301,
@@ -250,7 +309,7 @@ export async function servePage(env: PageEnv, url: URL): Promise<Response> {
     });
   const file =
     name === ""
-      ? await readEntry(env, page)
+      ? await readEntry(env, page, version)
       : await readFolderFile(env, page, name);
   if (file === null) return notFound();
   const type = file.metadata.contentType;
@@ -318,11 +377,13 @@ export function pageHeaders(
 type PageRoute =
   | { response: Response }
   | {
-      page: Pick<Page, "pageId" | "userId" | "assetId">;
+      page: Pick<Page, "userId" | "assetId">;
       prefix: string;
       /** null: the prefix without its slash; "": the page itself. */
       name: string | null;
       visibility: PageVisibility;
+      /** The version a private view names; a public link serves the current one. */
+      version?: number;
     };
 
 async function resolvePageRoute(env: PageEnv, url: URL): Promise<PageRoute> {
@@ -347,7 +408,9 @@ async function resolvePageRoute(env: PageEnv, url: URL): Promise<PageRoute> {
   }
   const viewMatch = VIEW_PATH.exec(url.pathname);
   if (viewMatch) {
-    const [, pageId, expiresText, signature, slash, encoded] = viewMatch;
+    const [, assetId, versionText, expiresText, signature, slash, encoded] =
+      viewMatch;
+    const version = Number(versionText);
     const pepper = env.TOKEN_PEPPER;
     const now = nowSeconds();
     const expires = Number(expiresText);
@@ -355,7 +418,10 @@ async function resolvePageRoute(env: PageEnv, url: URL): Promise<PageRoute> {
       !pepper ||
       expires <= now ||
       expires > now + PAGE_VIEW_TTL_SECONDS ||
-      !sameDigest(signature, await digest(pepper, viewMessage(pageId, expires)))
+      !sameDigest(
+        signature,
+        await digest(pepper, viewMessage(assetId, version, expires)),
+      )
     ) {
       return {
         response: Response.json(
@@ -368,29 +434,45 @@ async function resolvePageRoute(env: PageEnv, url: URL): Promise<PageRoute> {
       };
     }
     const page = await env.DB.prepare(
-      `SELECT page_id AS pageId, user_id AS userId, asset_id AS assetId
-         FROM pages WHERE page_id = ?`,
+      "SELECT user_id AS userId, asset_id AS assetId FROM assets WHERE asset_id = ?",
     )
-      .bind(pageId)
-      .first<Pick<Page, "pageId" | "userId" | "assetId">>();
+      .bind(assetId)
+      .first<Pick<Page, "userId" | "assetId">>();
     if (page === null) return { response: notFound() };
     const name = slash ? decodeName(encoded ?? "") : null;
     if (name === undefined) return { response: notFound() };
     return {
       page,
-      prefix: `${url.origin}/v/${pageId}/${expires}/${signature}/`,
+      prefix: `${url.origin}/v/${assetId}/${version}/${expires}/${signature}/`,
       name,
       visibility: "private",
+      version,
     };
   }
   return { response: notFound() };
 }
 
-/** The page's own HTML, while its asset is ready, unexpired and HTML. */
-async function readEntry(env: PageEnv, page: Pick<Page, "userId" | "assetId">) {
+/**
+ * The page's own HTML, while its asset is ready, unexpired and HTML: the
+ * current version, or the one a private view names.
+ */
+async function readEntry(
+  env: PageEnv,
+  page: Pick<Page, "userId" | "assetId">,
+  version?: number,
+) {
   const asset = await readAsset(env.DB, page.userId, page.assetId);
   if (asset === null || asset.contentType !== "text/html") return null;
-  return readAssetObject(env, asset);
+  if (version === undefined || version === asset.version)
+    return readAssetObject(env, asset);
+  const named = await env.DB.prepare(
+    "SELECT object_id AS objectId FROM asset_versions WHERE asset_id = ? AND version = ?",
+  )
+    .bind(page.assetId, version)
+    .first<{ objectId: string }>();
+  return named === null
+    ? null
+    : readAssetObject(env, { ...asset, objectId: named.objectId });
 }
 
 /** A file in the page asset's folder, by name, of a type a page may load. */
@@ -424,8 +506,12 @@ async function readFolderFile(
   return stored;
 }
 
-function viewMessage(pageId: string, expires: number): string {
-  return `page-view:${pageId}:${expires}`;
+function viewMessage(
+  assetId: string,
+  version: number,
+  expires: number,
+): string {
+  return `page-view:${assetId}:${version}:${expires}`;
 }
 
 function decodeName(encoded: string): string | undefined {

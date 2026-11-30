@@ -347,8 +347,8 @@ Tool surface, an ADR-0003 amendment of the same date:
 - `update_asset` loses "The file's bytes never change; a new version is a
   new upload." It reads "The bytes change only through upload_asset with
   version_of." `page` keeps two documented values: `public` shares the file
-  at a link anyone holding it can open; `private` stops sharing. `off` is
-  accepted as `private` and no longer documented. `page` on a snapshot is a
+  at a link anyone holding it can open; `private` stops sharing. `off` stays
+  in the enum as `private`'s alias, so a caller from before keeps working. `page` on a snapshot is a
   tool error naming the source that holds it, and changes nothing.
 - `fetch` of an asset carries `version` and `versions` in its metadata, and
   `page` (`{ visibility, url }`) for every HTML file that is not a snapshot:
@@ -358,10 +358,12 @@ Tool surface, an ADR-0003 amendment of the same date:
   link, so an agent can hand the owner the page as soon as the PUT succeeds
   without a second call.
 
-Console, P14: the pane holds one line, "4 versions, latest 30 Nov 2026",
-which opens a modal table, newest first: version, saved, by, size, note.
-Selecting an HTML version opens it (the private view of that version); any
-other type downloads it. With one version the line is absent; the row and
+Console, P14: the pane holds the shared `VersionHistory` line, "4 saved
+versions · last 2026-11-30", which opens a modal table, newest first:
+version, saved, by, and the note as what changed. Selecting a version shows
+its file name, size and note, with Open version n for HTML (the private view
+of that version, `/library/page/<id>?version=n`) or Download version n for
+any other type. With one version the line is absent; the row and
 the pane's meta line carry the date.
 
 #### The list row
@@ -412,21 +414,23 @@ The bookmark's row shows "Snapshot" after its Saved date. Its pane gains a
 Snapshot section under the byline, before the saved article: "The full page
 as it looked on 21 Nov 2026, 12 files." with View snapshot, which opens the
 archive viewer in a new tab, and Download. Attached documents no longer
-lists the snapshot. A snapshot whose bytes are gone (expired, deleted)
-reads "The snapshot is no longer available."
+lists the snapshot. A snapshot whose file is gone (expired, deleted) can no
+longer be told from any other linked file, so it stays in Attached documents
+as "Document unavailable", the line every missing linked file already gets.
 
 #### Fonts
 
 Archive full page keeps the HTML, `page.css` and the images, and no fonts.
-A `url()` inside an `@font-face` rule becomes `url("")` without a fetch, so
-the snapshot falls back to the viewer's fonts. On the Notion page that is 53
+`@font-face` rules are left out of `page.css`, so no font is fetched and the
+snapshot falls back to the viewer's fonts; a font URL anywhere else is not
+an image type and is not kept either. On the Notion page that is 53
 of 65 files and most of its weight. The cost: a page that draws icons with an
 icon font shows the ligature's text, such as "arrow_forward", in place of the
 icon. Scripts stay out: a snapshot is an inert copy of the DOM, and a live
 application's scripts run against a frozen copy of their own output break it
 and would end the no-scripts viewer that makes a captured page safe to open.
-The extension's version goes up; its disclosure text is unchanged, because it
-already names styles and images only.
+The extension's version goes to 0.11.0; its disclosure text is unchanged,
+because it already names styles and images only.
 
 #### Existing data
 
@@ -479,7 +483,7 @@ beside the page, retention, archive, delete, download. Each version's note,
 size and client in the history table.
 
 Failure states. A file whose bytes are gone: Open page answers 404 "This file
-is no longer available." A signed view after its hour: 403 "Open the page
+is no longer available as a page." A signed view after its hour: 403 "Open the page
 from Library again." A shared link after Stop sharing, or to a file deleted:
 404. A version upload whose type differs: tool error naming both types,
 nothing changed. A version upload whose PUT never arrives: the pending row

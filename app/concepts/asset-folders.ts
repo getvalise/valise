@@ -4,6 +4,7 @@ import {
   assetRef,
   FOLDER_FULL,
   readAssets,
+  SNAPSHOT_SQL,
 } from "~/concepts/assets";
 import {
   type LibraryPageOptions,
@@ -50,6 +51,10 @@ export async function listAssetFolders(
       WHERE m.folder_id = f.folder_id AND a.user_id = f.user_id AND ${VISIBLE} AND (a.archived_at IS NOT NULL) = ?1
       ORDER BY (a.asset_id = m.folder_id) DESC, a.created_at, a.asset_id LIMIT 1) AS assetId
     FROM asset_folders f WHERE f.user_id = ?2
+    -- A bookmark's snapshot and the files captured with it live on the
+    -- bookmark, ADR-0026, amendment of 2026-11-30.
+    AND NOT EXISTS (SELECT 1 FROM asset_folder_files sm JOIN assets sa USING(asset_id)
+      WHERE sm.folder_id = f.folder_id AND ${SNAPSHOT_SQL("sa")})
     AND EXISTS (SELECT 1 FROM asset_folder_files m JOIN assets a USING(asset_id)
       WHERE m.folder_id = f.folder_id AND a.user_id = f.user_id AND ${VISIBLE} AND (a.archived_at IS NOT NULL) = ?1 ${predicates}
       AND (?3 = '' OR instr(lower(COALESCE(f.title, '') || ' ' || f.notes || ' ' || f.tags_json || ' ' || a.title || ' ' || a.file_name || ' ' || a.description || ' ' || a.tags_json), lower(?3)) > 0)

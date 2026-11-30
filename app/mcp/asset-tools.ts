@@ -37,7 +37,7 @@ export function registerAssetTools(
       title: "Upload a file to Valise",
       annotations: toolHints("upload_asset"),
       description:
-        "Store a file, such as a screenshot or PDF, so another session or machine can fetch it later by id. When the user attached the file in this chat and your client passes attachments as file, send it as file: Valise downloads and stores it, and the call returns it ready. Otherwise give file_name and size: the result has the asset id and a short-lived HTTP PUT URL, and running the returned command sends the bytes and stores the file. Never put file contents in a tool argument. Pass folder with a stored asset's id to keep the new file in that asset's folder, such as a page's stylesheet beside the page.",
+        "Store a file, such as a screenshot or PDF, so another session or machine can fetch it later by id. When the user attached the file in this chat and your client passes attachments as file, send it as file: Valise downloads and stores it, and the call returns it ready. Otherwise give file_name and size: the result has the asset id and a short-lived HTTP PUT URL, and running the returned command sends the bytes and stores the file. Never put file contents in a tool argument. Pass folder with a stored asset's id to keep the new file in that asset's folder, such as a page's stylesheet beside the page. To store a new version of a file, pass version_of with its id: the id, folder and page link stay.",
       inputSchema: uploadAssetInput,
       outputSchema: uploadAssetOutput,
       // ChatGPT fills `file` with a download URL for a file the user
@@ -46,10 +46,37 @@ export function registerAssetTools(
     },
     async (input) => {
       try {
+        const versionOf =
+          input.version_of === undefined
+            ? undefined
+            : (assetIdOf(input.version_of) ?? "");
+        if (
+          versionOf !== undefined &&
+          (input.folder !== undefined || input.expires_in_seconds !== undefined)
+        )
+          return toolError(
+            "A new version keeps its file's folder and retention; send version_of without folder or expires_in_seconds. Nothing was uploaded.",
+          );
         const folderId =
           input.folder === undefined
             ? undefined
             : await library.joinableFolder(assetIdOf(input.folder) ?? "");
+        // A version's details, if sent, change the file's own at once, as
+        // update_asset would; the bytes follow with the PUT. ADR-0026.
+        if (
+          versionOf !== undefined &&
+          (await library.asset(versionOf)) !== null &&
+          (input.title !== undefined ||
+            input.description !== undefined ||
+            input.project !== undefined ||
+            input.tags !== undefined)
+        )
+          await library.update(versionOf, {
+            title: input.title,
+            description: input.description,
+            project: input.project,
+            tags: input.tags,
+          });
         const details = {
           sha256: input.sha256,
           title: input.title,
@@ -58,6 +85,8 @@ export function registerAssetTools(
           tags: input.tags,
           expiresInSeconds: input.expires_in_seconds,
           folderId,
+          versionOf,
+          versionNote: input.version_note,
         };
         if (input.file) {
           const asset = await library.storeAttached(input.file, {
@@ -69,6 +98,15 @@ export function registerAssetTools(
             textResult({
               id: assetRef(asset.assetId),
               ...(folderId ? { folder: assetRef(folderId) } : {}),
+              ...(asset.version !== null && versionOf !== undefined
+                ? { version: asset.version }
+                : {}),
+              ...(asset.contentType === "text/html" && origin
+                ? {
+                    page_url: library.privatePageLink(asset.assetId, origin)
+                      .url,
+                  }
+                : {}),
               state: "ready" as const,
               file_name: asset.fileName,
               content_type: asset.contentType,
@@ -93,10 +131,21 @@ export function registerAssetTools(
         const url = new URL(`/uploads/${asset.assetId}`, origin);
         url.searchParams.set("token", token);
         const headers = { "content-type": asset.contentType };
+        // A version upload answers with the file it versions; its pending
+        // row's id appears only in the upload URL.
+        const fileId = versionOf ?? asset.assetId;
+        const nextVersion =
+          versionOf === undefined
+            ? null
+            : ((await library.asset(versionOf))?.version ?? 0) + 1;
         return withCoverage(
           textResult({
-            id: assetRef(asset.assetId),
+            id: assetRef(fileId),
             ...(folderId ? { folder: assetRef(folderId) } : {}),
+            ...(nextVersion !== null ? { version: nextVersion } : {}),
+            ...(asset.contentType === "text/html"
+              ? { page_url: library.privatePageLink(fileId, origin).url }
+              : {}),
             state: "pending" as const,
             upload: {
               method: "PUT" as const,
@@ -106,7 +155,10 @@ export function registerAssetTools(
               command: `curl --fail-with-body -X PUT -H 'content-type: ${asset.contentType}' --data-binary @${shellWord(asset.fileName)} '${url.href}'`,
             },
             max_bytes: MAX_ASSET_BYTES,
-            next: "Run the command. A 200 answer means the file is stored and ready under this id; an error answer says what to fix. The URL is a credential for this one file; do not save it.",
+            next:
+              nextVersion !== null
+                ? `Run the command. A 200 answer means version ${nextVersion} is stored and is now the file's current bytes, under the same id; an error answer says what to fix. The URL is a credential for this one upload; do not save it.`
+                : "Run the command. A 200 answer means the file is stored and ready under this id; an error answer says what to fix. The URL is a credential for this one file; do not save it.",
           }),
         );
       } catch (error) {
@@ -122,7 +174,7 @@ export function registerAssetTools(
       title: "Update a Valise file's details",
       annotations: toolHints("update_asset"),
       description:
-        "Change a stored file's title, description, project, tags, or expiry, or group it: folder moves it into another file's folder and folder_name renames its folder. page publishes an HTML file as a page, private or public, or takes it down; the result's page.url is the link to give the user. Send only the fields you are changing. The file's bytes never change; a new version is a new upload. fetch lists a file's folder and the files in it.",
+        "Change a stored file's title, description, project, tags, or expiry, or group it: folder moves it into another file's folder and folder_name renames its folder. page: public shares an HTML file at a link anyone holding it can open; private stops sharing. Every HTML file already opens for its owner; the result's page.url is the link to give the user. Send only the fields you are changing. The bytes change only through upload_asset with version_of. fetch lists a file's folder and the files in it.",
       inputSchema: updateAssetInput,
       outputSchema: updateAssetOutput,
     },
@@ -184,13 +236,17 @@ export function registerAssetTools(
         if (page !== undefined) {
           const outcome = await library.setPage(assetId, page);
           if (!outcome.ok)
-            return toolError(`No ready HTML asset exists for ${id}.`);
+            return toolError(
+              outcome.reason === "snapshot"
+                ? `${id} is the snapshot of source:${outcome.sourceId} and is not shared as a page. Its other changes were made.`
+                : `No ready HTML asset exists for ${id}.`,
+            );
         }
         return textResult({
           ...assetOutput(asset),
           folder: await folderSummary(library, assetId),
           ...(current.contentType === "text/html" && origin
-            ? { page: await pageSummary(library, assetId, origin) }
+            ? await pageMetadata(library, assetId, origin)
             : {}),
         });
       } catch (error) {
@@ -314,6 +370,10 @@ export function assetOutput(asset: Asset) {
     updated_at: asset.updatedAt,
     finalized_at: asset.finalizedAt,
     content_indexed: false as const,
+    // Versions are numbered 1 to n, so the current one is also the count.
+    ...(asset.version !== null
+      ? { version: asset.version, versions: asset.version }
+      : {}),
   };
 }
 
@@ -349,7 +409,14 @@ export async function folderSummary(
 export async function fetchAsset(
   library: Pick<
     LibraryStore,
-    "asset" | "extraction" | "folderOf" | "folderFiles" | "page" | "pageLink"
+    | "asset"
+    | "extraction"
+    | "folderOf"
+    | "folderFiles"
+    | "page"
+    | "pageLink"
+    | "privatePageLink"
+    | "snapshots"
   >,
   id: string,
   origin?: string,
@@ -376,7 +443,7 @@ export async function fetchAsset(
       coverage: ASSET_COVERAGE,
       folder: await folderSummary(library, asset.assetId),
       ...(asset.contentType === "text/html" && origin
-        ? { page: await pageSummary(library, asset.assetId, origin) }
+        ? await pageMetadata(library, asset.assetId, origin)
         : {}),
       extracted_content_indexed: extracted !== null,
       extraction: extracted
@@ -395,14 +462,31 @@ export async function fetchAsset(
   };
 }
 
-/** An HTML file's page as tools report it, ADR-0026. */
-export async function pageSummary(
-  library: Pick<LibraryStore, "page" | "pageLink">,
+/**
+ * An HTML file's page as tools report it, ADR-0026: its public link when
+ * shared, else the console link that opens it for its owner. A bookmark's
+ * snapshot has no page; it names its source instead.
+ */
+export async function pageMetadata(
+  library: Pick<
+    LibraryStore,
+    "page" | "pageLink" | "privatePageLink" | "snapshots"
+  >,
   assetId: string,
   origin: string,
-) {
+): Promise<
+  | { page: { visibility: "public" | "private"; url: string } }
+  | { page: null; snapshot_of: string }
+> {
+  const snapshotOf = (await library.snapshots([assetId])).get(assetId);
+  if (snapshotOf !== undefined)
+    return { page: null, snapshot_of: `source:${snapshotOf}` };
   const page = await library.page(assetId);
-  return page ? library.pageLink(page, origin) : null;
+  return {
+    page: page
+      ? library.pageLink(page, origin)
+      : library.privatePageLink(assetId, origin),
+  };
 }
 
 /** Appends the coverage statement as its own text block. */

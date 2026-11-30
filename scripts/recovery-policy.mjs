@@ -31,6 +31,9 @@ export const TABLES = [
   "todo_board_order",
   "objects",
   "assets",
+  // Every version of a file's bytes; the objects table holds each one's key.
+  // ADR-0026, amendment of 2026-11-30.
+  "asset_versions",
   "asset_folders",
   "asset_folder_files",
   // Published pages: who may open an HTML asset, and its public slug. ADR-0026.

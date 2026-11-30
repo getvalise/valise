@@ -57,7 +57,13 @@ export const SOURCE_COVERAGE =
 export type SourceAsset = Pick<
   Asset,
   "assetId" | "title" | "fileName" | "contentType" | "size" | "objectId"
-> & { available: boolean };
+> & {
+  available: boolean;
+  /** When the file was stored: for a snapshot, when the page was captured. */
+  createdAt?: number | null;
+  /** Files in its folder, itself included: a snapshot's captured files. */
+  folderCount?: number | null;
+};
 
 export type Source = {
   sourceId: string;
@@ -674,7 +680,10 @@ async function sourceList(
     .prepare(`SELECT s.source_id AS sourceId,
       ra.asset_id AS assetId, a.title, a.file_name AS fileName,
       a.content_type AS contentType, o.size, o.object_id AS objectId,
-      a.asset_id IS NOT NULL AS available
+      a.asset_id IS NOT NULL AS available, a.created_at AS createdAt,
+      (SELECT COUNT(*) FROM asset_folder_files home
+         JOIN asset_folder_files m ON m.folder_id = home.folder_id
+        WHERE home.asset_id = a.asset_id) AS folderCount
     FROM json_each(?1) AS head
     JOIN sources s ON s.source_id = json_extract(head.value, '$[0]') AND s.user_id = ?2
     JOIN source_revision_assets ra
@@ -707,12 +716,14 @@ async function sourceList(
     ...link
   } of links) {
     const group = assets.get(sourceId) ?? [];
+    const { createdAt, folderCount, ...rest } = link;
     group.push({
-      ...link,
+      ...rest,
       available: !!available,
       title: title ?? "",
       fileName: fileName ?? "",
       contentType: contentType ?? "",
+      ...(available ? { createdAt, folderCount } : {}),
     });
     assets.set(sourceId, group);
   }
@@ -853,6 +864,18 @@ async function linkedAssets(
             size: asset.size,
             objectId: asset.objectId,
             available: true,
+            createdAt: asset.createdAt,
+            folderCount:
+              (
+                await db
+                  .prepare(
+                    `SELECT COUNT(*) AS n FROM asset_folder_files home
+                       JOIN asset_folder_files m ON m.folder_id = home.folder_id
+                      WHERE home.asset_id = ?`,
+                  )
+                  .bind(assetId)
+                  .first<{ n: number }>()
+              )?.n ?? null,
           }
         : {
             assetId,
