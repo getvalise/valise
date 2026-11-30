@@ -108,6 +108,9 @@ describe("author labels", () => {
     expect(clientName("https://opencode.ai/oauth/opencode/client.json")).toBe(
       "OpenCode",
     );
+    expect(
+      clientName("https://antigravity.google/oauth/client-metadata.json"),
+    ).toBe("Antigravity");
     expect(clientName("https://example.test/oauth/acme/client.json")).toBe(
       "acme",
     );

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "valise": {
+      "serverUrl": "https://app.valise.run/mcp",
+      "headers": {
+        "X-Valise-Plugin": "valise/0.13.0"
+      }
+    }
+  }
+}

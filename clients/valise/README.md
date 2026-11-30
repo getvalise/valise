@@ -1,12 +1,13 @@
 # valise
 
-The Valise connector for Claude Code, plus lifecycle hooks that nudge memory
-capture and recall. Valise is the shared MCP memory and to-do endpoint.
+The Valise connector for Claude Code, Codex and Antigravity, plus lifecycle
+hooks that nudge memory capture and recall. Valise is the shared MCP memory
+and to-do endpoint.
 
 - `.mcp.json` registers the `valise` MCP server, with a `headersHelper` that
   tells Valise which session made each request.
-- One zero-dependency Node script, shared verbatim between Claude Code and
-  Codex, runs at `SessionStart`, `Stop` and `SessionEnd`. In the session it
+- One zero-dependency Node script, shared verbatim between Claude Code,
+  Codex and Antigravity, runs at `SessionStart`, `Stop` and `SessionEnd`. In the session it
   only injects text and never calls Valise. The owner's approved runnable
   hooks, if any, run in detached processes beside it; see
   [Runnable hooks](#runnable-hooks).
@@ -140,6 +141,58 @@ Codex has no `PostToolUseFailure` event and skips that entry in
 `hooks.json`, so `recall-on-error` runs in Claude Code only. The `mcp_tool`
 hooks name the server `plugin:valise:valise`, Claude Code's name for it, so
 Codex does not find it and runs neither.
+
+## Install: Antigravity
+
+Antigravity installs a plugin from a folder or from the root of a GitHub
+repository, and this one lives in `clients/valise`, so install it from a
+clone:
+
+```
+git clone https://github.com/getvalise/valise
+agy plugin install ./valise/clients/valise
+```
+
+To update, pull the clone and run the install again. Antigravity reads its
+own files here: `.antigravity-plugin/plugin.json`, `mcp_config.json` and
+`hooks.json` at the plugin root. It ignores `.mcp.json` and may warn about
+`hooks/hooks.json`, which are Claude Code's.
+
+Antigravity signs in on its own: it identifies itself with
+`https://antigravity.google/oauth/client-metadata.json`, and after you
+approve Valise in the browser you paste the code back into Antigravity. The
+connector has the hosted URL written out, as Codex's does, since
+Antigravity expands no `${VAR:-default}`. To use your own deployment, add it
+to `~/.gemini/config/mcp_config.json` as `"serverUrl": "<your /mcp URL>"`,
+without a trailing slash, and keep the plugin for its hooks. Remove a
+`valise` server you added there by hand before installing, or every tool
+shows up twice.
+
+The plugin's `hooks.json` runs `valise-hook.mjs --antigravity <event>` at
+`SessionStart` and `Stop`. Antigravity's hook input is camelCase and names
+no event, session or directory, so the script takes the event from its
+argument, the session from `conversationId` and the project from the first
+of `workspacePaths`, and answers in Antigravity's terms:
+
+- `SessionStart` injects the recall reminder and the `get_brief` line as a
+  system message. Antigravity does not report a resumed session, so every
+  session gets the startup text. Valise's server instructions reach the
+  agent only as a file it may read, `~/.gemini/antigravity/mcp/<server>/instructions.md`,
+  so this hook is what carries them reliably.
+- `Stop` answers `"decision": "continue"` with the capture nudge as its
+  reason, on the same cadence as Claude Code. A stop for an error or the step
+  limit is skipped. Antigravity sends no `stop_hook_active`, so the hook
+  remembers the user input it continued and lets the next stop on that input
+  through; a `Stop` entry with `every_turns: 1` asks once a turn, not for ever.
+- The nudge does not read the transcript. Antigravity's is JSONL with an
+  undocumented line schema, so the cadence alone decides.
+
+Antigravity has no `mcp_tool` hooks and no `SessionEnd`, so recall after a
+failed command, the brief after compaction and `SessionEnd` runnable hooks do
+not run there. MCP prompts are not slash commands in Antigravity; ask for a
+skill by name, or let the agent find it with `search`. There is no per-session
+header: requests carry `X-Valise-Plugin` only, and the console shows the
+client as `Antigravity`.
 
 ## Config
 

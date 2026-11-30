@@ -12,6 +12,10 @@ const KNOWN_CLIENTS: readonly (readonly [RegExp, string])[] = [
     "Claude Code",
   ],
   [/^https:\/\/opencode\.ai\/oauth\/opencode\//, "OpenCode"],
+  [
+    /^https:\/\/antigravity\.google\/oauth\/client-metadata\.json$/,
+    "Antigravity",
+  ],
 ];
 
 /**

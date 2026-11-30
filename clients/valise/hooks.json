@@ -1,0 +1,18 @@
+{
+  "valise": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/valise-hook.mjs --antigravity SessionStart",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/valise-hook.mjs --antigravity Stop",
+        "timeout": 10
+      }
+    ]
+  }
+}

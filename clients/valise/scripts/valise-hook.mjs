@@ -12,6 +12,7 @@ import {
   renameSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -602,6 +603,74 @@ function decide(
   return null;
 }
 
+/**
+ * Antigravity's hook input is camelCase and names no event, session id,
+ * directory or session source, so its hooks.json passes the event as
+ * `--antigravity <event>` and this turns the input into the payload Claude
+ * Code sends. Every session counts as a new one, since resume is not
+ * reported. Its transcript is JSONL whose line schema is undocumented, so no
+ * path is passed on: the capture nudge keeps the plain cadence rather than
+ * read every stretch as one without tool calls.
+ * https://antigravity.google/docs/hooks, read 2026-11-30.
+ */
+export function fromAntigravity(event, input) {
+  const workspace = Array.isArray(input.workspacePaths)
+    ? input.workspacePaths.find((p) => typeof p === "string" && p !== "")
+    : undefined;
+  const payload = {
+    hook_event_name: event,
+    session_id:
+      typeof input.conversationId === "string" && input.conversationId
+        ? input.conversationId
+        : "antigravity",
+    cwd: workspace,
+  };
+  if (event === "SessionStart") payload.source = "startup";
+  // A stop for an error or the step limit is not the end of a turn.
+  if (event === "Stop") {
+    payload.stop_hook_active =
+      input.terminationReason !== undefined &&
+      input.terminationReason !== "model_stop";
+  }
+  return payload;
+}
+
+/**
+ * Claude Code's output in Antigravity's terms. Antigravity reads a JSON
+ * object from every hook, so silence is `{}`. SessionStart injects a system
+ * message; Stop keeps the loop going with `continue`, and its reason reaches
+ * the model as a system message.
+ */
+export function toAntigravity(event, output) {
+  if (!output) return {};
+  if (event === "SessionStart") {
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: output.hookSpecificOutput.additionalContext,
+          },
+        },
+      ],
+    };
+  }
+  if (event === "Stop") return { decision: "continue", reason: output.reason };
+  return {};
+}
+
+/**
+ * Antigravity sends no `stop_hook_active`, so a Stop entry due every turn
+ * would keep the agent going for ever. The hook marks the user input it
+ * continued; the next Stop on that same input is the continuation, and stays
+ * silent.
+ */
+function inputMark(lastUserInput) {
+  const hex = createHash("sha256")
+    .update(String(lastUserInput ?? ""))
+    .digest("hex");
+  return Number.parseInt(hex.slice(0, 12), 16) + 1;
+}
+
 /** One file per session and counter; the Stop turn counter has no name. */
 function counterPath(sessionId, name = "") {
   const key = name ? `${sessionId}:${name}` : String(sessionId);
@@ -782,6 +851,15 @@ async function main() {
   // A hook's own `claude -p` would run this hook again. ADR-0023.
   if (process.env.VALISE_HOOK_RUN === "1") process.exit(0);
 
+  const flag = process.argv.indexOf("--antigravity");
+  const antigravity = flag === -1 ? null : (process.argv[flag + 1] ?? null);
+  let emitted = false;
+  if (antigravity) {
+    process.on("exit", () => {
+      if (!emitted) writeSync(1, "{}\n");
+    });
+  }
+
   const { config, error, configPath } = loadConfig();
   if (process.argv.includes("--print")) {
     if (error) {
@@ -793,10 +871,19 @@ async function main() {
   }
 
   let payload;
+  let input;
   try {
-    payload = JSON.parse(readFileSync(0, "utf8"));
+    input = JSON.parse(readFileSync(0, "utf8"));
+    payload = antigravity ? fromAntigravity(antigravity, input) : input;
   } catch {
     process.exit(0);
+  }
+  if (antigravity === "Stop" && !payload.stop_hook_active) {
+    const mark = readCounter(payload.session_id, "antigravity-continued");
+    if (!mark.error && mark.value === inputMark(input.lastUserInput)) {
+      writeCounter(payload.session_id, 0, "antigravity-continued");
+      payload.stop_hook_active = true;
+    }
   }
 
   const eventName = payload.hook_event_name;
@@ -872,7 +959,17 @@ async function main() {
     project,
     captureToolNames,
   );
-  if (output) {
+  if (antigravity) {
+    if (antigravity === "Stop" && output) {
+      writeCounter(
+        payload.session_id,
+        inputMark(input.lastUserInput),
+        "antigravity-continued",
+      );
+    }
+    emitted = true;
+    writeSync(1, `${JSON.stringify(toAntigravity(antigravity, output))}\n`);
+  } else if (output) {
     process.stdout.write(`${JSON.stringify(output)}\n`);
   }
   process.exit(0);

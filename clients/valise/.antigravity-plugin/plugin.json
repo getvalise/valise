@@ -1,0 +1,17 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "valise",
+  "displayName": "Valise",
+  "version": "0.13.0",
+  "description": "Skills, memories and to-dos that carry between agents over one MCP endpoint, with hooks that nudge recall and capture.",
+  "author": {
+    "name": "getvalise",
+    "url": "https://getvalise.dev"
+  },
+  "homepage": "https://getvalise.dev",
+  "repository": "https://github.com/getvalise/valise",
+  "license": "Apache-2.0",
+  "keywords": ["mcp", "skills", "memory", "todos", "agents"],
+  "logo": "assets/icon.png",
+  "suggestedPrompts": ["What do I have ready in Valise?"]
+}
