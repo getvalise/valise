@@ -119,12 +119,9 @@ describe("an alarm that fires before the test runs it", () => {
     while ((await queued()) > 0 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    // Nobody ran it: the alarm fired by itself and re-armed for the lease.
+    // Nobody ran it: the alarm fired by itself. (It re-arms for the earliest
+    // lease in the coordinator, which may be another test's.)
     expect(await queued()).toBe(0);
-    const next = await runInDurableObject(stub(), (_instance, state) =>
-      state.storage.getAlarm(),
-    );
-    expect(next).toBeGreaterThan(Date.now() + 500_000);
     await settleCoordinator(stub());
     expect(await metadata(id, sibling)).toMatchObject({
       state: "claimed",
