@@ -1,4 +1,8 @@
-import type { TodoCoordinator } from "~/do/todo-coordinator";
+import type {
+  TodoCoordinator,
+  TodoOutcome,
+  TodoOverride,
+} from "~/do/todo-coordinator";
 import { uuid7 } from "~/lib/uuid7";
 import { docKey, projectTodo } from "~/search/project";
 import { projectionStatement } from "~/search/write";
@@ -15,7 +19,7 @@ import type {
   TodoUpdateRequest,
 } from "./todo-contracts";
 import { todoCreateStatements } from "./todo-create";
-import { todoDependenciesReadySql } from "./todo-relations";
+import { endedPrerequisite, todoDependenciesReadySql } from "./todo-relations";
 import { updateSummary } from "./update-summary";
 
 type TodoEnv = {
@@ -62,7 +66,10 @@ export async function createTodo(
  * Pending, unblocked to-dos: those in the board's Today column first, in
  * board order, then the rest newest first. `includeBlocked` adds blocked ones
  * with their blockers, so an agent can judge which have cleared and reopen
- * those by claiming them (ADR-0002).
+ * those by claiming them (ADR-0002), and pending ones waiting on a
+ * prerequisite. A prerequisite that failed or was canceled will not clear by
+ * itself, so its line is added to the row's `blockedOn` there; the stored
+ * column is untouched (ADR-0018, amendment of 2026-11-29).
  */
 export async function listReady(
   db: D1Database,
@@ -101,15 +108,57 @@ export async function listReady(
       blocked_on: string | null;
       updated_at: number;
     }>();
+  const ended = includeBlocked
+    ? await endedPrerequisites(
+        db,
+        userId,
+        results.map((todo) => todo.todo_id),
+      )
+    : new Map<string, string[]>();
   return results.map((todo) => ({
     id: docKey("todo", todo.todo_id),
     title: todo.title,
     project: todo.project,
     tags: parseTags(todo.tags_json),
     refs: parseRefs(todo.refs_json),
-    blockedOn: todo.blocked_on,
+    blockedOn:
+      [todo.blocked_on, ...(ended.get(todo.todo_id) ?? [])]
+        .filter((line) => line !== null)
+        .join("; ") || null,
     updatedAt: todo.updated_at,
   }));
+}
+
+/** Each listed to-do's failed or canceled prerequisites, as refusal lines. */
+async function endedPrerequisites(
+  db: D1Database,
+  userId: string,
+  ids: string[],
+): Promise<Map<string, string[]>> {
+  const byTodo = new Map<string, string[]>();
+  if (!ids.length) return byTodo;
+  const { results } = await db
+    .prepare(
+      `SELECT r.from_todo_id, r.to_todo_id, p.state
+         FROM todo_relations r
+         JOIN todos p ON p.todo_id = r.to_todo_id AND p.user_id = r.user_id
+        WHERE r.user_id = ? AND r.kind = 'depends-on'
+          AND p.state IN ('failed', 'canceled')
+          AND r.from_todo_id IN (SELECT value FROM json_each(?))
+        ORDER BY r.created_at, r.to_todo_id`,
+    )
+    .bind(userId, JSON.stringify(ids))
+    .all<{
+      from_todo_id: string;
+      to_todo_id: string;
+      state: "failed" | "canceled";
+    }>();
+  for (const row of results)
+    byTodo.set(row.from_todo_id, [
+      ...(byTodo.get(row.from_todo_id) ?? []),
+      endedPrerequisite(`todo:${row.to_todo_id}`, row.state),
+    ]);
+  return byTodo;
 }
 
 export async function claimTodo(
@@ -185,13 +234,18 @@ export async function updateTodo(
   );
 }
 
-/** Without a token, closes a to-do nobody holds; a live claim refuses. */
+/**
+ * Without a token, closes a to-do nobody holds; a live claim refuses. The
+ * outcome is done, failed or canceled; failed needs the token (ADR-0018,
+ * amendment of 2026-11-29).
+ */
 export async function completeTodo(
   env: TodoEnv,
   id: string,
   token: number | undefined,
   summary: string,
   provenance: Provenance,
+  outcome: TodoOutcome = "done",
 ): Promise<TodoSuccess | TodoFailure> {
   const stub = coordinator(env, provenance.userId);
   if (token === undefined)
@@ -200,6 +254,7 @@ export async function completeTodo(
       provenance.agent,
       summary,
       provenance.sessionName ?? null,
+      outcome,
     );
   return stub.complete(
     todoId(id),
@@ -208,10 +263,12 @@ export async function completeTodo(
     summary,
     provenance.sessionName ?? null,
     provenance.session,
+    outcome,
   );
 }
 
-export type ConsoleTransition = "pending" | "blocked" | "done";
+/** The console reopens, blocks, completes and cancels; it never fails. */
+export type ConsoleTransition = Exclude<TodoOverride, "failed">;
 
 /**
  * The console's state change. It goes through the coordinator like every
@@ -304,7 +361,13 @@ export type ReadyTodo = {
   updatedAt: number;
 };
 
-export type TodoState = "pending" | "claimed" | "done" | "blocked";
+export type TodoState =
+  | "pending"
+  | "claimed"
+  | "done"
+  | "blocked"
+  | "failed"
+  | "canceled";
 
 export type ConsoleTodo = {
   id: string;
@@ -339,7 +402,15 @@ export type TodoContentEdit = {
 
 export type TodoUpdate = {
   id: string;
-  kind: "progress" | "claim" | "release" | "complete" | "blocked" | "comment";
+  kind:
+    | "progress"
+    | "claim"
+    | "release"
+    | "complete"
+    | "blocked"
+    | "failed"
+    | "canceled"
+    | "comment";
   author: string;
   /** The author's session name when its client sent one. ADR-0004. */
   sessionName: string | null;
@@ -369,7 +440,7 @@ export async function listTodos(
               blocked_on, source_agent, source_client, source_session,
               source_session_name,
                created_at, updated_at, completed_at`,
-    `AND (? = 0 OR state <> 'done')
+    `AND (? = 0 OR state NOT IN ('done', 'canceled'))
        AND (? = 0 OR state = 'blocked')
        ORDER BY state = 'blocked' DESC, created_at DESC, rowid DESC
        LIMIT ? OFFSET ?`,
@@ -459,14 +530,19 @@ export async function countTodos(
   )
     .bind(userId, ...todoListParams(filters))
     .all<{ state: TodoState; count: number }>();
+  const count = (state: TodoState) =>
+    results.find((row) => row.state === state)?.count ?? 0;
   return {
-    done: results.find((row) => row.state === "done")?.count ?? 0,
-    blocked: results.find((row) => row.state === "blocked")?.count ?? 0,
+    done: count("done"),
+    canceled: count("canceled"),
+    blocked: count("blocked"),
     total: results
       .filter(
         (row) =>
-          !(!filters.showDone && row.state === "done") &&
-          !(filters.blocked && row.state !== "blocked"),
+          !(
+            !filters.showDone &&
+            (row.state === "done" || row.state === "canceled")
+          ) && !(filters.blocked && row.state !== "blocked"),
       )
       .reduce((sum, row) => sum + row.count, 0),
   };
@@ -516,7 +592,7 @@ export async function listTodoProjects(
               OR instr(lower(body), lower(?)) > 0
           )
           AND ${everyTagSql("tags_json")}
-          AND (? = 0 OR state <> 'done')
+          AND (? = 0 OR state NOT IN ('done', 'canceled'))
           AND (? = 0 OR state = 'blocked')
         GROUP BY project
         ORDER BY project`,
@@ -810,6 +886,8 @@ function todoState(value: string): TodoState {
     case "claimed":
     case "done":
     case "blocked":
+    case "failed":
+    case "canceled":
       return value;
     default:
       throw new Error(`unknown todo state: ${value}`);
@@ -823,6 +901,8 @@ function todoUpdateKind(value: string): TodoUpdate["kind"] {
     case "release":
     case "complete":
     case "blocked":
+    case "failed":
+    case "canceled":
     case "comment":
       return value;
     default:

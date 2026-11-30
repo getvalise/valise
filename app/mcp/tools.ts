@@ -342,7 +342,7 @@ export async function createServer(
       title: "List ready Valise to-dos",
       annotations: toolHints("list_ready"),
       description:
-        "List pending, unblocked to-dos before starting cross-session work. Call claim_todo before working a listed ticket. Pass include_blocked to also see blocked ones with their blocked_on, such as a to-do waiting on a PR that may have merged since. A pending to-do can still hold progress in its updates; for what is going on in a project, pass activity.",
+        "List pending, unblocked to-dos before starting cross-session work. Call claim_todo before working a listed ticket. Pass include_blocked to also see blocked ones with their blocked_on, such as a to-do waiting on a PR that may have merged since, and ones waiting on a prerequisite; blocked_on names a prerequisite that failed or was canceled. A pending to-do can still hold progress in its updates; for what is going on in a project, pass activity.",
       inputSchema: listReadyInput,
       outputSchema: listReadyOutput,
     },
@@ -485,7 +485,7 @@ export async function createServer(
       title: "Claim a Valise to-do",
       annotations: toolHints("claim_todo"),
       description:
-        "Atomically claim a ready to-do before beginning it. With its id already in the conversation, claim it directly; do not search for it first. Keep the returned fencing token for update_todo and complete_todo. Claiming a manually blocked to-do reopens it: do that only once its blocked_on is resolved. Claiming a done to-do reopens it too: do that only when its work turns out unfinished or has to be redone. Structured prerequisites must all be done; claim never clears them.",
+        "Atomically claim a ready to-do before beginning it. With its id already in the conversation, claim it directly; do not search for it first. Keep the returned fencing token for update_todo and complete_todo. Claiming a manually blocked to-do reopens it: do that only once its blocked_on is resolved. Claiming a done to-do reopens it too: do that only when its work turns out unfinished or has to be redone. Claiming a failed to-do retries it, and claiming a canceled one reopens it. Structured prerequisites must all be done; claim never clears them.",
       inputSchema: claimTodoInput,
       outputSchema: todoLeaseOutput,
     },
@@ -555,7 +555,7 @@ export async function createServer(
       title: "Complete a Valise to-do",
       annotations: toolHints("complete_todo"),
       description:
-        "Close a to-do with a concise result summary. If you hold it, include the fencing token returned by claim_todo. To close one nobody holds, such as work already finished elsewhere, omit the token; do not claim it first. A to-do another agent holds is refused.",
+        "Close a to-do with a concise result summary. If you hold it, include the fencing token returned by claim_todo. To close one nobody holds, such as work already finished elsewhere, omit the token; do not claim it first. A to-do another agent holds is refused. Pass outcome failed when you tried and could not finish it, or canceled when it should not be done; a dependent of either keeps waiting.",
       inputSchema: completeTodoInput,
       outputSchema: todoLeaseOutput,
     },
@@ -566,6 +566,7 @@ export async function createServer(
         input.id,
         input.token,
         input.summary,
+        input.outcome,
       );
       if (!completed.ok) return todoFailure(input.id, completed);
       const result = textResult({

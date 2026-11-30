@@ -43,7 +43,7 @@ import {
   toggleTodoTask,
   updateTodo,
 } from "~/concepts/todos";
-import type { TodoCoordinator } from "~/do/todo-coordinator";
+import type { TodoCoordinator, TodoOutcome } from "~/do/todo-coordinator";
 
 export type TodoStoreData = {
   DB: D1Database;
@@ -91,8 +91,12 @@ export function todoStore(
       commentTodo(data, id, body, provenance, summary),
     claim: (input: TodoClaim) => claimTodo(data, input, provenance),
     update: (input: TodoUpdateRequest) => updateTodo(data, input, provenance),
-    complete: (id: string, token: number | undefined, summary: string) =>
-      completeTodo(data, id, token, summary, provenance),
+    complete: (
+      id: string,
+      token: number | undefined,
+      summary: string,
+      outcome?: TodoOutcome,
+    ) => completeTodo(data, id, token, summary, provenance, outcome),
     editTags: (id: string, edit: TodoTagEdit) =>
       editTodoTags(db, userId, id, edit),
     overrideState: (id: string, next: ConsoleTransition, note: string) =>

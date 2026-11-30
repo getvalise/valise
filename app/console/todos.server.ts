@@ -109,6 +109,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     board,
     onboarding,
     doneCount: counts.done,
+    canceledCount: counts.canceled,
     blockedCount: counts.blocked,
     window,
     todos: todos.map(enrich),

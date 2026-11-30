@@ -49,9 +49,13 @@ export function TodoListControls({
             </Link>
           </Button>
         ) : null}
-        {/* Done rows are out of the list unless asked for: what is left to do
-            is the working list. A blocked-only list holds none to show. */}
-        {!filters.view && data.doneCount > 0 && !filters.blocked ? (
+        {/* Done and canceled rows are out of the list unless asked for: what
+            is left to do is the working list. Failed rows stay in it, because
+            someone still has to retry or cancel them. A blocked-only list
+            holds none to show. */}
+        {!filters.view &&
+        data.doneCount + data.canceledCount > 0 &&
+        !filters.blocked ? (
           <Button asChild className="h-8" size="sm" variant="outline">
             <Link
               className="todo-done-toggle"
@@ -61,7 +65,7 @@ export function TodoListControls({
                 done: filters.showDone ? undefined : "show",
               })}
             >
-              {`${filters.showDone ? "Hide" : "Show"} done (${data.doneCount})`}
+              {`${filters.showDone ? "Hide" : "Show"} ${data.canceledCount ? "done and canceled" : "done"} (${data.doneCount + data.canceledCount})`}
             </Link>
           </Button>
         ) : null}

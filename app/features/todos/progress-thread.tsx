@@ -72,6 +72,8 @@ const LAST: Record<TodoUpdate["kind"], string> = {
   blocked: "Blocked",
   release: "Released",
   complete: "Completed",
+  failed: "Failed",
+  canceled: "Canceled",
 };
 
 /**
@@ -108,6 +110,8 @@ const DID: Record<TodoUpdate["kind"], string> = {
   blocked: "blocked it",
   release: "released it",
   complete: "completed it",
+  failed: "marked it failed",
+  canceled: "canceled it",
 };
 
 /**

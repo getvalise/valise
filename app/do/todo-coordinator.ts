@@ -5,6 +5,8 @@ import {
   todoCreateStatements,
 } from "~/concepts/todo-create";
 import {
+  canceledPrerequisite,
+  endedPrerequisite,
   MAX_TODO_DEPENDENCIES,
   TODO_GRAPH_FENCE_SQL,
   TODO_GRAPH_LIMIT,
@@ -14,7 +16,27 @@ import { updateSummary } from "~/concepts/update-summary";
 import { uuid7 } from "~/lib/uuid7";
 import { TodoGraphGate } from "./todo-graph-gate";
 
-type TodoState = "pending" | "claimed" | "done" | "blocked";
+type TodoState =
+  | "pending"
+  | "claimed"
+  | "done"
+  | "blocked"
+  | "failed"
+  | "canceled";
+
+/**
+ * How a to-do ends. Only `done` satisfies a prerequisite; `failed` is work
+ * tried and not finished, `canceled` is work nobody should do. Both keep
+ * their dependents waiting until a person re-points or drops the dependency,
+ * and a claim or the console's reopen puts either back to pending (ADR-0018,
+ * amendment of 2026-11-29).
+ */
+export type TodoOutcome = "done" | "failed" | "canceled";
+
+/** What the console may set: reopen, block, complete, or cancel. */
+export type TodoOverride = "pending" | "blocked" | TodoOutcome;
+
+const CLOSED: readonly TodoState[] = ["done", "failed", "canceled"];
 
 type CoordinatorEnv = { DB: D1Database };
 
@@ -130,13 +152,23 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
         }
         // A blocked to-do is claimable: the agent that claims it is saying its
         // blocker is resolved. A done one is too: the agent is saying the work
-        // is not finished. Without this only the console could reopen either.
+        // is not finished. A failed one is a retry, a canceled one is work
+        // someone wants done after all. Without this only the console could
+        // reopen any of them.
         const note =
           todo.state === "blocked"
             ? `resolved blocker: ${todo.blockedOn ?? "(none recorded)"}`
             : todo.state === "done"
               ? "reopened a done to-do"
-              : "";
+              : todo.state === "failed"
+                ? "retried a failed to-do"
+                : todo.state === "canceled"
+                  ? "reopened a canceled to-do"
+                  : "";
+        // Every closed state writes its state with the fence, so D1 never
+        // shows a holder on a to-do it still calls closed. Only leaving done
+        // can make a dependent unready, so only that is marked uncertain.
+        const closed = CLOSED.includes(todo.state);
 
         const token = todo.fencingToken + 1;
         const expiresAt = now + ttlSeconds;
@@ -150,7 +182,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
           );
         // The holder rides with the fence, so a fetch right after the claim
         // already knows whom to show the token to; the state still mirrors.
-        const fence = reopening
+        const fence = closed
           ? this.env.DB.prepare(
               `UPDATE todos
                 SET fencing_token = ?, state = 'claimed', lease_holder = ?,
@@ -368,6 +400,12 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
     );
   }
 
+  /**
+   * The holder ends its claim: done, failed (tried and could not), or
+   * canceled (should not be done). Ending a claimed to-do never changes a
+   * dependent's readiness, because a claimed prerequisite was never done, so
+   * every outcome shares admission.
+   */
   async complete(
     todoId: string,
     agent: string,
@@ -375,6 +413,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
     summary: string,
     sessionName: string | null = null,
     session: string | null = null,
+    outcome: TodoOutcome = "done",
   ): Promise<TransitionResult> {
     return this.serialize(todoId, () =>
       this.graph.run(false, async () => {
@@ -389,7 +428,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
         const now = nowSeconds();
         const mirrored = await this.recordTransition(
           todoId,
-          "complete",
+          OUTCOME_KINDS[outcome],
           agent,
           token,
           summary,
@@ -400,7 +439,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
 
         this.queueMirror({
           ...todo,
-          state: "done",
+          state: outcome,
           leaseHolder: null,
           holderSession: null,
           leaseExpiresAt: null,
@@ -434,7 +473,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
   async override(
     todoId: string,
     actor: string,
-    next: "pending" | "blocked" | "done",
+    next: TodoOverride,
     note: string,
   ): Promise<TransitionResult> {
     return this.serialize(todoId, async () => {
@@ -453,30 +492,41 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
    * is to be completed one call later adds a round trip and nothing else. The
    * close is the console's override to `done` under the agent's name, so it
    * bumps the token like a re-claim, and a claim or the console reopens it.
+   *
+   * Canceling works the same way. Failing does not: failed says someone
+   * tried, so it takes the holder's token.
    */
   async close(
     todoId: string,
     agent: string,
     summary: string,
     sessionName: string | null = null,
+    outcome: TodoOutcome = "done",
   ): Promise<TransitionResult> {
     return this.serialize(todoId, async () => {
       const todo = await this.load(todoId);
       if (todo === null) return missing();
+      if (outcome === "failed")
+        return conflict(
+          todo,
+          "failed takes the holder's fencing token; claim it first, or close it as canceled",
+        );
       if (todo.state === "claimed" && !isExpired(todo, nowSeconds()))
         return conflict(
           todo,
           "already claimed; the holder completes it with its token",
         );
-      if (todo.state === "done") return conflict(todo, "todo is done");
-      return this.overrideLoaded(todo, agent, "done", summary, sessionName);
+      if (todo.state === "done")
+        return conflict(todo, "todo is done; claim it to reopen it first");
+      if (todo.state === outcome) return conflict(todo, `todo is ${outcome}`);
+      return this.overrideLoaded(todo, agent, outcome, summary, sessionName);
     });
   }
 
   private async overrideLoaded(
     todo: CoordinatorTodo,
     actor: string,
-    next: "pending" | "blocked" | "done",
+    next: TodoOverride,
     note: string,
     sessionName: string | null = null,
   ): Promise<TransitionResult> {
@@ -528,7 +578,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
             token,
             next,
             next === "blocked" ? note : null,
-            next === "done" ? now : null,
+            isClosing(next) ? now : null,
             now,
             todoId,
             this.userId,
@@ -560,14 +610,14 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
 
         this.queueMirror({
           todoId,
-          state: next === "done" ? "done" : next,
+          state: next,
           leaseHolder: null,
           holderSession: null,
           leaseExpiresAt: null,
           fencingToken: token,
           mirrorGeneration: todo.mirrorGeneration + 1,
           blockedOn: next === "blocked" ? note : null,
-          completedAt: next === "done" ? now : null,
+          completedAt: isClosing(next) ? now : null,
           lapsedHolder: null,
           lapsedSession: null,
         });
@@ -604,8 +654,13 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
           reason: "a to-do takes at most 20 dependencies",
         };
       for (const id of targets) {
-        if (!id.startsWith("todo:") || !(await this.load(id.slice(5))))
+        const target = id.startsWith("todo:")
+          ? await this.load(id.slice(5))
+          : null;
+        if (!target)
           return { ...missing(), reason: "related to-do does not exist" };
+        if (target.state === "canceled" && input.depends_on?.includes(id))
+          return { ...missing(), reason: canceledPrerequisite(id) };
       }
       // A fresh UUID has no incoming edges, hence neither graph can cycle.
       const committed = await this.commitGraphWrite(
@@ -688,8 +743,10 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
         if (endpoints.includes(todoId))
           return conflict(todo, "a to-do cannot relate to itself");
         for (const endpoint of new Set(endpoints)) {
-          if (!(await this.load(endpoint)))
-            return conflict(todo, "related to-do does not exist");
+          const target = await this.load(endpoint);
+          if (!target) return conflict(todo, "related to-do does not exist");
+          if (target.state === "canceled" && add.includes(endpoint))
+            return conflict(todo, canceledPrerequisite(`todo:${endpoint}`));
         }
         const current = await this.edges(todoId, "depends-on");
         if (current.some((edge) => edge.user_id !== this.userId))
@@ -836,6 +893,11 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
         edge.user_id === this.userId ? await this.load(edge.to_todo_id) : null;
       if (!target || this.isUncertain(edge.to_todo_id))
         return conflict(todo, "dependency readiness unavailable");
+      if (target.state === "failed" || target.state === "canceled")
+        return conflict(
+          todo,
+          endedPrerequisite(`todo:${edge.to_todo_id}`, target.state),
+        );
       if (target.state !== "done")
         return conflict(
           todo,
@@ -1344,7 +1406,7 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
 
   private async recordTransition(
     todoId: string,
-    kind: "blocked" | "complete" | "release",
+    kind: "blocked" | "complete" | "release" | "failed" | "canceled",
     author: string,
     token: number,
     body: string,
@@ -1476,12 +1538,24 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
   }
 }
 
+/** The progress log's kind for each way a to-do ends. */
+const OUTCOME_KINDS = {
+  done: "complete",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
 /** What the progress log calls a console override, in its existing vocabulary. */
 const OVERRIDE_KINDS = {
   pending: "release",
   blocked: "blocked",
-  done: "complete",
+  ...OUTCOME_KINDS,
 } as const;
+
+/** Whether `next` ends the to-do, which stamps `completed_at`. */
+function isClosing(next: TodoOverride): next is TodoOutcome {
+  return next === "done" || next === "failed" || next === "canceled";
+}
 
 function isCoordinatorName(name: string | undefined): name is string {
   return (

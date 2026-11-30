@@ -639,7 +639,9 @@ export const listReadyOutput = z.looseObject({
       ...todoStatusOutput,
       project: z.string().nullable(),
       blocked_on: z.string().optional(),
-      state: z.enum(["claimed", "pending", "blocked", "done"]).optional(),
+      state: z
+        .enum(["claimed", "pending", "blocked", "done", "failed", "canceled"])
+        .optional(),
       lease_holder: z.string().nullable().optional(),
       ...todoFreshnessOutput,
     }),
@@ -666,7 +668,14 @@ const pageFields = {
   next_cursor: z.string().nullable(),
   has_more: z.boolean(),
 };
-const queryTodoState = z.enum(["pending", "claimed", "blocked", "done"]);
+const queryTodoState = z.enum([
+  "pending",
+  "claimed",
+  "blocked",
+  "done",
+  "failed",
+  "canceled",
+]);
 export const listTodosInput = z
   .object({
     project: z.string().trim().min(1).max(200).optional(),
@@ -721,7 +730,16 @@ const briefTodo = z.looseObject({
   update_count: z.number().int().optional(),
   last_update_at: z.number().nullable().optional(),
   last_update_kind: z
-    .enum(["progress", "claim", "release", "complete", "blocked", "comment"])
+    .enum([
+      "progress",
+      "claim",
+      "release",
+      "complete",
+      "blocked",
+      "failed",
+      "canceled",
+      "comment",
+    ])
     .nullable()
     .optional(),
   last_update_author: z.string().nullable().optional(),
@@ -992,6 +1010,12 @@ export const completeTodoInput = z.object({
     .trim()
     .min(1)
     .max(16 * 1024),
+  outcome: z
+    .enum(["done", "failed", "canceled"])
+    .optional()
+    .describe(
+      "done (the default): the work is finished. failed: you tried and could not finish it; needs your token. canceled: nobody should do it, such as work superseded or no longer wanted. Only done lets dependents start.",
+    ),
   why,
 });
 

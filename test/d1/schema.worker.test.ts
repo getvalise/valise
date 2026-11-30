@@ -142,6 +142,54 @@ describe("migrations", () => {
     await integrityCheck();
   });
 
+  it("admits failed and canceled to-dos after 0081's rebuild, and still checks the rest", async () => {
+    const todo = (id: string, state: string) =>
+      db
+        .prepare(
+          `INSERT INTO todos (todo_id, title, state, source_agent, created_at, updated_at)
+           VALUES (?, 't', ?, 'a', 1, 1)`,
+        )
+        .bind(id, state)
+        .run();
+    const update = (id: string, todoId: string, kind: string) =>
+      db
+        .prepare(
+          `INSERT INTO todo_updates (update_id, todo_id, kind, author, created_at)
+           VALUES (?, ?, ?, 'a', 1)`,
+        )
+        .bind(id, todoId, kind)
+        .run();
+    await todo("tdo_schema_failed", "failed");
+    await todo("tdo_schema_canceled", "canceled");
+    await expect(todo("tdo_schema_bogus", "abandoned")).rejects.toThrow(
+      /todos_state_check/,
+    );
+    await update("tdu_schema_failed", "tdo_schema_failed", "failed");
+    await update("tdu_schema_canceled", "tdo_schema_canceled", "canceled");
+    await expect(
+      update("tdu_schema_bogus", "tdo_schema_failed", "abandoned"),
+    ).rejects.toThrow(/todo_updates_kind_check/);
+    // The rebuilt tables keep their foreign keys and indexes.
+    await expect(
+      update("tdu_schema_orphan", "tdo_schema_missing", "progress"),
+    ).rejects.toThrow(/FOREIGN KEY/);
+    const { results } = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('todos', 'todo_updates') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all<{ name: string }>();
+    expect(results.map((row) => row.name)).toEqual([
+      "todo_updates_todo",
+      "todos_project",
+      "todos_state",
+      "todos_user_state",
+    ]);
+    await db.batch([
+      db.prepare("DELETE FROM todo_updates WHERE todo_id LIKE 'tdo_schema_%'"),
+      db.prepare("DELETE FROM todos WHERE todo_id LIKE 'tdo_schema_%'"),
+    ]);
+  });
+
   it("admits a concept the retired table's CHECK refused", async () => {
     await expect(
       db

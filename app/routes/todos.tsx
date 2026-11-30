@@ -39,14 +39,16 @@ function TodoList({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
   const editing = params.get("edit") ?? undefined;
   const opened = params.get("open") ?? undefined;
   const newTodo = useNewTodo(filters, editing);
-  // The rows this page is completing: the circle posts through a fetcher, and
-  // the list it revalidates leaves done rows out unless `?done=show`.
-  const completing = useFetchers().flatMap((fetcher) =>
-    fetcher.formData?.get("intent") === "set-state" &&
-    fetcher.formData.get("state") === "done"
-      ? [String(fetcher.formData.get("id"))]
-      : [],
-  );
+  // The rows this page is completing or canceling: the circle and Cancel
+  // post through a fetcher, and the list it revalidates leaves done and
+  // canceled rows out unless `?done=show`.
+  const completing = useFetchers().flatMap((fetcher) => {
+    const state = fetcher.formData?.get("state");
+    return fetcher.formData?.get("intent") === "set-state" &&
+      (state === "done" || state === "canceled")
+      ? [{ id: String(fetcher.formData.get("id")), state } as const]
+      : [];
+  });
   const sections = useSections(
     live.rows,
     listHref("/todos", { ...filters, page: undefined }),

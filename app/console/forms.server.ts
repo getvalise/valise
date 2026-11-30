@@ -266,7 +266,7 @@ export function parseTodoComment(form: FormData): TodoCommentForm {
 
 export type TodoStateForm = {
   id: string;
-  state: "pending" | "blocked" | "done";
+  state: "pending" | "blocked" | "done" | "canceled";
   note: string;
 };
 
@@ -274,7 +274,7 @@ export function parseTodoState(form: FormData): TodoStateForm {
   const parsed = z
     .object({
       id: z.string().regex(/^todo:[^:\s]+$/),
-      state: z.enum(["pending", "blocked", "done"]),
+      state: z.enum(["pending", "blocked", "done", "canceled"]),
       note: z.string().trim().max(500),
     })
     .safeParse({

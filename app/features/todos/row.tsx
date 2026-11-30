@@ -10,7 +10,7 @@ import { withMentionTitles } from "~/concepts/todo-mentions";
 import { type ConsoleTodo, type TodoUpdate } from "~/concepts/todos";
 import { SubtaskToggle } from "./checklist";
 import { StatusLine } from "./progress-thread";
-import { BlockedLine, CompleteBox } from "./state-controls";
+import { BlockedLine, CompleteBox, EndedLine } from "./state-controls";
 import type { TodoCardView } from "./types";
 import { projectHref } from "./urls";
 
@@ -133,6 +133,17 @@ export function TodoRow({
           todo={todo}
         />
       ) : null}
+      {/* A failed or canceled row says so, with Reopen, where a blocked
+          row's line sits. */}
+      {state === "failed" || state === "canceled" ? (
+        <EndedLine
+          filters={filters}
+          form={stateForm}
+          onSubmit={sendState}
+          state={state}
+          todo={todo}
+        />
+      ) : null}
       <StatusLine
         now={now}
         omitBlocked={state === "blocked"}
@@ -182,6 +193,8 @@ const TONES = {
   claimed: "claimed",
   blocked: "blocked",
   done: "done",
+  failed: "blocked",
+  canceled: "done",
 } as const;
 
 function tone(state: string) {

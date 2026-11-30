@@ -262,6 +262,94 @@ scripting off. The prose under each section is cut to one line per type, and
 the child count and the note that unfinished children do not prevent
 completion remain.
 
+### Amendment, 2026-11-29: failed and canceled keep dependents waiting
+
+Owner decision of 2026-11-24, todo:tdo_222f00d4-0a99-4aca-b6ce-4df82243add3,
+after comparing Vercel Board (vercel/board SPEC.md, "Tasks" and "Decisions
+log"). A to-do that was tried and could not be finished, or that nobody should
+do, was closed as `done` with a note, and every dependent became ready. Two
+stored states, `failed` and `canceled`, end a to-do without satisfying a
+prerequisite. ADR-0002's amendment of the same date holds the transitions;
+ADR-0003's holds the tool surface.
+
+Readiness. Only `done` satisfies a prerequisite, unchanged: claim's live check
+and `todoDependenciesReadySql` already compare to `done`. A claim behind a
+failed or canceled prerequisite is refused with a reason naming it and what
+clears it: `prerequisite todo:<id> failed; retry it by claiming it, or remove
+the dependency`, or `... was canceled; remove the dependency or point it at the
+work that replaced it`. No state on the dependent changes and nothing cascades;
+a person or agent re-points or drops the edge with the existing relation edit.
+`list_ready(include_blocked: true)` appends the same lines to the listed row's
+`blocked_on`, after any manual reason, without writing the stored column, so
+an agent inspecting blockers sees which prerequisite will not clear by itself.
+`get_brief`'s effective-blocked sample adds stored `failed` to-dos: nobody
+picks one up until someone retries or cancels it, and no other orientation
+section would show it.
+
+`depends_on`, on creation or as `add_depends_on`, refuses a canceled target:
+canceled work will never be done, so the edge could never clear. A failed
+target is accepted, because a retry can still finish it. A canceled to-do may
+still be a parent: parents organize and do not gate.
+
+Leaving `done` for `failed` or `canceled` can make a dependent unready, so it
+takes the reopen path above: exclusive admission, refused under a live
+dependent claim, guarded by `uncertain_reopens`. Ending a claimed or pending
+to-do as failed or canceled cannot, so it shares admission. Reopening a failed
+or canceled to-do, by claim or by the console's override to pending, cannot
+make anything unready, so it shares admission and sets no uncertainty marker.
+
+Existing `done` to-dos whose notes say they were superseded stay `done`. A
+backfill would rewrite history on a guess about intent; it waits for the owner
+to ask.
+
+#### Console interaction contract
+
+User job: see which work ended without being finished, decide whether to retry
+it, drop it, or re-point what waits on it, and cancel work nobody should do.
+
+Default populated view. `/todos` keeps its order. A failed row stays in the
+default list, because it still needs a decision: a `failed` pill in the
+blocked tone on its tag line, the last status (the holder's failure summary)
+under its preview, and a line where a blocked row's blocker sits, "Failed.
+Reopen it to retry, or cancel it.", with Reopen and Cancel to-do beside it. A
+canceled row leaves the default list with the done rows; the toggle reads
+"Show done and canceled (N)" when any are canceled, otherwise "Show done (N)"
+as before. Shown, a canceled row has a `canceled` pill in the done tone and
+the line "Canceled. Nobody will pick it up." with Reopen.
+
+Primary action. On a failed row, Reopen (back to pending, into the queue). On
+a canceled row, Reopen. In an open pending, claimed or blocked to-do's pane,
+Cancel to-do sits beside Block this: one press, no confirmation, because
+Reopen undoes it in the same place (P12). The page holds a row it just
+canceled in place, read as canceled, so Reopen stays under the pointer when
+the revalidated list stops sending it (P4, P5). The completion circle on a
+failed or canceled row completes it as before. The console never sets
+`failed`: that outcome is the holder's account of its own attempt.
+
+Disclosed secondary details. The pane's state line repeats the row's line with
+the same controls. The history labels the entries "marked it failed" and
+"canceled it", and the status line reads "Failed" or "Canceled". In Related
+work, a blocked-by row whose to-do failed or was canceled shows that state's
+pill, and under the list one line per such prerequisite says the to-do waits on
+it and what clears it: retry or remove the relation for failed; remove it or
+point it at the replacement for canceled.
+
+Failure states. A cancel refused by the coordinator (a live dependent claim on
+a done prerequisite, an unknown reopen outcome) shows the refusal in the pane's
+existing alert and leaves the row as it was. With scripting off, every control
+is a plain form posting `intent=set-state`.
+
+Loading budget. No new request: the state, the pills and the relation states
+come in the list's existing loader and relation payload. `countTodos` adds a
+`canceled` count to its one grouped query.
+
+Evidence boundary. `test/mcp/todo-outcomes.worker.test.ts` covers the
+coordinator, readiness and MCP paths; `test/d1/schema.worker.test.ts` covers
+0081's CHECKs, foreign keys and indexes; `test/ui/todo-outcomes.spec.ts`
+covers the row, the pane, cancel and reopen, scripting on and off, at desktop
+and 390px. None of these is a production observation, and no private content
+was walked.
+
 ## Consequences
 
 Relations and scheduling share one per-owner coordinator without a second queue

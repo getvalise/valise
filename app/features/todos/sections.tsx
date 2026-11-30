@@ -28,10 +28,11 @@ type Placement = { blocked: boolean; order: number };
  * when a missing row is only filtered out, and on the blocked-only list,
  * which an unblocked row leaves by definition.
  *
- * Done rows are out of the list by default, so completing one also stops the
- * server sending it. `completing` names the rows this page has posted as done;
- * one that then goes missing stays where it was, read as done, so its circle
- * is still under the pointer to reopen it (P5, P12).
+ * Done and canceled rows are out of the list by default, so completing or
+ * canceling one also stops the server sending it. `completing` names the rows
+ * this page has posted as done or canceled; one that then goes missing stays
+ * where it was, read in the state it was posted to, so the control that
+ * reopens it is still under the pointer (P5, P12).
  */
 export function useSections<T extends Placeable>(
   rows: T[],
@@ -43,24 +44,24 @@ export function useSections<T extends Placeable>(
   }: {
     fresh?: T | null;
     rescue?: boolean;
-    completing?: readonly string[];
+    completing?: readonly { id: string; state: "done" | "canceled" }[];
   } = {},
 ) {
   const placed = useRef({
     key: listKey,
     seen: new Map<string, Placement>(),
     last: new Map<string, T>(),
-    completed: new Set<string>(),
+    completed: new Map<string, "done" | "canceled">(),
   });
   if (placed.current.key !== listKey)
     placed.current = {
       key: listKey,
       seen: new Map(),
       last: new Map(),
-      completed: new Set(),
+      completed: new Map(),
     };
   const { seen, last, completed } = placed.current;
-  for (const id of completing) completed.add(id);
+  for (const { id, state } of completing) completed.set(id, state);
   // A row seen for the first time takes the server's place for it, between
   // the seen rows around it: a new to-do lands ahead of an older one created
   // in the same second, and a loaded page lands behind (rowid DESC).
@@ -95,8 +96,8 @@ export function useSections<T extends Placeable>(
           if (fresh?.id === id) return [fresh];
           const copy = last.get(id);
           if (!copy) return [];
-          if (completed.has(id))
-            return [{ ...copy, state: "done", blockedOn: null }];
+          const ended = completed.get(id);
+          if (ended) return [{ ...copy, state: ended, blockedOn: null }];
           return [
             copy.state === "blocked"
               ? { ...copy, state: "pending", blockedOn: null }

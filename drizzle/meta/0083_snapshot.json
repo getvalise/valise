@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "05aac563-f6aa-44ce-810f-b4b9fd3b9843",
-  "prevId": "fa2ad4bd-9c68-4396-9958-0e982a543a8c",
+  "prevId": "c00a8550-ec5a-41f1-ad8f-573485c9ba63",
   "tables": {
     "asset_drain_state": {
       "name": "asset_drain_state",
@@ -7469,7 +7469,7 @@
       "checkConstraints": {
         "todo_updates_kind_check": {
           "name": "todo_updates_kind_check",
-          "value": "\"todo_updates\".\"kind\" IN ('progress','claim','release','complete','blocked')"
+          "value": "\"todo_updates\".\"kind\" IN ('progress','claim','release','complete','blocked','failed','canceled')"
         }
       }
     },
@@ -7664,7 +7664,7 @@
       "checkConstraints": {
         "todos_state_check": {
           "name": "todos_state_check",
-          "value": "\"todos\".\"state\" IN ('pending','claimed','done','blocked')"
+          "value": "\"todos\".\"state\" IN ('pending','claimed','done','blocked','failed','canceled')"
         }
       }
     },

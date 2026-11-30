@@ -122,6 +122,7 @@ it("paginates the filtered to-do set without gaps, duplicates or page-local coun
   expect(await countTodos(env.DB, "local", filters)).toEqual({
     total: 65,
     done: 4,
+    canceled: 0,
     blocked: 5,
   });
   const seen: string[] = [];
@@ -151,6 +152,7 @@ it("paginates the filtered to-do set without gaps, duplicates or page-local coun
   expect(await countTodos(env.DB, "local", hidden)).toEqual({
     total: 61,
     done: 4,
+    canceled: 0,
     blocked: 5,
   });
   expect(
@@ -160,6 +162,7 @@ it("paginates the filtered to-do set without gaps, duplicates or page-local coun
   expect(await countTodos(env.DB, "local", blocked)).toEqual({
     total: 5,
     done: 4,
+    canceled: 0,
     blocked: 5,
   });
   expect(

@@ -142,6 +142,17 @@ export function Blocker({
 }) {
   const { open, start, close } = useEditMode(openInUrl, closed);
   if (state === "done") return null;
+  if (state === "failed" || state === "canceled")
+    return (
+      <EndedLine
+        back={closed}
+        filters={filters}
+        form={RowForm}
+        onSubmit={onSubmit}
+        state={state}
+        todo={todo}
+      />
+    );
   if (state === "blocked")
     return (
       <BlockedLine
@@ -157,7 +168,11 @@ export function Blocker({
     // The form covers the link's box and the lines under it rather than
     // pushing the body down (P6), as Add sub-task's field does.
     <div className={`todo-state-slot${open ? " editing" : ""}`}>
-      <p aria-hidden={open || undefined} className="todo-state" inert={open}>
+      <div
+        aria-hidden={open || undefined}
+        className="todo-state todo-state-actions"
+        inert={open}
+      >
         <Link
           className="ghost-link"
           onClick={start}
@@ -166,7 +181,20 @@ export function Blocker({
         >
           Block this
         </Link>
-      </p>
+        {/* Canceling is one press and Reopen undoes it, so it asks for
+            nothing (P5). A reason goes in a comment. */}
+        <StateButton
+          back={closed}
+          className="ghost-link"
+          filters={filters}
+          form={RowForm}
+          label="Cancel to-do"
+          next="canceled"
+          note="canceled from the console"
+          onSubmit={onSubmit}
+          todo={todo}
+        />
+      </div>
       {open ? (
         <BlockForm
           close={close}
@@ -229,6 +257,101 @@ function BlockForm({
       >
         Cancel
       </Link>
+    </RowForm>
+  );
+}
+
+/**
+ * What a failed or canceled to-do is, and the way back, on its row and at
+ * the top of its pane. Reopen puts it back in the queue as pending; an agent
+ * retrying a failed one claims it instead. A failed one can be canceled
+ * from here too. Its dependents keep waiting either way, and their own
+ * relation lists say on what (ADR-0018, amendment of 2026-11-29; P8, P10).
+ */
+export function EndedLine({
+  todo,
+  state,
+  filters,
+  back,
+  form,
+  onSubmit,
+}: {
+  todo: ConsoleTodo;
+  state: "failed" | "canceled";
+  filters: ListFilters;
+  back?: string;
+  form: RowForm;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const shared = { back, filters, form, onSubmit, todo };
+  return (
+    <div className="row todo-state todo-ended">
+      <span className="muted todo-ended-on">
+        {state === "failed"
+          ? "Failed. Reopen it to retry, or cancel it."
+          : "Canceled. Nobody will pick it up."}
+      </span>
+      <StateButton
+        {...shared}
+        className="ghost small"
+        label="Reopen"
+        next="pending"
+        note={`reopened a ${state} to-do from the console`}
+      />
+      {state === "failed" ? (
+        <StateButton
+          {...shared}
+          className="ghost small"
+          label="Cancel to-do"
+          next="canceled"
+          note="canceled from the console"
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** One state change as its own form, so it posts with scripting off (P11). */
+function StateButton({
+  todo,
+  filters,
+  back,
+  form: RowForm,
+  onSubmit,
+  next,
+  note,
+  label,
+  className,
+}: {
+  todo: ConsoleTodo;
+  filters: ListFilters;
+  back?: string;
+  form: RowForm;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  next: "pending" | "canceled";
+  note: string;
+  label: string;
+  className: string;
+}) {
+  return (
+    <RowForm
+      action={back ?? listHref("/todos", filters)}
+      method="post"
+      onSubmit={onSubmit}
+      preventScrollReset
+    >
+      <ViaFetcher />
+      <input name="intent" type="hidden" value="set-state" />
+      <input name="id" type="hidden" value={todo.id} />
+      <input name="state" type="hidden" value={next} />
+      <input name="note" type="hidden" value={note} />
+      <button
+        aria-label={`${label}: ${todo.title}`}
+        className={className}
+        type="submit"
+      >
+        {label}
+      </button>
     </RowForm>
   );
 }
