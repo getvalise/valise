@@ -945,3 +945,48 @@ left 16 questions unanswered and wrote no lesson line.
   have stopped the deploy for a person (ADR-0008) over data the code
   rebuilds. A rollup a person accepted from Review (`source_agent` the
   console) stays published.
+
+## Amendment, 2026-11-30: subjects are the ontology, offered where the work happens
+
+The owner set the direction on 2026-11-30
+(`todo:tdo_70c159b6-f0b8-4736-927f-5b3baca14ce3`): subjects, people and
+topics, are how a person or agent moves from one topic to the next or dives
+deep into one. Production that day held 421 live memories and 35 subjects,
+and 10 memories belonged to any subject. Two causes:
+
+- The brief listed, for a session with a project, only subjects that
+  already had a member in that project, so an empty subject was never
+  offered and `save_memory`, which forbids guessing an id, could not attach
+  to it. Of the 35, only motherduck-docs ever had members.
+- A capture from Slack threads created 25 people and topics without saving
+  the threads' memories, so they had nothing to hold.
+
+What changes:
+
+- `get_brief` no longer lists subjects. A session's subject is not known
+  before it asks, and a list of names nobody asked for costs every session.
+- `search` names, after the subjects its query names, the live subjects its
+  memory hits are confirmed members of, most hits first, with
+  `in_results`. At most five. The query is the moment the subject is known.
+- `save_memory` returns, as a text line beside its frozen receipt, up to
+  three subjects the new memory may support: those its similar memories are
+  confirmed members of, then those named like one of its tags. Nothing is
+  written; the agent attaches it with `edit_subject` while it still knows
+  what the memory is about. A server-written membership was rejected: the
+  2026-10-27 rule that review must not silently infer membership holds for
+  the save path too.
+- `save_subject` takes `members`, checked before the subject is created, so
+  a capture creates a subject together with its first memories. Created
+  empty, its result says so.
+- The `capture-this` skill gains a Subjects section saying the same. Guidance
+  for a workflow that spans calls lives in the one skill for that workflow,
+  and a rule for one call in that call's description or result; Valise adds
+  no skill per feature.
+
+Next, each its own to-do: a fetched subject as a deep-dive page (summary,
+members, saved sources carrying the subject's tags, related subjects), in
+`todo:tdo_504ea07c-7292-44d5-b850-d583cc4f7761`; and upkeep that proposes
+memberships, merges, splits and new subjects for the owner to confirm, in
+`todo:tdo_a4866efa-802d-46bf-b119-a248b757f98c`. The nightly review that
+once held such proposals was retired on 2026-11-29, so upkeep is new work,
+bounded and rule-based first.

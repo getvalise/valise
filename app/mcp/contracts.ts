@@ -140,10 +140,13 @@ const subjectRef = z.looseObject({
   name: z.string(),
   kind: z.string(),
   members: z.number(),
+  // How many of this search's results are members; absent when the query
+  // named the subject instead (ADR-0012, 2026-11-30).
+  in_results: z.number().optional(),
 });
 
 export const searchOutput = z.looseObject({
-  // Memory searches only, when the query names a live subject (ADR-0003).
+  // The subjects the query names or its memory hits belong to (ADR-0012).
   subjects: z.array(subjectRef).optional(),
   results: z.array(
     z.looseObject({
@@ -291,7 +294,7 @@ export const saveMemoryInput = z.object({
     .max(10)
     .optional()
     .describe(
-      "Subjects this memory supports, as subject ids from search, get_brief or list_subjects: the person, topic, area or profile it is about. Never guess an id; when no subject fits, omit it.",
+      "Subjects this memory supports, as subject ids from search or list_subjects: the person, topic, area or profile it is about. Never guess an id; when no subject fits, omit it.",
     ),
   why,
 });
@@ -403,6 +406,14 @@ export const saveSubjectInput = z.object({
       "person for someone, topic for a subject of study, area for an ongoing responsibility, profile for the user themself.",
     ),
   description: subjectDescription.optional(),
+  members: z
+    .array(memoryId)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      "Memories that support this subject, added as it is created. A capture saves its memories first and names them here.",
+    ),
 });
 export const saveSubjectOutput = z.looseObject({
   id: z.string(),
@@ -883,7 +894,8 @@ export const getBriefOutput = z.looseObject({
   claimed: briefTodoSection,
   blocked: briefTodoSection,
   completed: briefTodoSection,
-  // Optional so a brief still matches the schema clients cached before it.
+  // No longer sent (ADR-0012, 2026-11-30): a session's subject is not known
+  // before it asks. Kept so a cached client schema still matches.
   subjects: z
     .looseObject({
       limit: z.number(),

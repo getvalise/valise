@@ -1,6 +1,5 @@
 import type { Provenance } from "~/concepts/memories";
 import {
-  briefSubjects,
   changeSubjectMember,
   createSubject,
   createSubjectSummary,
@@ -15,6 +14,8 @@ import {
   matchSubjects,
   setSubjectDeleted,
   setSubjectSummary,
+  subjectsOfMemories,
+  suggestSubjectsForMemory,
 } from "~/concepts/memory-subjects";
 
 /** The arguments a concept takes after its database and owner. */
@@ -44,8 +45,12 @@ export function subjectStore(
     matching: (query: string) => matchSubjects(db, userId, query),
     /** Tag matches and unconfirmed members, for a person or agent to confirm or dismiss. */
     suggestions: (id: string) => listSubjectSuggestions(db, userId, id),
-    /** The brief's bounded subjects section. */
-    brief: (project: string | null) => briefSubjects(db, userId, project),
+    /** Live subjects these memory hits belong to (ADR-0012, 2026-11-30). */
+    ofHits: (memoryIds: readonly string[]) =>
+      subjectsOfMemories(db, userId, memoryIds),
+    /** Subjects a just-saved memory may support (ADR-0012, 2026-11-30). */
+    forNewMemory: (memory: Parameters<typeof suggestSubjectsForMemory>[2]) =>
+      suggestSubjectsForMemory(db, userId, memory),
     get: (id: string, options?: { includeDeleted?: boolean }) =>
       getSubject(db, userId, id, options),
     findByName: (name: string) => findSubjectByName(db, userId, name),

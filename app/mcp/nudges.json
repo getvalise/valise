@@ -1,5 +1,7 @@
 {
   "claim_todo": "As you work, post each finding, attempt, or change of plan with update_todo and this token, before you move on. Those posts and the comments are the to-do's history: the next agent and the person in the console read it to see where the work stands.",
   "complete_todo": "If this to-do produced a decision, insight, or dead end another session would pay to rediscover, save it with save_memory following the capture-this skill. Otherwise carry on.",
-  "save_memory": "The memories in similar were saved earlier and may hold the same claim. If this memory corrects or replaces one, call edit_memory with this id and relates: [{id: the older id, kind: supersedes}]; the older one leaves search at once and a person can undo it in the console. Use related for overlap without replacement. If this is a new claim, carry on."
+  "save_memory": "The memories in similar were saved earlier and may hold the same claim. If this memory corrects or replaces one, call edit_memory with this id and relates: [{id: the older id, kind: supersedes}]; the older one leaves search at once and a person can undo it in the console. Use related for overlap without replacement. If this is a new claim, carry on.",
+  "save_memory_subjects": "This memory may support a subject below. If it is about one, attach it so the subject's page and later searches lead to it. If none fits, carry on.",
+  "save_subject": "This subject has no memories yet. Attach the memories it is about now, with edit_subject add_members or save_memory subjects: a subject without memories leads nowhere."
 }
