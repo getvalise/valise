@@ -21,10 +21,19 @@
           <button id="settings" type="button" class="ghost capture-icon" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button>
         </div>
       </header>
-      <section id="sign-in" aria-labelledby="sign-in-title" hidden>
+      <section id="sign-in" class="capture-sign-in" aria-labelledby="sign-in-title" hidden>
         <h2 id="sign-in-title">Connect to Valise</h2>
-        <p>Sign in once to save articles, pages and highlights to your Library. Valise at <strong id="sign-in-host">app.valise.run</strong> asks you to approve the extension.</p>
+        <p id="sign-in-intro">Sign in once to save articles, pages and highlights to your Library. Valise at <strong id="sign-in-host">app.valise.run</strong> asks you to approve the extension.</p>
+        <section id="disclosure" class="capture-disclosure" aria-labelledby="disclosure-title" hidden>
+          <h3 id="disclosure-title">What this extension sends</h3>
+          <ul>
+            <li>When you open it on a page: that page's address and title, to show whether you saved it already.</li>
+            <li>When you choose a save: the article's text, the whole page with its styles and images, or the text you selected, with the project, tags and note you add.</li>
+          </ul>
+          <p>It sends them only to your Valise at <strong id="disclosure-host">app.valise.run</strong>, reads only the tab you open it on, and sends nothing anywhere else. If you do not agree, close this popup: nothing is sent.</p>
+        </section>
         <button id="connect" type="button">Connect to Valise</button>
+        <button id="agree" type="button" hidden>Agree and continue</button>
       </section>
       <section id="capture" class="capture-view" aria-labelledby="page-title" aria-busy="true" hidden>
         <header id="page" class="capture-page">

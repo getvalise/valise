@@ -1256,10 +1256,31 @@
     white-space: nowrap;
   }
 
-  .capture-reconnect {
+  .capture-reconnect,
+  .capture-sign-in {
     display: grid;
     gap: calc(var(--space-unit) * 3);
     justify-items: start;
+  }
+
+  /* Chrome Web Store prominent disclosure: what a save sends, read before
+     the button that agrees to it. */
+  .capture-disclosure {
+    display: grid;
+    gap: calc(var(--space-unit) * 2);
+  }
+
+  .capture-disclosure h3 {
+    margin: 0;
+    font-size: inherit;
+  }
+
+  .capture-disclosure ul {
+    display: grid;
+    gap: var(--space-unit);
+    margin: 0;
+    padding-left: 1.25rem;
+    list-style: disc;
   }
 
   /* The list opens over what follows, as the console's Combobox does. */

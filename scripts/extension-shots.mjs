@@ -121,6 +121,11 @@ try {
     .getByRole("button", { name: "Save token", exact: true })
     .click();
   await settings.locator("#status").getByText("Token saved.").waitFor();
+  // Agree to the popup's disclosure as a person would once, so every shot is
+  // of the capture view.
+  await settings.evaluate(() =>
+    chrome.storage.local.set({ valiseDisclosure: { version: 1 } }),
+  );
 
   // A fresh URL each run, so the first popup always shows a page not saved.
   const story = `/stories/wrenmouth-${Date.now()}`;

@@ -36,6 +36,30 @@ export async function readConnection(browser) {
   return (await browser.storage.local.get(KEY))[KEY] ?? null;
 }
 
+// The prominent disclosure the popup shows before it sends anything. A
+// change to what the extension sends raises the version, so everyone agrees
+// to the new text once.
+export const DISCLOSURE_VERSION = 1;
+const DISCLOSURE_KEY = "valiseDisclosure";
+
+/** Whether the user agreed to the current disclosure in the popup. */
+export async function hasAgreed(browser) {
+  const stored = (await browser.storage.local.get(DISCLOSURE_KEY))[
+    DISCLOSURE_KEY
+  ];
+  return stored?.version === DISCLOSURE_VERSION;
+}
+
+/** Remember the agreement; Disconnect leaves it in place. */
+export async function agree(browser) {
+  await browser.storage.local.set({
+    [DISCLOSURE_KEY]: {
+      version: DISCLOSURE_VERSION,
+      agreedAt: new Date().toISOString(),
+    },
+  });
+}
+
 /** Whether a stored connection still carries a credential. */
 export function hasCredential(connection) {
   return Boolean(connection?.oauth || connection?.token);
