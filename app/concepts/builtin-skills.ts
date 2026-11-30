@@ -3,6 +3,7 @@ import { sha256Hex } from "~/r2/bundles";
 import { capBody, docKey } from "~/search/project";
 import { projectionStatement } from "~/search/write";
 import captureThis from "../../skills/capture-this/SKILL.md?raw";
+import runnableHooks from "../../skills/runnable-hooks/SKILL.md?raw";
 
 /**
  * The skills Valise ships, with the repo as their upstream. The Worker bundle
@@ -26,6 +27,13 @@ export const BUILTIN_SKILLS: BuiltinSkill[] = [
     body: captureThis,
     project: "valise",
     tags: ["meta", "memories"],
+  },
+  {
+    // Read before propose_hook (ADR-0023).
+    name: "runnable-hooks",
+    body: runnableHooks,
+    project: "valise",
+    tags: ["meta", "hooks"],
   },
 ];
 
