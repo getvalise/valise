@@ -3,7 +3,8 @@
 Date: 2026-11-05
 Status: accepted
 Amended: 2026-11-29 by ADR-0024, `telemetry:write` and the session-id join;
-2026-11-29, turns read from the R2 log.
+2026-11-29, turns read from the R2 log; 2026-11-30, logs backed up beside
+the snapshot.
 
 ## Context
 
@@ -338,6 +339,34 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   for the owner's decision on how logs are backed up; that decision is the
   open question below.
 
+- 2026-11-30, logs are backed up beside the snapshot. Owner decision of
+  2026-11-30, the second of the three options the 2026-11-29 amendment left
+  open: a separate R2-to-R2 copy of `transcripts/`, outside the daily
+  snapshot. The minute job `transcript_log_backup`
+  (`backupTranscriptLogs` in `app/concepts/transcripts.ts`) copies a
+  session's log from `BUNDLES` to the same key in `BACKUPS`. `transcripts`
+  gains `log_backed_up_at`, the `updated_at` the last copy saw, and a partial
+  index on the sessions whose `updated_at` is past it (migration 0083), so
+  the job reads only what it owes. A session never copied goes on the next
+  tick. A changed one goes once it has been quiet an hour, or once its last
+  copy is a day old if it never pauses. A tick copies 50 logs or 32 MiB.
+  A log missing from `BUNDLES` is counted and not retried until the session
+  changes. `transcripts/` in `BACKUPS` has no Bucket Lock rule: a copy is
+  overwritten by the next, so it holds the latest log, not a history.
+  Restore: `scripts/backup.mjs pull` and `capture` fetch the log of every
+  session the snapshot's `transcripts` rows name, eight at a time, into
+  `transcripts/` beside the snapshot, and list them in `transcripts.json`
+  with any R2 lacked. `restore` puts them into the new bundles bucket before
+  the SQL import, and rebuilds the transcript search entries from them. The
+  copy and the snapshot are taken at different times. A log ahead of its
+  restored row is sliced to the row's `turn_count`. A log behind it, or
+  missing, fails the chain check, and the writer resends that session from
+  0. Claude Code keeps sessions on the machine for 30 days.
+  Every reader now takes turns from the log alone. `transcript_turns` is no
+  longer written or read, and `transcript_move` is gone, its backlog empty.
+  Dropping the table is the second step, the owner's
+  `npm run db:migrate:prod`.
+
 ## Console interaction contract
 
 The job is to find a conversation captured on this account, check whether its
@@ -365,15 +394,3 @@ At 320px the pane becomes a bottom sheet, and links still work without scripts
   calls open, and shows tags and subjects read off the to-dos, memories and
   subjects the turns name. Nothing new is stored; the links are inferred at
   read time.
-
-## Open questions
-
-- How transcript logs are backed up, so `transcript_turns` can be dropped.
-  Forced by D1's 10 GB cap: transcripts grow it by about 0.17 GB a month
-  for the owner alone. Open because every option changes ADR-0019:
-  - copy every changed log in the daily run, tolerating a log that changed
-    during the run (about 7,000 logs, 682 MB);
-  - a separate R2-to-R2 copy of the `transcripts/` prefix outside the
-    snapshot;
-  - or treat a log as re-sendable from the writer's machine, which keeps
-    Claude Code sessions for 30 days only.

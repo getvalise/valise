@@ -54,10 +54,13 @@ export const PROJECTED_CONCEPTS: SearchConcept[] = [
 
 /**
  * `BUNDLES` holds the transcript logs (ADR-0022, amendment of 2026-11-29);
- * without it a session whose turns are in R2 cannot be projected, and is
- * counted unpublished.
+ * without it no session can be projected, and each is counted unpublished.
+ * Recovery passes a reader over the logs copied beside the snapshot.
  */
-export type ReindexEnv = { DB: D1Database; BUNDLES?: R2Bucket };
+export type ReindexEnv = {
+  DB: D1Database;
+  BUNDLES?: Pick<R2Bucket, "get">;
+};
 
 export type ReindexReport = {
   concepts: SearchConcept[];
@@ -179,7 +182,7 @@ async function readTranscripts(env: ReindexEnv) {
   ).all<Transcript>();
   const rows: (ProjectionRow | null)[] = [];
   for (const transcript of results) {
-    if (transcript.logVersion !== null && !env.BUNDLES) {
+    if (!env.BUNDLES) {
       rows.push(null);
       continue;
     }
@@ -187,7 +190,7 @@ async function readTranscripts(env: ReindexEnv) {
       projectTranscript(
         transcript,
         await readTranscriptTurns(
-          { DB: env.DB, BUNDLES: env.BUNDLES as R2Bucket },
+          { DB: env.DB, BUNDLES: env.BUNDLES },
           transcript,
         ),
       ),

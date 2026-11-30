@@ -25,6 +25,7 @@ import {
   originals,
   recoverySql,
   TABLES,
+  transcriptLogKeys,
 } from "./recovery.mjs";
 
 export { installation };
@@ -48,14 +49,23 @@ export async function wrangler(args) {
   } catch (error) {
     // Wrangler errors may include SQL data or signed export URLs. Keep them
     // out of cron mail/status files; reproduce interactively for diagnostics.
-    throw new Error(
-      `Wrangler ${args.slice(0, 2).join(" ")} failed (${error.signal ?? error.code ?? "unknown exit"})`,
+    // Only whether R2 lacked the key is kept, as a flag.
+    throw Object.assign(
+      new Error(
+        `Wrangler ${args.slice(0, 2).join(" ")} failed (${error.signal ?? error.code ?? "unknown exit"})`,
+      ),
+      {
+        missing: MISSING_KEY.test(`${error.stderr ?? ""}${error.stdout ?? ""}`),
+      },
     );
   }
 }
 
 /** Attempts per R2 object get or put, before the error stands. */
 export const R2_ATTEMPTS = 4;
+
+/** What Wrangler prints when R2 holds no object at the key. */
+export const MISSING_KEY = /The specified key does not exist/;
 
 /** Waits 0.5 s, 1 s, then 2 s between R2 attempts. */
 const backoff = (attempt) =>
@@ -73,6 +83,7 @@ async function r2(run, args, wait) {
     try {
       return await run(["r2", "object", ...args]);
     } catch (error) {
+      if (error.missing) throw error;
       if (attempt >= R2_ATTEMPTS)
         throw new Error(`${error.message} after ${attempt} attempts`, {
           cause: error,
@@ -80,6 +91,74 @@ async function r2(run, args, wait) {
       await wait(attempt);
     }
   }
+}
+
+/** Session logs copied at once; each is one Wrangler process. */
+export const LOG_COPIES = 8;
+
+/** Runs `work` over `items`, `LOG_COPIES` at a time. */
+async function pooled(items, work) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await work(items[next++]);
+  };
+  await Promise.all(Array.from({ length: LOG_COPIES }, worker));
+}
+
+/**
+ * Copies each session log `keys` names from `bucket` to
+ * `dir/transcripts/<sha256 of key>.jsonl` and lists them in
+ * `transcripts.json`. Logs sit beside the snapshot, not in it (ADR-0022,
+ * amendment of 2026-11-30): one R2 does not hold is listed as missing, and
+ * after a restore that session asks its writer to send it again.
+ */
+async function copyLogs({ run, wait, bucket, base, keys, dir }) {
+  await mkdir(join(dir, "transcripts"), { recursive: true, mode: 0o700 });
+  const logs = [];
+  const missing = [];
+  await pooled(keys, async (key) => {
+    const file = `transcripts/${digest(key)}.jsonl`;
+    try {
+      await r2(
+        run,
+        ["get", `${bucket}/${key}`, ...base, "--file", join(dir, file)],
+        wait,
+      );
+    } catch (error) {
+      if (!error.missing) throw error;
+      await rm(join(dir, file), { force: true });
+      missing.push(key);
+      return;
+    }
+    const bytes = await regularFile(join(dir, file));
+    logs.push({ key, file, size: bytes.length, sha256: digest(bytes) });
+  });
+  logs.sort((a, b) => a.key.localeCompare(b.key));
+  missing.sort();
+  await jsonFile(join(dir, "transcripts.json"), { logs, missing });
+  return { logs, missing };
+}
+
+/** The session logs `copyLogs` wrote into `dir`, checked against their list. */
+async function readLogs(dir) {
+  const list = await readFile(join(dir, "transcripts.json"), "utf8").catch(
+    (error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    },
+  );
+  if (list === null) return { logs: [], missing: [], read: async () => null };
+  const { logs, missing } = JSON.parse(list);
+  const byKey = new Map();
+  for (const log of logs) {
+    if (!/^transcripts\/[a-f0-9]{64}\.jsonl$/.test(log.file))
+      throw new Error("Invalid transcript log path");
+    const bytes = await regularFile(join(dir, log.file));
+    if (bytes.length !== log.size || digest(bytes) !== log.sha256)
+      throw new Error("Transcript log checksum mismatch");
+    byKey.set(log.key, bytes.toString("utf8"));
+  }
+  return { logs, missing, read: async (key) => byKey.get(key) ?? null };
 }
 
 async function jsonFile(path, value) {
@@ -227,8 +306,10 @@ export async function capture({
     const sql = await readFile(join(partial, "database.sql"), "utf8");
     const db = openDump(sql);
     let files;
+    let logKeys;
     try {
       files = originals(db);
+      logKeys = transcriptLogKeys(db);
       // Exercise the restore transformations and relational/projection rebuild
       // before advertising this snapshot as recoverable.
       await recoverySql(db, schema);
@@ -251,6 +332,14 @@ export async function capture({
       if (bytes.length !== file.size || digest(bytes) !== file.sha256)
         throw new Error("Downloaded original does not match D1 snapshot");
     }
+    await copyLogs({
+      run,
+      wait,
+      bucket: source.identity.bucket,
+      base,
+      keys: logKeys,
+      dir: partial,
+    });
     await writeFile(join(partial, "wrangler-source.jsonc"), source.raw, {
       mode: 0o600,
     });
@@ -405,12 +494,13 @@ export async function restore({
     throw new Error(
       "Use the snapshot's exact migration revision; restore first, upgrade afterwards",
     );
+  const logs = await readLogs(dir);
   const source = openDump(
     (await readFile(join(dir, "database.sql"))).toString(),
   );
   let sql;
   try {
-    sql = await recoverySql(source, schema);
+    sql = await recoverySql(source, schema, logs.read);
   } finally {
     source.close();
   }
@@ -472,6 +562,21 @@ export async function restore({
         await rm(readback, { force: true });
       }
     }
+    await pooled(logs.logs, (log) =>
+      r2(
+        run,
+        [
+          "put",
+          `${destination.identity.bucket}/${log.key}`,
+          ...base,
+          "--file",
+          join(dir, log.file),
+          "--content-type",
+          "application/x-ndjson",
+        ],
+        wait,
+      ),
+    );
     await run(["d1", "execute", "DB", ...base, "--file", file]);
     const checks = JSON.parse(
       await run([
@@ -489,6 +594,8 @@ export async function restore({
     return {
       restored: manifest.tables.length,
       originals: manifest.originals.length,
+      transcriptLogs: logs.logs.length,
+      transcriptLogsMissing: logs.missing.length,
       search: "rebuilt",
       credentials:
         "sessions, tokens, OAuth grants and live leases not restored",
@@ -555,6 +662,23 @@ export async function pull({
         throw new Error("Invalid original checksum in manifest");
       await get(`originals/${original.sha256}`, join(partial, original.file));
     }
+    const dump = openDump(
+      await readFile(join(partial, "database.sql"), "utf8"),
+    );
+    let logKeys;
+    try {
+      logKeys = transcriptLogKeys(dump);
+    } finally {
+      dump.close();
+    }
+    const copied = await copyLogs({
+      run,
+      wait,
+      bucket,
+      base: ["--config", config, target],
+      keys: logKeys,
+      dir: partial,
+    });
     await verifySnapshot(partial);
     const schema = await migrations();
     let rehearsed = false;
@@ -566,7 +690,7 @@ export async function pull({
         await readFile(join(partial, "database.sql"), "utf8"),
       );
       try {
-        await recoverySql(db, schema);
+        await recoverySql(db, schema, (await readLogs(partial)).read);
       } finally {
         db.close();
       }
@@ -577,6 +701,8 @@ export async function pull({
       snapshot,
       dir,
       originals: manifest.originals.length,
+      transcriptLogs: copied.logs.length,
+      transcriptLogsMissing: copied.missing.length,
       codeRevision: manifest.codeRevision,
       rehearsed,
       ...(rehearsed

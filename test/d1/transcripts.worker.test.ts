@@ -2,9 +2,10 @@ import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   appendTranscript,
+  backupTranscriptLogs,
+  LOG_BACKUP_QUIET_SECONDS,
   MAX_TURN_BYTES,
   mirrorKey,
-  moveTranscriptsToR2,
   readTranscript,
   readTranscriptTurns,
   TranscriptRefused,
@@ -61,9 +62,11 @@ afterEach(async () => {
     "transcripts",
   ])
     await env.DB.prepare(`DELETE FROM ${table}`).run();
-  const listed = await env.BUNDLES.list();
-  if (listed.objects.length)
-    await env.BUNDLES.delete(listed.objects.map((object) => object.key));
+  for (const bucket of [env.BUNDLES, env.BACKUPS]) {
+    const listed = await bucket.list();
+    if (listed.objects.length)
+      await bucket.delete(listed.objects.map((object) => object.key));
+  }
 });
 
 async function hits(query: string) {
@@ -365,8 +368,8 @@ describe("turns in R2", () => {
     );
     if (!result.ok) throw new Error("refused");
     const id = result.transcript.transcriptId;
-    // Still written beside the log until logs are backed up on their own.
-    expect(await turnRows(id)).toBe(5);
+    // The log is the only copy of the turns; D1 holds none.
+    expect(await turnRows(id)).toBe(0);
     expect(await readTranscript(env.DB, "local", id)).toMatchObject({
       logVersion: 1,
       prompts: 1,
@@ -381,51 +384,7 @@ describe("turns in R2", () => {
     ).toEqual(["human", "tool_call", "tool_error", "assistant", "tool_call"]);
   });
 
-  it("moves a session still in D1 to R2, and reads it the same before and after", async () => {
-    const result = await appendTranscript(
-      data,
-      { ...session, from: 0, turns: withRefs },
-      provenance,
-    );
-    if (!result.ok) throw new Error("refused");
-    const id = result.transcript.transcriptId;
-    const turns = await readTranscriptTurns(data, result.transcript);
-    // Put it back as a session written before the move: rows in D1, no
-    // counts, no named ids, no log.
-    await env.DB.batch([
-      env.DB.prepare(
-        "UPDATE transcripts SET log_version = NULL, prompts = NULL, tool_calls = NULL, errors = NULL WHERE transcript_id = ?",
-      ).bind(id),
-      env.DB.prepare("DELETE FROM transcript_mentions"),
-    ]);
-    await env.BUNDLES.delete(mirrorKey(result.transcript));
-    const legacy = await readTranscript(env.DB, "local", id);
-    if (!legacy) throw new Error("missing");
-    expect(legacy.logVersion).toBeNull();
-    expect(await readTranscriptTurns(data, legacy)).toEqual(turns);
-
-    expect(await moveTranscriptsToR2(data)).toEqual({
-      moved: 1,
-      skipped: 0,
-      left: 0,
-    });
-    const moved = await readTranscript(env.DB, "local", id);
-    if (!moved) throw new Error("missing");
-    expect(moved).toMatchObject({ logVersion: 1, prompts: 1, errors: 1 });
-    expect(await turnRows(id)).toBe(5);
-    expect(await mentions(id)).toEqual(["memory:mem_def", "todo:tdo_abc"]);
-    expect(await readTranscriptTurns(data, moved)).toEqual(turns);
-    expect((await transcriptState(data, moved)).hashes).toEqual(
-      turns.map((turn) => turn.hash),
-    );
-    expect(await moveTranscriptsToR2(data)).toEqual({
-      moved: 0,
-      skipped: 0,
-      left: 0,
-    });
-  });
-
-  it("reads a lost log from D1 and writes it again on the next write", async () => {
+  it("asks for the whole session again when its log is lost", async () => {
     const result = await appendTranscript(
       data,
       { ...session, from: 0, turns: first },
@@ -433,31 +392,6 @@ describe("turns in R2", () => {
     );
     if (!result.ok) throw new Error("refused");
     await env.BUNDLES.delete(mirrorKey(result.transcript));
-    expect(
-      (await transcriptState(data, result.transcript)).hashes,
-    ).toHaveLength(4);
-    const more = await appendTranscript(
-      data,
-      { ...session, from: 4, turns: [{ kind: "human", text: "And now?" }] },
-      provenance,
-    );
-    if (!more.ok) throw new Error("refused");
-    expect(
-      (await readTranscriptTurns(data, more.transcript)).map((t) => t.text),
-    ).toContain("And now?");
-    const log = await env.BUNDLES.get(mirrorKey(more.transcript));
-    expect((await log?.text())?.split("\n")).toHaveLength(6);
-  });
-
-  it("asks for the whole session again when its log and rows are both lost", async () => {
-    const result = await appendTranscript(
-      data,
-      { ...session, from: 0, turns: first },
-      provenance,
-    );
-    if (!result.ok) throw new Error("refused");
-    await env.BUNDLES.delete(mirrorKey(result.transcript));
-    await env.DB.prepare("DELETE FROM transcript_turns").run();
     expect(await transcriptState(data, result.transcript)).toMatchObject({
       turnCount: 0,
       hashes: [],
@@ -515,7 +449,73 @@ describe("turns in R2", () => {
     ).toBe(4);
   });
 
-  it("finds sessions to move through the unmoved index, never the whole table", async () => {
+  it("copies a new log at once, a changed one once quiet or a day on, and an unchanged one never", async () => {
+    const result = await appendTranscript(
+      data,
+      { ...session, from: 0, turns: first },
+      provenance,
+    );
+    if (!result.ok) throw new Error("refused");
+    const id = result.transcript.transcriptId;
+    const key = mirrorKey(result.transcript);
+    const written = result.transcript.updatedAt;
+    const backup = { ...data, BACKUPS: env.BACKUPS };
+    const touch = (at: number) =>
+      env.DB.prepare(
+        "UPDATE transcripts SET updated_at = ? WHERE transcript_id = ?",
+      )
+        .bind(at, id)
+        .run();
+    // Never copied: copied on the first tick.
+    expect(await backupTranscriptLogs(backup, written + 60)).toEqual({
+      copied: 1,
+      missing: 0,
+      left: 0,
+    });
+    expect(await (await env.BACKUPS.get(key))?.text()).toBe(
+      await (await env.BUNDLES.get(key))?.text(),
+    );
+    // Unchanged: nothing owed.
+    expect(await backupTranscriptLogs(backup, written + 86_400 * 2)).toEqual({
+      copied: 0,
+      missing: 0,
+      left: 0,
+    });
+    // Written again: owed, but not while the session is still active.
+    await touch(written + 600);
+    expect(await backupTranscriptLogs(backup, written + 660)).toEqual({
+      copied: 0,
+      missing: 0,
+      left: 1,
+    });
+    expect(
+      await backupTranscriptLogs(
+        backup,
+        written + 600 + LOG_BACKUP_QUIET_SECONDS,
+      ),
+    ).toMatchObject({ copied: 1, left: 0 });
+    // A session written without pause is copied once its last copy is a day old.
+    await touch(written + 86_400 + 600);
+    expect(
+      await backupTranscriptLogs(backup, written + 86_400 + 660),
+    ).toMatchObject({ copied: 1 });
+    // A lost log is counted and not retried until the session changes.
+    await env.BUNDLES.delete(key);
+    await touch(written + 3 * 86_400);
+    expect(await backupTranscriptLogs(backup, written + 4 * 86_400)).toEqual({
+      copied: 0,
+      missing: 1,
+      left: 0,
+    });
+    // No backups bucket bound: nothing to do.
+    expect(await backupTranscriptLogs(data)).toEqual({
+      copied: 0,
+      missing: 0,
+      left: 0,
+    });
+  });
+
+  it("finds logs to copy through the backup index, never the whole table", async () => {
     const statements: string[] = [];
     const db = new Proxy(env.DB, {
       get(target, key) {
@@ -528,20 +528,26 @@ describe("turns in R2", () => {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    await moveTranscriptsToR2({ DB: db, BUNDLES: env.BUNDLES });
+    await backupTranscriptLogs({
+      DB: db,
+      BUNDLES: env.BUNDLES,
+      BACKUPS: env.BACKUPS,
+    });
     const reads = statements.filter((sql) =>
-      sql.includes("log_version IS NULL"),
+      sql.includes("updated_at > log_backed_up_at"),
     );
     expect(reads).toHaveLength(2);
     for (const sql of reads) {
       const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
-        .bind(...(sql.includes("LIMIT ?") ? [20] : []))
+        .bind(...(sql.includes("LIMIT ?") ? [0, 0, 50] : []))
         .all<{ detail: string }>();
       const details = results.map((row) => row.detail);
       expect(
         details.filter((d) => /\bSCAN transcripts\b(?! USING)/.test(d)),
       ).toEqual([]);
-      expect(details.some((d) => d.includes("transcripts_unmoved"))).toBe(true);
+      expect(details.some((d) => d.includes("transcripts_log_backup"))).toBe(
+        true,
+      );
     }
   });
 });

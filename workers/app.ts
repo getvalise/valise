@@ -25,7 +25,11 @@ import { isPagePath, pageHostRole, servePage } from "~/concepts/pages";
 import { checkAllUpstream } from "~/concepts/skills-upstream";
 import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import { meterJob } from "~/concepts/spend";
-import { moveTranscriptsToR2 } from "~/concepts/transcripts";
+import {
+  type AppendTranscript,
+  appendTranscript,
+  backupTranscriptLogs,
+} from "~/concepts/transcripts";
 import { consoleContext } from "~/console/context.server";
 import type { SearchConcept } from "~/db/schema";
 import { createSessionCookie, handleAuthorization } from "~/lib/auth.server";
@@ -321,14 +325,16 @@ export default {
           },
         ),
       );
-      // Until every session's turns are in R2: ADR-0022, 2026-11-29.
+      // Changed transcript logs to the backups bucket: ADR-0022, 2026-11-30.
       ctx.waitUntil(
-        job("transcript_move", moveTranscriptsToR2, MINUTE).then((report) => {
-          if (report.moved || report.skipped)
-            console.log(
-              JSON.stringify({ event: "transcript_move", ...report }),
-            );
-        }),
+        job("transcript_log_backup", backupTranscriptLogs, MINUTE).then(
+          (report) => {
+            if (report.copied || report.missing)
+              console.log(
+                JSON.stringify({ event: "transcript_log_backup", ...report }),
+              );
+          },
+        ),
       );
       ctx.waitUntil(
         job("builtin_sweep", sweepBuiltinSkills, MINUTE).then((report) => {
@@ -485,9 +491,54 @@ async function devRoute(
       );
     }
 
-    case "/__dev/transcript-move": {
+    case "/__dev/transcripts": {
+      // Sessions written through the real append path, log and all, then
+      // dated and titled as the fixture asks; the console specs seed with it.
       if (request.method !== "POST") return json({ error: "POST only" }, 405);
-      return json(await moveTranscriptsToR2(env));
+      const { user, sessions } = (await request.json()) as {
+        user: string;
+        sessions: (AppendTranscript & {
+          id?: string;
+          title?: string;
+          at?: number;
+        })[];
+      };
+      const written: string[] = [];
+      for (const { id, title, at, ...input } of sessions) {
+        // An empty row under the fixture's id: the append finds it by
+        // session and keeps the id.
+        if (id)
+          await env.DB.prepare(
+            `INSERT INTO transcripts (transcript_id, user_id, client, device,
+               session_id, source_agent, source_client, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'cli', 'cli', 0, 0)`,
+          )
+            .bind(id, user, input.client, input.device, input.sessionId)
+            .run();
+        const result = await appendTranscript(env, input, {
+          userId: user,
+          agent: "cli",
+          client: "cli",
+          session: null,
+        });
+        if (!result.ok) return json({ error: "refused", input }, 409);
+        const transcriptId = result.transcript.transcriptId;
+        await env.DB.prepare(
+          `UPDATE transcripts SET title = COALESCE(?, title),
+             created_at = COALESCE(?, created_at),
+             updated_at = COALESCE(?, updated_at)
+           WHERE transcript_id = ?`,
+        )
+          .bind(title ?? null, at ?? null, at ?? null, transcriptId)
+          .run();
+        written.push(transcriptId);
+      }
+      return json({ written });
+    }
+
+    case "/__dev/transcript-log-backup": {
+      if (request.method !== "POST") return json({ error: "POST only" }, 405);
+      return json(await backupTranscriptLogs(env));
     }
 
     case "/__dev/source-enrichment": {

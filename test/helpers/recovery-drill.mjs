@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { MISSING_KEY } from "../../scripts/backup.mjs";
 
 /** Test-only, config-relative Wrangler runner. No SQL, paths or credentials in timing output. */
 export function drillRunner(
@@ -30,6 +31,7 @@ export function drillRunner(
           env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
         });
         let stdout = "";
+        let stderr = "";
         let size = 0;
         let failure;
         let escalation;
@@ -72,6 +74,7 @@ export function drillRunner(
           size += chunk.length;
           if (size > 32 * 1024 * 1024)
             stop(new Error("Wrangler output exceeded 32MiB"));
+          else stderr = `${stderr}${chunk}`.slice(-4096);
         });
         child.once("error", () => stop(new Error(`Could not start ${label}`)));
         child.once("close", (code, exitSignal) => {
@@ -83,7 +86,12 @@ export function drillRunner(
           active = undefined;
           if (failure) reject(failure);
           else if (code !== 0)
-            reject(new Error(`${label} failed (${exitSignal ?? code})`));
+            reject(
+              Object.assign(
+                new Error(`${label} failed (${exitSignal ?? code})`),
+                { missing: MISSING_KEY.test(stderr) },
+              ),
+            );
           else resolve(stdout);
         });
       });

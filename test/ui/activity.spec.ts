@@ -1,4 +1,3 @@
-import { localSql } from "./fixtures/asset-processing";
 import { expect, goto, mcp, test } from "./fixtures/session";
 
 // J9: what changed while I was away, read from the writes themselves.
@@ -101,22 +100,36 @@ test("transcripts under Activity open a bounded, linkable conversation", async (
 }) => {
   const id = `trn_${crypto.randomUUID()}`;
   const other = `trn_${crypto.randomUUID()}`;
-  const row = (key: string, user: string, title: string) =>
-    `INSERT INTO transcripts (transcript_id,user_id,client,device,session_id,title,turn_count,chain_hash,source_agent,source_client,created_at,updated_at)
-     VALUES ('${key}','${user}','claude-code','laptop','session-${key}','${title}',401,'','cli','cli',1000,1000);`;
-  await localSql(
-    baseURL ?? "",
-    [
-      row(id, "local", "Synthetic review conversation"),
-      row(other, "other-account", "Private conversation"),
-      ...Array.from(
-        { length: 401 },
-        (_, i) =>
-          `INSERT INTO transcript_turns (transcript_id,position,kind,text,hash)
-       VALUES ('${id}',${i},'${i ? "assistant" : "human"}','Synthetic turn ${i}','hash-${i}');`,
-      ),
-    ].join("\n"),
-  );
+  const seed = (
+    user: string,
+    sessionId: string,
+    title: string,
+    turns: number,
+  ) =>
+    fetch(`${baseURL}/__dev/transcripts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        user,
+        sessions: [
+          {
+            id: sessionId === "own" ? id : other,
+            title,
+            at: 1000,
+            client: "claude-code",
+            device: "laptop",
+            sessionId: `session-${sessionId}-${id}`,
+            from: 0,
+            turns: Array.from({ length: turns }, (_, i) => ({
+              kind: i ? "assistant" : "human",
+              text: `Synthetic turn ${i}`,
+            })),
+          },
+        ],
+      }),
+    }).then((response) => expect(response.ok).toBe(true));
+  await seed("local", "own", "Synthetic review conversation", 401);
+  await seed("other-account", "other", "Private conversation", 1);
   await goto(page, "/activity");
   await page
     .getByRole("navigation", { name: "Activity sections" })

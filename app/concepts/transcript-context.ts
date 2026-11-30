@@ -17,8 +17,7 @@ import type { Transcript, TranscriptTurn } from "./transcripts";
  * from its turns: counts, the prompts as an outline, and the Valise items
  * the session named, which is where its tags and subjects come from. Lists
  * of sessions read the counts and named ids kept on the row at write time
- * (`transcripts.prompts`, `transcript_mentions`), since the turns of a moved
- * session are in R2; a session not yet moved is read from `transcript_turns`.
+ * (`transcripts.prompts`, `transcript_mentions`), since the turns are in R2.
  *
  * Nothing here is stored. A transcript carries no tags of its own; its tags
  * are the tags of the to-dos and memories its tool calls named, and its
@@ -334,23 +333,7 @@ export async function sessionSummaries(
   const out: Record<string, SessionSummary> = {};
   if (transcriptIds.length === 0) return out;
   const marks = transcriptIds.map(() => "?").join(",");
-  const [counts, mentionTurns, movedCounts, movedMentions] = await db.batch([
-    db
-      .prepare(
-        `SELECT transcript_id AS id,
-                SUM(kind = 'human' AND NOT ${HARNESS_SQL}) AS prompts, SUM(kind = 'tool_call') AS toolCalls,
-                SUM(kind IN ('tool_error', 'api_error')) AS errors
-           FROM transcript_turns WHERE transcript_id IN (${marks}) GROUP BY transcript_id`,
-      )
-      .bind(...transcriptIds),
-    db
-      .prepare(
-        `SELECT transcript_id AS id, position, substr(text, 1, 2000) AS text FROM transcript_turns
-          WHERE transcript_id IN (${marks})
-            AND (text LIKE '%todo:tdo\\_%' ESCAPE '\\' OR text LIKE '%memory:mem\\_%' ESCAPE '\\')
-          LIMIT 3000`,
-      )
-      .bind(...transcriptIds),
+  const [counts, mentions] = await db.batch([
     db
       .prepare(
         `SELECT transcript_id AS id, prompts, tool_calls AS toolCalls, errors FROM transcripts
@@ -364,10 +347,7 @@ export async function sessionSummaries(
       )
       .bind(...transcriptIds),
   ]);
-  for (const row of [
-    ...(counts.results as (SessionSummary & { id: string })[]),
-    ...(movedCounts.results as (SessionSummary & { id: string })[]),
-  ]) {
+  for (const row of counts.results as (SessionSummary & { id: string })[]) {
     out[row.id] = {
       prompts: row.prompts ?? 0,
       toolCalls: row.toolCalls ?? 0,
@@ -377,17 +357,9 @@ export async function sessionSummaries(
   }
   const bySession = new Map<string, string[]>();
   const allIds = new Set<string>();
-  const rows = mentionTurns.results as {
-    id: string;
-    position: number;
-    text: string;
-  }[];
-  const moved = movedMentions.results as { id: string; ref: string }[];
+  const named = mentions.results as { id: string; ref: string }[];
   for (const id of transcriptIds) {
-    const ids = [
-      ...itemMentions(rows.filter((row) => row.id === id)).map((m) => m.id),
-      ...moved.filter((row) => row.id === id).map((row) => row.ref),
-    ];
+    const ids = named.filter((row) => row.id === id).map((row) => row.ref);
     bySession.set(id, ids);
     for (const one of ids) allIds.add(one);
   }
@@ -512,26 +484,14 @@ async function idsNaming(
     items.push(...results.map((row) => row.id), `subject:${filter.subjectId}`);
   }
   if (items.length === 0) return [];
-  const [moved, legacy] = await db.batch<{ id: string }>([
-    db
-      .prepare(
-        `SELECT DISTINCT m.transcript_id AS id FROM transcript_mentions m
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT m.transcript_id AS id FROM transcript_mentions m
            JOIN transcripts s ON s.transcript_id = m.transcript_id AND s.user_id = ?
           WHERE m.ref IN (SELECT value FROM json_each(?))
           LIMIT 500`,
-      )
-      .bind(userId, JSON.stringify(items)),
-    // Sessions not yet moved to R2 are still matched on their turns.
-    db
-      .prepare(
-        `SELECT DISTINCT t.transcript_id AS id FROM transcript_turns t
-           JOIN transcripts s ON s.transcript_id = t.transcript_id AND s.user_id = ?
-          WHERE ${items.map(() => "instr(t.text, ?) > 0").join(" OR ")}
-          LIMIT 500`,
-      )
-      .bind(userId, ...items),
-  ]);
-  return [
-    ...new Set([...moved.results, ...legacy.results].map((row) => row.id)),
-  ].slice(0, 500);
+    )
+    .bind(userId, JSON.stringify(items))
+    .all<{ id: string }>();
+  return results.map((row) => row.id);
 }

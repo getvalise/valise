@@ -176,6 +176,18 @@ keep 7 daily and 4 weekly snapshots, 11 instead of 30.
   the new limit deletable by a bad deploy or a broad token. The revisit is a
   backlog to-do, for about 100 users.
 
+## Amendment, 2026-11-30: transcript logs are copied beside the snapshot
+
+Transcript turns live only in each session's R2 log since ADR-0022's amendment
+of 2026-11-30. A log is rewritten on every append, so it is not an original.
+Owner decision of 2026-11-30: a minute job copies each changed log to the same
+key under `transcripts/` in the backups bucket, outside the snapshot and
+without a lock rule. `pull`, `capture` and `restore` carry the logs the
+snapshot's rows name beside it, in `transcripts/` and `transcripts.json`. The
+copy is not taken at the snapshot's moment. A session whose log is behind its
+restored row, or missing, is resent by its writer. ADR-0022 holds the
+mechanism.
+
 ## Consequences
 
 Every installation deployed from `main` backs itself up daily with no host,

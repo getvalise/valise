@@ -554,6 +554,13 @@
       "when": 1795996470511,
       "tag": "0080_transcript_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "6",
+      "when": 1796016782261,
+      "tag": "0083_transcript_log_backup",
+      "breakpoints": true
     }
   ]
 }
