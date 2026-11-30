@@ -57,7 +57,6 @@ afterEach(async () => {
   for (const table of [
     "memory_subject_members",
     "memory_subjects",
-    "memory_review_pending",
     "search_docs",
     "memory_links",
     "memory_revisions",

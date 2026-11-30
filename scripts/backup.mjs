@@ -20,6 +20,7 @@ import {
   checkTables,
   digest,
   literal,
+  liveTables,
   migrations,
   openDump,
   originals,
@@ -184,7 +185,11 @@ export async function verifySnapshot(dir) {
   const manifest = JSON.parse(await regularFile(join(dir, "manifest.json")));
   if (manifest.format !== "valise-recovery" || manifest.version !== 1)
     throw new Error("Not a valise-recovery v1 snapshot");
-  if (JSON.stringify(manifest.tables) !== JSON.stringify(TABLES))
+  // A snapshot from before a table was retired lists it too (RETIRED).
+  if (
+    !Array.isArray(manifest.tables) ||
+    JSON.stringify(liveTables(manifest.tables)) !== JSON.stringify(TABLES)
+  )
     throw new Error("Unexpected recovery table policy");
   for (const name of ["database.sql", "wrangler-source.jsonc"]) {
     if (digest(await regularFile(join(dir, name))) !== manifest.checksums[name])

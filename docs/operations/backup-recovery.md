@@ -53,28 +53,12 @@ Asset drain cursors and vector acknowledgements are omitted, not the immutable
 outputs or accepted/dismissed decisions. Processing and receipt lease tokens are
 cleared and deadlines set to zero. See the exact [asset recovery table contract](asset-processing.md#recovery-table-contract).
 
-`memory_review_settings`, `memory_review_groups`, `memory_review_events`,
-`memory_review_budgets` and `memory_review_pending` are explicitly classified
-recovery tables. Pending eligibility is derived but preserved exactly as review
-progress: recovery clears only the fresh destination's trigger-generated queue
-before loading the captured one. Reviewed memories are not queued again merely
-because restoring their rows fired insertion triggers. Dismissed and no-op
-fingerprints and immutable model drafts/human events are not reset.
-
-Recovery sets both review execution flags off, clears review lock tokens/expiry
-and resets the operational next-run time. An incomplete `running` group becomes
-`failed`, keeps its evidence, attempt count, prior error and budget reservation,
-and records that no provider request was resumed. A remaining retry is eligible
-only after new explicit user authorization. Existing failed/terminal decisions
-are retained unchanged. The source snapshot and source installation are not
-mutated by these destination-only transformations.
-
-The Haiku default does not rewrite saved model preferences during recovery.
-Restored Haiku settings and legacy Workers AI/Gemini choices retain their exact
-model ids with both execution flags off. A restored interrupted Haiku attempt
-keeps its original model, attempt count and spent reservation, not a fresh
-default-model request. New settings use Haiku explicitly; old choices never
-inherit OpenRouter transmission permission from that application default.
+The nightly memory review's twelve tables were dropped by migration 0082
+(ADR-0025, amendment of 2026-11-30). `scripts/recovery-policy.mjs` lists them
+as `RETIRED`: a snapshot taken before 0082 still holds their rows, verifies,
+and restores everything else, and a restore never recreates them. Their rows
+outlive the kept snapshots (7 daily and 4 weekly, about five weeks) only in the owner's export from
+`scripts/export-retired-review.mjs`.
 
 Migration 0037 adds `todo_relations` and `todo_relation_fences`; both are explicit
 authoritative entries in `scripts/recovery.mjs`. Relations are not reconstructed

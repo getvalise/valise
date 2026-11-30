@@ -297,14 +297,6 @@ describe("typed memory links", () => {
     await editMemory(env, raw(b.id), {}, model, [
       { id: a.id, kind: "supersedes" },
     ]);
-    // The outer link UPSERT must not override a trigger's queue conflict
-    // policy. Both already-pending endpoints must refresh without duplicates.
-    await db
-      .prepare(
-        "UPDATE memory_review_pending SET enqueued_at = 1 WHERE memory_id IN (?, ?)",
-      )
-      .bind(raw(a.id), raw(b.id))
-      .run();
     await assertPersonMemoryLink(
       env,
       raw(b.id),
@@ -314,14 +306,6 @@ describe("typed memory links", () => {
     const [link] = await listMemoryLinks(db, "local", raw(b.id));
     expect(link).toMatchObject({ confirmed: true, asserted_by: "model" });
     expect(await hits()).not.toContain(a.id);
-    const pending = await db
-      .prepare(
-        "SELECT memory_id, enqueued_at FROM memory_review_pending WHERE memory_id IN (?, ?)",
-      )
-      .bind(raw(a.id), raw(b.id))
-      .all<{ memory_id: string; enqueued_at: number }>();
-    expect(pending.results).toHaveLength(2);
-    expect(pending.results.every((row) => row.enqueued_at > 1)).toBe(true);
   });
 
   it("does not recreate a removed directional suggestion when its reverse exists", async () => {

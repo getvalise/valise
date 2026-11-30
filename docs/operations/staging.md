@@ -175,8 +175,9 @@ restore, not an import over the old data.
    rows and rebuilds `search_docs`. `scripts/reindex.mjs` is not needed and
    does not apply: it calls a local dev server, not a remote D1.
 4. Set the three secrets again with fresh values, deploy and smoke.
-5. Compare row counts per table against the snapshot's `database.sql`, and
-   confirm `memory_review_settings` has `enabled = 0` and `overnight = 0`.
+5. Compare row counts per table against the snapshot's `database.sql`. A
+   snapshot from before migration 0082 also lists the retired memory review
+   tables, which the restore leaves out.
 
 Each R2 object put and get in step 3 is tried up to four times, 0.5 s, 1 s
 and 2 s apart, because R2 answers an occasional 500 (code 10001). On

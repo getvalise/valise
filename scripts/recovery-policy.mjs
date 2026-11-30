@@ -14,19 +14,9 @@ export const TABLES = [
   "memory_links",
   "memory_subjects",
   "memory_subject_members",
-  "memory_review_settings",
-  "memory_review_groups",
-  "memory_review_events",
-  "memory_review_budgets",
-  "memory_review_ranking",
-  "memory_review_ranking_budgets",
-  "memory_review_cost_caps",
   // A year of estimated spend; the ledgers it was built from are trimmed sooner.
   "spend_daily",
   // Model output, but each line cost a model call; keep it rather than pay again.
-  "memory_lessons",
-  "memory_reflections",
-  "memory_principles",
   "todos",
   "todo_relations",
   "todo_relation_fences",
@@ -74,12 +64,8 @@ export const TABLES = [
   "drift_merges",
   "drift_merge_items",
   "drift_questions",
-  // Load captured eligibility last: memory/link INSERT triggers have run by then.
-  "memory_review_pending",
 ];
 export const OMITTED = [
-  // Derived from retained review snapshots by INSERT triggers during restore.
-  "memory_review_sources",
   "invites",
   "sessions",
   "password_resets",
@@ -133,11 +119,39 @@ export const OMITTED = [
   "drift_runs",
 ];
 
+/**
+ * Tables a snapshot taken before they were dropped still holds. They are
+ * never restored, but such a snapshot still verifies and restores the rest.
+ * The nightly memory review's twelve tables went in migration 0082
+ * (ADR-0025, amendment of 2026-11-30); their rows stay in those snapshots
+ * and in the owner's export (scripts/export-retired-review.mjs).
+ */
+export const RETIRED = [
+  "memory_review_settings",
+  "memory_review_pending",
+  "memory_review_groups",
+  "memory_review_sources",
+  "memory_review_events",
+  "memory_review_budgets",
+  "memory_review_ranking",
+  "memory_review_ranking_budgets",
+  "memory_review_cost_caps",
+  "memory_lessons",
+  "memory_reflections",
+  "memory_principles",
+];
+
+/** A snapshot's table list, as the current policy reads it. */
+export function liveTables(tables) {
+  return tables.filter((name) => !RETIRED.includes(name));
+}
+
 export function checkTables(names) {
   const unknown = names.filter(
     (name) =>
       !TABLES.includes(name) &&
       !OMITTED.includes(name) &&
+      !RETIRED.includes(name) &&
       ![
         "d1_migrations",
         "_cf_METADATA",
