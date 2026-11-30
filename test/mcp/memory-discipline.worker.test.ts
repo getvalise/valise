@@ -363,9 +363,10 @@ describe("forget by use", () => {
     expect(after.at(-1)?.metadata.unused_since).toBeLessThan(
       Date.now() / 1000 - 90 * DAY,
     );
-    expect(after.slice(0, -1).map((hit) => hit.metadata.unused_since)).toEqual(
-      [undefined, undefined],
-    );
+    expect(after.slice(0, -1).map((hit) => hit.metadata.unused_since)).toEqual([
+      undefined,
+      undefined,
+    ]);
     // A query only it answers still finds it first.
     expect(ids(await ranked("zebrafinch-1123"))).toEqual([
       stale.structuredContent.id,
