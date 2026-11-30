@@ -1556,7 +1556,8 @@ async function fetchMemory(
       created_at: memory.createdAt,
       updated_at: memory.updatedAt,
       last_used_at: memory.lastUsedAt,
-      // Out of search and the brief, and why; still readable here. ADR-0025.
+      // Out of search and the brief, and why, or ranked down and out of the
+      // brief as unused; still readable here. ADR-0025.
       in_search: publication.inSearch,
       ...(publication.supersededBy.length > 0 && {
         superseded_by: publication.supersededBy,

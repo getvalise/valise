@@ -1,4 +1,4 @@
-import { unpublishedMemorySql } from "~/search/memory-source";
+import { unofferedMemorySql } from "~/search/memory-source";
 import { readTodayTag } from "./board";
 import { type CoreMemory, readCores } from "./core-memory";
 import { awaitingApproval } from "./hook-runnables";
@@ -99,7 +99,7 @@ export async function loadBriefRows(
         SELECT recent.*, (
           SELECT m.memory_id FROM memories m
            WHERE m.user_id = ?1 AND m.project = recent.project AND m.deleted_at IS NULL
-             AND NOT ${unpublishedMemorySql("m", "?4")}
+             AND NOT ${unofferedMemorySql("m", "?4")}
              -- A person-requested overview: capture-this writes the facet
              -- (ADR-0009). A plain 'rollup' topic tag, or the retired nightly
              -- review's rollups, never become a project's overview.
@@ -119,7 +119,7 @@ export async function loadBriefRows(
                   FROM memories m
                  WHERE user_id = ?1 AND deleted_at IS NULL AND updated_at >= ?2 AND updated_at <= ?3
                    AND (?4 IS NULL OR project = ?4)
-                   AND NOT ${unpublishedMemorySql("m", "?3")}
+                   AND NOT ${unofferedMemorySql("m", "?3")}
                  ORDER BY updated_at DESC, memory_id LIMIT ?5`)
         .bind(userId, since, now, project, BRIEF_MEMORIES + 1)
         .all<MemoryRow>(),

@@ -7,6 +7,7 @@ import {
   QUESTION,
   RerankFailure,
 } from "~/search/jev";
+import { rankUnusedDown, unusedMemorySql } from "~/search/memory-source";
 import { capBody } from "~/search/project";
 import {
   DEFAULT_LIMIT,
@@ -168,7 +169,8 @@ type Doc = {
 /**
  * The live `search` with a second stage: same filters, same hit shape. The
  * FTS top 50 are the candidates, plus the bge-m3 top 50 under `hybrid`. The
- * score is the reranker's probability that the document answers the query.
+ * score is the reranker's probability that the document answers the query,
+ * squared for a memory nobody has used in ninety days (`rankUnusedDown`).
  * An FTS candidate keeps its highlighted snippet; a vector candidate has no
  * matched terms, so its snippet is the body's opening. A limit past 50 gets
  * the FTS hits below the candidates, in FTS order.
@@ -259,7 +261,14 @@ export async function rerankedSearch(
     );
     if ((mode === "clef" || mode === "fts") && !env.AI)
       throw new RerankFailure("Clef requires Workers AI");
-    const scores =
+    // Read beside the reranker call, which takes far longer.
+    const unused = unusedMemoryIds(
+      env.DB,
+      filters.userId,
+      docs.filter((doc) => doc.concept === "memory").map((d) => d.concept_id),
+    );
+    unused.catch(() => undefined);
+    const rawScores =
       mode !== "fts" && mode !== "clef"
         ? await meterRerank(env.DB, filters.userId, "jev", async (usage) =>
             jev(env.TYPESAFE_API_KEY ?? "", filters.query, texts, { usage }),
@@ -280,6 +289,12 @@ export async function rerankedSearch(
               return result.scores;
             },
           );
+    const unusedIds = await unused;
+    const scores = rawScores.map((score, i) =>
+      docs[i].concept === "memory" && unusedIds.has(docs[i].concept_id)
+        ? rankUnusedDown(score)
+        : score,
+    );
     const snippets = new Map(fts.map((hit) => [hit.docKey, hit.snippet]));
     const reranked = docs
       .map((doc, i) => ({ doc, score: scores[i] }))
@@ -309,6 +324,29 @@ export async function rerankedSearch(
       rerank: outcome(fallbackReason(error)),
     };
   }
+}
+
+/**
+ * The candidates nobody has fetched or edited in ninety days, which rank
+ * down after reranking as they do in FTS order (ADR-0025, 2026-11-30). A
+ * vector candidate never passed through the FTS query, so the stage reads
+ * them itself.
+ */
+async function unusedMemoryIds(
+  db: D1Database,
+  userId: string,
+  ids: string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { results } = await db
+    .prepare(
+      `SELECT m.memory_id FROM memories m
+        WHERE m.user_id = ? AND m.memory_id IN (SELECT value FROM json_each(?))
+          AND ${unusedMemorySql("m")}`,
+    )
+    .bind(userId, JSON.stringify(ids))
+    .all<{ memory_id: string }>();
+  return new Set(results.map((row) => row.memory_id));
 }
 
 /**

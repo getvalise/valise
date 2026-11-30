@@ -225,7 +225,8 @@ const SIMILAR_LIMIT = 3;
  * words. Same project first, where a restated lesson usually lives, then
  * everywhere. Called before the insert, so the new memory is never its own
  * hit. No score threshold: BM25 scores do not compare across queries, so the
- * model judges the three rather than the server guessing a cutoff.
+ * model judges the three rather than the server guessing a cutoff. An unused
+ * memory keeps its plain rank here: restating it is still a restatement.
  */
 export async function similarMemories(
   env: { DB: D1Database },
@@ -240,6 +241,7 @@ export async function similarMemories(
         concepts: ["memory"],
         project,
         limit: SIMILAR_LIMIT,
+        rankUnusedDown: false,
       })
     : [];
   const everywhere =
@@ -249,6 +251,7 @@ export async function similarMemories(
           userId,
           concepts: ["memory"],
           limit: SIMILAR_LIMIT,
+          rankUnusedDown: false,
         })
       : [];
   const seen = new Set<string>();
@@ -496,9 +499,12 @@ export async function getMemory(
 export type MemoryPublication = {
   /** The live memories whose `supersedes` link is in effect, oldest first. */
   supersededBy: { id: string; title: string }[];
-  /** Not fetched or edited for ninety days. */
+  /**
+   * Not fetched or edited for ninety days: ranked down in search, out of the
+   * brief.
+   */
   unused: boolean;
-  /** Published to search and the brief: none of the reasons to withhold it. */
+  /** In search: not superseded, demoted or promoted. */
   inSearch: boolean;
 };
 

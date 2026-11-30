@@ -227,6 +227,19 @@ describe("search with Jev", () => {
     });
   });
 
+  it("squares an unused memory's score, so it falls among the loose matches", async () => {
+    stubJev(async (body) => scoredByTitle(body));
+    // Lantern 34 is Jev's best match at 0.34; unused, it scores 0.1156,
+    // between Lantern 12 and Lantern 11.
+    await db
+      .prepare(`UPDATE memories SET updated_at = unixepoch() - 100 * 86400,
+        last_used_at = NULL WHERE title = 'Lantern 34'`)
+      .run();
+    const expected = byNumberDescending.filter((t) => t !== "Lantern 34");
+    expected.splice(expected.indexOf("Lantern 12") + 1, 0, "Lantern 34");
+    expect(await titles()).toEqual(expected);
+  });
+
   it("sends each candidate's title, snippet and at most RERANK_BODY_BYTES of body", async () => {
     // The only match sits past the cut: the snippet carries it to Jev.
     await callMcp("tools/call", {

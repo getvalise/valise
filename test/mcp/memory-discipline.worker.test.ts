@@ -316,27 +316,61 @@ describe("forget by use", () => {
       .bind(days * DAY, days * DAY, id.slice(7))
       .run();
 
-  it("withdraws memories unused for ninety days, keeps cores, and restores one once fetched", async () => {
+  type Hit = { id: string; metadata: { unused_since?: number } };
+  const ranked = async (query: string): Promise<Hit[]> =>
+    ((await tool("search", { query, type: "memory" })).structuredContent
+      ?.results ?? []) as Hit[];
+
+  it("ranks memories unused for ninety days down, keeps them findable, keeps cores, and lifts one once fetched", async () => {
+    // The stale one matches "usemarker deploys" better: twice in its title.
     const stale = await save({
-      title: "usemarker the old D1 limit was 50 bytes for LIKE",
-      body: "Seen in list filters.",
+      title: "usemarker deploys: usemarker deploys wait on the D1 lock",
+      body: "Seen once, with the error zebrafinch-1123 in the build log.",
     });
     const recent = await save({
-      title: "usemarker FTS5 snippets run with bm25 in one select",
+      title: "usemarker deploys wait on the migration audit",
       body: "query.ts.",
     });
     const core = await save({
       title: "usemarker core for valise",
-      body: "Valise is the queue.",
+      body: "Valise is the queue. usemarker deploys go through main.",
       type: "core",
     });
+    const ids = (list: Hit[]) => list.map((hit) => hit.id);
+    expect(ids(await ranked("usemarker deploys"))[0]).toBe(
+      stale.structuredContent.id,
+    );
+
     await age(stale.structuredContent.id, 91);
     await age(recent.structuredContent.id, 89);
     await age(core.structuredContent.id, 200);
-    expect(await maintainMemoryUse(env)).toMatchObject({ withdrawn: 1 });
-    expect((await hits("usemarker")).sort()).toEqual(
-      [recent.structuredContent.id, core.structuredContent.id].sort(),
+    // Nothing leaves search: the nightly job folds uses and withdraws none.
+    expect(await maintainMemoryUse(env)).toEqual({
+      folded: 0,
+      withdrawn: 0,
+      restored: 0,
+    });
+    // Last now, below the core aged 200 days, which is never unused.
+    const after = await ranked("usemarker deploys");
+    expect(ids(after).sort()).toEqual(
+      [
+        stale.structuredContent.id,
+        recent.structuredContent.id,
+        core.structuredContent.id,
+      ].sort(),
     );
+    expect(after.at(-1)?.id).toBe(stale.structuredContent.id);
+    expect(after.at(-1)?.metadata.unused_since).toBeLessThan(
+      Date.now() / 1000 - 90 * DAY,
+    );
+    expect(after.slice(0, -1).map((hit) => hit.metadata.unused_since)).toEqual(
+      [undefined, undefined],
+    );
+    // A query only it answers still finds it first.
+    expect(ids(await ranked("zebrafinch-1123"))).toEqual([
+      stale.structuredContent.id,
+    ]);
+    // The brief has no query, so it leaves the brief.
     const brief = await readProjectBrief(
       db,
       "local",
@@ -347,18 +381,20 @@ describe("forget by use", () => {
       stale.structuredContent.id,
     );
 
-    // Still readable by id, and saying why it is out of search.
     const fetched = await tool("fetch", { id: stale.structuredContent.id });
     expect(fetched.structuredContent?.metadata).toMatchObject({
-      in_search: false,
+      in_search: true,
       unused: true,
     });
-    // That fetch is a use: tonight's fold brings it back.
+    // That fetch is a use: tonight's fold lifts it back to its plain rank.
     expect(await maintainMemoryUse(env)).toMatchObject({
       folded: 1,
-      restored: 1,
+      withdrawn: 0,
+      restored: 0,
     });
-    expect(await hits("usemarker")).toContain(stale.structuredContent.id);
+    const lifted = await ranked("usemarker deploys");
+    expect(lifted[0].id).toBe(stale.structuredContent.id);
+    expect(lifted[0].metadata.unused_since).toBeUndefined();
     const row = await db
       .prepare("SELECT last_used_at FROM memories WHERE memory_id = ?")
       .bind(stale.structuredContent.id.slice(7))
@@ -370,5 +406,21 @@ describe("forget by use", () => {
       withdrawn: 0,
       restored: 0,
     });
+  });
+
+  it("restores a memory an earlier build withdrew as unused", async () => {
+    const old = await save({
+      title: "usemarker withdrawn before the rank-down change",
+      body: "Body.",
+    });
+    await age(old.structuredContent.id, 120);
+    await db
+      .prepare("DELETE FROM search_docs WHERE doc_key = ?")
+      .bind(old.structuredContent.id)
+      .run();
+    expect(await maintainMemoryUse(env)).toMatchObject({ restored: 1 });
+    expect((await ranked("withdrawn"))[0]?.metadata.unused_since).toBeTypeOf(
+      "number",
+    );
   });
 });

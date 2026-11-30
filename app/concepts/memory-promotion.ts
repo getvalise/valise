@@ -1,7 +1,7 @@
 import type { TodoCoordinator } from "~/do/todo-coordinator";
 import { nowSeconds } from "~/r2/objects";
 import { memoryProjectionStatements } from "~/search/memory";
-import { UPKEEP_AGENT, unpublishedMemorySql } from "~/search/memory-source";
+import { UPKEEP_AGENT, unofferedMemorySql } from "~/search/memory-source";
 import type { VectorAdmissionEnv } from "~/search/vector-outbox";
 import type { Provenance } from "./memories";
 import { completeTodo, createTodo } from "./todos";
@@ -212,7 +212,7 @@ export function rankCandidates(
   );
 }
 
-/** Live memories that may be proposed: never proposed before, not core, not upkeep's, still in search. */
+/** Live memories that may be proposed: never proposed before, not core, not upkeep's, in search and used in the last ninety days. */
 async function readEligible(
   db: D1Database,
   userId: string,
@@ -225,7 +225,7 @@ async function readEligible(
           AND m.title IS NOT NULL AND trim(m.title) <> ''
           AND lower(m.memory_type) <> 'core'
           AND m.source_agent <> ?
-          AND NOT ${unpublishedMemorySql("m")}
+          AND NOT ${unofferedMemorySql("m")}
           AND NOT EXISTS (SELECT 1 FROM memory_promotions p WHERE p.memory_id = m.memory_id)
         ORDER BY m.updated_at DESC, m.memory_id
         LIMIT ?`,

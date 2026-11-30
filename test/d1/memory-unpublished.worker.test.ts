@@ -5,9 +5,10 @@ import { memoryProjectionStatements } from "~/search/memory";
 
 /**
  * Every condition in `unpublishedMemorySql` takes a live memory out of
- * search and the brief on its own, and none hides a plain memory. Four
- * lanes added one each (ADR-0012, ADR-0025); this keeps a merge from
- * dropping one.
+ * search and the brief on its own, and none hides a plain memory. Lanes
+ * added one each (ADR-0012, ADR-0025); this keeps a merge from dropping one.
+ * An unused memory stays in search, ranked down, and leaves only the brief
+ * (`unofferedMemorySql`, ADR-0025 amendment of 2026-11-30).
  */
 const db = env.DB;
 const owner = "local";
@@ -33,7 +34,7 @@ const memory = (id: string, agent = "test", tags: string[] = []) =>
       VALUES (?, ?, 'insight', ?, 'Body about deploys', 'valise', ?, ?, 'test', ?, ?, ?)`)
     .bind(id, owner, `Title ${id}`, JSON.stringify(tags), agent, NOW, NOW, NOW);
 
-it("each condition unpublishes on its own, and a plain memory stays", async () => {
+it("each condition unpublishes on its own, unused leaves only the brief, and a plain memory stays", async () => {
   await db.batch([
     memory("plain"),
     memory("successor"),
@@ -72,7 +73,11 @@ it("each condition unpublishes on its own, and a plain memory stays", async () =
       "SELECT concept_id FROM search_docs WHERE concept = 'memory' ORDER BY concept_id",
     )
     .all<{ concept_id: string }>();
-  expect(results.map((row) => row.concept_id)).toEqual(["plain", "successor"]);
+  expect(results.map((row) => row.concept_id)).toEqual([
+    "plain",
+    "successor",
+    "unused",
+  ]);
   const brief = await loadBriefRows(db, owner, {
     now: NOW,
     since: 0,
