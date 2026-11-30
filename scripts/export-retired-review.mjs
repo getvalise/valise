@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Exports the retired nightly memory review's rows from production before
-// migration 0081 drops its tables (ADR-0025, amendment of 2026-11-30;
+// migration 0082 drops its tables (ADR-0025, amendment of 2026-11-30;
 // todo:tdo_8b319d1b). Read-only: every query goes through
 // scripts/prod-read.mjs, which refuses anything but one SELECT.
 //
@@ -24,6 +24,15 @@ import { RETIRED } from "./recovery-policy.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Production D1 was overloaded by a loop of reads on 2026-11-29, so this
+ * reads one table at a time with a pause between statements, and refuses a
+ * table bigger than it expects instead of reading it whole. On 2026-11-30
+ * the largest of the twelve held 578 rows.
+ */
+const PAUSE_MS = 1000;
+const MAX_ROWS = 5000;
+
 /** One SELECT through prod-read, as rows. */
 function select(sql) {
   const out = execFileSync(
@@ -35,6 +44,10 @@ function select(sql) {
   const start = out.indexOf("[");
   const parsed = JSON.parse(out.slice(start));
   return parsed[0]?.results ?? [];
+}
+
+function pause() {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, PAUSE_MS);
 }
 
 function main() {
@@ -58,8 +71,16 @@ function main() {
       console.error(`${table}: not in production (already dropped?)`);
       continue;
     }
-    tables[table] = select(`SELECT * FROM "${table}"`);
-    console.error(`${table}: ${tables[table].length} rows`);
+    pause();
+    const rows = select(`SELECT * FROM "${table}" LIMIT ${MAX_ROWS + 1}`);
+    if (rows.length > MAX_ROWS) {
+      console.error(
+        `export-retired-review: ${table} has more than ${MAX_ROWS} rows; stopped without writing. Ask before raising MAX_ROWS.`,
+      );
+      process.exit(1);
+    }
+    tables[table] = rows;
+    console.error(`${table}: ${rows.length} rows`);
   }
   writeFileSync(
     file,
