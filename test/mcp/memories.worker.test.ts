@@ -59,7 +59,7 @@ describe("MCP memory editing", () => {
     });
     const call = await db
       .prepare(
-        "SELECT required_scope, target_id FROM mcp_calls WHERE tool = 'edit_memory'",
+        "SELECT required_scope, target_id FROM mcp_calls WHERE agent = 'model-a' AND tool = 'edit_memory'",
       )
       .first();
     expect(call).toEqual({ required_scope: "memories:write", target_id: id });

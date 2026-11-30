@@ -208,7 +208,13 @@ their time (side by side, 141 s became 49 s on 2026-11-29).
 `test/d1/apply-migrations.ts` gives each file empty D1, R2, KV and Durable
 Object storage before it migrates, but modules are shared between files, so
 a test that changes module state (pushes onto an exported array, swaps a
-global) restores it in `afterAll`. The clients suite's recovery drills have
+global) restores it in `afterAll`. Storage is reset only when a file starts,
+and a call made through `SELF.fetch` writes its `mcp_calls` row behind
+`waitUntil`, which the pool never awaits, so another file's row can land
+mid-file. A test reads `mcp_calls` and `auth_events` scoped to an agent,
+principal, user or user agent of its own, never the whole table or the
+shared `local` user's log; `test/mcp/otel.worker.test.ts` plants such a row
+to prove it. The clients suite's recovery drills have
 a 360 s limit to allow for slow local Wrangler commands on the two-vCPU
 build machine. Each Wrangler command still has its own 300 s
 limit. The Playwright suite builds the

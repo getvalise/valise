@@ -24,6 +24,15 @@ const filters: ActivityFilters = {
   handshakes: true,
 };
 
+/**
+ * This file's calls act as their own user, and the call log is read for it.
+ * Since #36 one runtime serves many files, and another file's call log,
+ * written behind `waitUntil`, can land here late. The unauthenticated and
+ * OAuth probes need the owner, so those two read the owner's newest row: a
+ * late row from another file started before them.
+ */
+const USER = "stream-probes-test";
+
 afterEach(async () => {
   await env.DB.prepare("DELETE FROM mcp_calls").run();
 });
@@ -38,6 +47,7 @@ async function probe(headers: Record<string, string> = {}, method = "GET") {
         accept: "text/event-stream",
         "mcp-protocol-version": "2025-11-25",
         "x-valise-agent": "stream-test",
+        "x-valise-user": USER,
         "x-valise-client": "test",
         ...headers,
       },
@@ -47,7 +57,7 @@ async function probe(headers: Record<string, string> = {}, method = "GET") {
   );
   const body = await response.text();
   await waitOnExecutionContext(ctx);
-  const [row] = await readCalls(env, "local", filters);
+  const [row] = await readCalls(env, USER, filters);
   return { response, body, row };
 }
 
@@ -68,21 +78,21 @@ describe("optional MCP event-stream probes", () => {
       errorCode: null,
       errorMessage: null,
     });
-    expect((await readActivity(env, "local", filters)).totals).toMatchObject({
+    expect((await readActivity(env, USER, filters)).totals).toMatchObject({
       calls: 1,
       errors: 0,
       tools: 0,
     });
-    expect((await readRuns(env, "local", filters, "errors"))[0].errors).toBe(0);
+    expect((await readRuns(env, USER, filters, "errors"))[0].errors).toBe(0);
     expect(
-      await readCalls(env, "local", { ...filters, errorsOnly: true }),
+      await readCalls(env, USER, { ...filters, errorsOnly: true }),
     ).toEqual([]);
     // Still recorded, but only included with the other connection chatter.
     expect(
-      await readCalls(env, "local", { ...filters, handshakes: false }),
+      await readCalls(env, USER, { ...filters, handshakes: false }),
     ).toEqual([]);
     expect(
-      await readRuns(env, "local", { ...filters, handshakes: false }, "recent"),
+      await readRuns(env, USER, { ...filters, handshakes: false }, "recent"),
     ).toEqual([]);
   });
 
@@ -111,10 +121,10 @@ describe("optional MCP event-stream probes", () => {
         errorMessage: "Method not allowed.",
       });
       expect(
-        await readCalls(env, "local", { ...filters, errorsOnly: true }),
+        await readCalls(env, USER, { ...filters, errorsOnly: true }),
       ).toHaveLength(1);
       expect(
-        await readCalls(env, "local", { ...filters, handshakes: false }),
+        await readCalls(env, USER, { ...filters, handshakes: false }),
       ).toHaveLength(1);
     },
   );
@@ -161,7 +171,9 @@ describe("optional MCP event-stream probes", () => {
   it("records the same expected probe on the authenticated OAuth path", async () => {
     const ctx = createExecutionContext();
     Object.assign(ctx, {
-      auth: { clientId: "opencode-test", scope: ["search:read"] },
+      auth: { clientId: "stream-probes-test", scope: ["search:read"] },
+      // OAuth needs a user that exists, so this one is the owner's, read as
+      // the newest row: a late row from another file started earlier.
       props: { userId: "local" },
     });
     const response = await mcpHandler.fetch(
@@ -181,7 +193,7 @@ describe("optional MCP event-stream probes", () => {
     expect((await readCalls(env, "local", filters))[0]).toMatchObject({
       httpMethod: "GET",
       transport: "oauth",
-      principal: "opencode-test",
+      principal: "stream-probes-test",
       outcome: "ok",
       status: 405,
       errorMessage: null,
@@ -200,7 +212,7 @@ describe("optional MCP event-stream probes", () => {
       const call: ObservedCall = {
         startedAt: Date.now(),
         transport: "loopback",
-        userId: "local",
+        userId: USER,
         principal: "stream-test",
         agent: "stream-test",
         client: "test",
@@ -234,7 +246,7 @@ describe("optional MCP event-stream probes", () => {
         ),
       );
       await waitOnExecutionContext(ctx);
-      expect((await readCalls(env, "local", filters))[0]).toMatchObject({
+      expect((await readCalls(env, USER, filters))[0]).toMatchObject({
         outcome: "protocol_error",
         status,
         errorMessage: message,
@@ -245,10 +257,10 @@ describe("optional MCP event-stream probes", () => {
   it("leaves historical failures unchanged when the HTTP method is unknown", async () => {
     await env.DB.prepare(`INSERT INTO mcp_calls (
       call_id, at, transport, user_id, method, outcome, status, duration_ms, error_message
-    ) VALUES ('cal_legacy', ?, 'oauth', 'local', '(no rpc body)', 'protocol_error', 405, 0, 'Method not allowed.')`)
+    ) VALUES ('cal_legacy', ?, 'oauth', 'stream-probes-test', '(no rpc body)', 'protocol_error', 405, 0, 'Method not allowed.')`)
       .bind(Date.now())
       .run();
-    const [row] = await readCalls(env, "local", {
+    const [row] = await readCalls(env, USER, {
       ...filters,
       errorsOnly: true,
     });

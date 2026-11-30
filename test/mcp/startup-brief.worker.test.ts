@@ -191,7 +191,7 @@ describe("bounded orientation shared by MCP and hooks", () => {
     expect(
       await db
         .prepare(
-          "SELECT required_scope FROM mcp_calls WHERE tool = 'get_brief'",
+          "SELECT required_scope FROM mcp_calls WHERE agent = 'new-agent' AND tool = 'get_brief'",
         )
         .first("required_scope"),
     ).toBe("search:read");
@@ -626,7 +626,7 @@ describe("list_todos keyset continuation", () => {
     expect(
       await db
         .prepare(
-          "SELECT required_scope FROM mcp_calls WHERE tool = 'list_todos' LIMIT 1",
+          "SELECT required_scope FROM mcp_calls WHERE agent = 'new-agent' AND tool = 'list_todos' LIMIT 1",
         )
         .first("required_scope"),
     ).toBe("todos:read");
@@ -661,7 +661,7 @@ describe("list_todos keyset continuation", () => {
       const result = await callMcp(
         "tools/call",
         { name: "list_todos", arguments: args },
-        "test",
+        "new-agent",
         undefined,
         { "x-valise-user": user },
       );
@@ -670,7 +670,9 @@ describe("list_todos keyset continuation", () => {
     }
     expect(
       await db
-        .prepare("SELECT COUNT(*) FROM mcp_calls WHERE tool = 'list_todos'")
+        .prepare(
+          "SELECT COUNT(*) FROM mcp_calls WHERE agent = 'new-agent' AND tool = 'list_todos'",
+        )
         .first("COUNT(*)"),
     ).toBe(5);
   });

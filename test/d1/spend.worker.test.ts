@@ -198,7 +198,7 @@ describe("spend_daily writes", () => {
           at: Date.now(),
           transport: "oauth",
           userId,
-          principal: null,
+          principal: "spend-test",
           agent: null,
           client: null,
           session: null,
@@ -235,7 +235,11 @@ describe("spend_daily writes", () => {
       ["local", "mcp_requests", 2],
     ]);
     expect(
-      await db.prepare("SELECT COUNT(*) AS n FROM mcp_calls").first("n"),
+      await db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM mcp_calls WHERE principal = 'spend-test'",
+        )
+        .first("n"),
     ).toBe(3);
   });
 

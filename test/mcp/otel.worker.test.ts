@@ -14,6 +14,10 @@ import { callMcp } from "./fixture-worker";
 
 const REDIRECT = "http://127.0.0.1:4567/callback";
 const PARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+/** This file's loopback agent, so its reads skip other files' calls. */
+const AGENT = "otel-test";
+/** 2026-11-08T10:00Z: an hour no live call falls in. */
+const SPAN_HOUR = 1_794_132_000_000;
 
 afterEach(async () => {
   for (const table of [
@@ -201,21 +205,38 @@ describe("retention", () => {
 
 describe("MCP calls as spans", () => {
   it("parents a call on params._meta.traceparent and exports it for its hour", async () => {
-    await callMcp("tools/call", {
-      name: "list_ready",
-      arguments: {},
-      _meta: { traceparent: PARENT },
-    });
+    // Another file's call, logged late into this shared runtime (#36).
+    await env.DB.prepare(
+      `INSERT INTO mcp_calls (call_id, at, transport, user_id, agent, method, tool,
+         outcome, status, duration_ms, trace_id, span_id)
+       VALUES ('cal_late', ?, 'oauth', 'local', 'another-file', 'tools/call',
+         'search', 'ok', 200, 1, ?, '1111111111111111')`,
+    )
+      .bind(Date.now(), "f".repeat(32))
+      .run();
+    await callMcp(
+      "tools/call",
+      { name: "list_ready", arguments: {}, _meta: { traceparent: PARENT } },
+      AGENT,
+    );
+    // Since #36 another file's late call log can land in this runtime, so
+    // every read here is this file's own calls. Moving the row to an hour of
+    // its own keeps the export's counts exact even then.
+    await env.DB.prepare("UPDATE mcp_calls SET at = ? WHERE agent = ?")
+      .bind(SPAN_HOUR, AGENT)
+      .run();
     const row = await env.DB.prepare(
-      "SELECT at, trace_id, span_id, parent_span_id, jsonrpc_id, protocol_version FROM mcp_calls",
-    ).first<{
-      at: number;
-      trace_id: string;
-      span_id: string;
-      parent_span_id: string;
-      jsonrpc_id: string;
-      protocol_version: string;
-    }>();
+      "SELECT at, trace_id, span_id, parent_span_id, jsonrpc_id, protocol_version FROM mcp_calls WHERE agent = ?",
+    )
+      .bind(AGENT)
+      .first<{
+        at: number;
+        trace_id: string;
+        span_id: string;
+        parent_span_id: string;
+        jsonrpc_id: string;
+        protocol_version: string;
+      }>();
     expect(row).toMatchObject({
       trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
       parent_span_id: "00f067aa0ba902b7",
@@ -266,13 +287,15 @@ describe("MCP calls as spans", () => {
   });
 
   it("falls back to the HTTP traceparent header, then to a new trace", async () => {
-    await callMcp("tools/list", {}, "vitest", undefined, {
+    await callMcp("tools/list", {}, AGENT, undefined, {
       traceparent: PARENT,
     });
-    await callMcp("tools/list", {});
+    await callMcp("tools/list", {}, AGENT);
     const { results } = await env.DB.prepare(
-      "SELECT trace_id, parent_span_id FROM mcp_calls ORDER BY at, rowid",
-    ).all<{ trace_id: string; parent_span_id: string | null }>();
+      "SELECT trace_id, parent_span_id FROM mcp_calls WHERE agent = ? ORDER BY at, rowid",
+    )
+      .bind(AGENT)
+      .all<{ trace_id: string; parent_span_id: string | null }>();
     expect(results[0]).toEqual({
       trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
       parent_span_id: "00f067aa0ba902b7",

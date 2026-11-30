@@ -115,7 +115,7 @@ describe("MCP to-do tag edits", () => {
     ).toEqual([]);
     const logged = await db
       .prepare(
-        "SELECT target_id, outcome, required_scope FROM mcp_calls WHERE tool = 'edit_todo_tags'",
+        "SELECT target_id, outcome, required_scope FROM mcp_calls WHERE agent = 'tag-editor' AND tool = 'edit_todo_tags'",
       )
       .first();
     expect(logged).toMatchObject({

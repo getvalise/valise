@@ -226,7 +226,7 @@ describe("search as the failed-command hook", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     const logged = await db
       .prepare(
-        "SELECT search_result_ids_json AS ids FROM mcp_calls WHERE tool = 'search' ORDER BY at DESC LIMIT 1",
+        "SELECT search_result_ids_json AS ids FROM mcp_calls WHERE agent = 'new-agent' AND tool = 'search' ORDER BY at DESC, rowid DESC LIMIT 1",
       )
       .first<{ ids: string }>();
     expect(JSON.parse(logged!.ids)).toEqual(answer.recalled);
@@ -304,7 +304,9 @@ describe("search as the failed-command hook", () => {
     // A skipped call is still one row in the call log. ADR-0006.
     await new Promise((resolve) => setTimeout(resolve, 50));
     const { n } = (await db
-      .prepare("SELECT count(*) AS n FROM mcp_calls WHERE tool = 'search'")
+      .prepare(
+        "SELECT count(*) AS n FROM mcp_calls WHERE agent = 'new-agent' AND tool = 'search'",
+      )
       .first<{ n: number }>())!;
     expect(n).toBe(9);
   });

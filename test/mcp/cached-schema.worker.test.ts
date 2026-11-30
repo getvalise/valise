@@ -216,7 +216,7 @@ describe.each(["legacy", "modern"] as const)("%s cached MCP schemas", (era) => {
       ).toBe(1);
       expect(
         await env.DB.prepare(
-          "SELECT outcome FROM mcp_calls WHERE tool = 'save_memory'",
+          "SELECT outcome FROM mcp_calls WHERE agent = 'cached-schema-test' AND tool = 'save_memory'",
         ).first("outcome"),
       ).toBe("ok");
       // Explicit refresh discovers the missing tool and must not replay the
@@ -358,7 +358,7 @@ describe.each(["legacy", "modern"] as const)("%s cached MCP schemas", (era) => {
         metadata: { links: [] },
       });
       const logs = await env.DB.prepare(
-        "SELECT outcome, target_id FROM mcp_calls WHERE tool = 'save_memory' ORDER BY rowid",
+        "SELECT outcome, target_id FROM mcp_calls WHERE agent = 'cached-schema-test' AND tool = 'save_memory' ORDER BY rowid",
       ).all();
       expect(logs.results).toEqual([
         { outcome: "invalid_input", target_id: null },
