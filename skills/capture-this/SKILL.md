@@ -78,6 +78,34 @@ and an atomic memory can later be corrected or archived on its own.
 - `tags` are a few narrow topic words another agent would plausibly search.
 - `project` is set when the memory belongs to one project.
 
+## State that can change
+
+Some claims hold only until someone changes the system: a handler nobody has
+written, a flag that is off, a repo missing from an allowlist. Save one anyway
+when finding it was expensive. Proving that something is absent usually means
+reading everything, and that is the work the next agent should not repeat. A
+public fact one search away, such as what a vendor's API supports, is not
+worth a memory of its own; give it a line in the body at most, marked as
+unverified unless you checked it.
+
+Write the changeable claim so the next agent can tell in one step whether it
+still holds. Take a bot whose Linear app may be assigned issues, while no code
+in its two repos handles an assignment:
+
+- Say where you observed it: the repo and branch or commit, and the date. Put
+  this in the body. A title with "as of" a date reads as a status snapshot,
+  and `save_memory` refuses it.
+- Give the check you ran, as you ran it: "searching both repos for
+  `AgentSession` found nothing". A hit on the same check means the memory is
+  out of date.
+- Say which parts will outlast the change. The app's scopes will still be
+  granted once someone writes the handler; only "nothing handles it" will be
+  wrong.
+
+A claim about work in hand, such as what is merged or what comes next, is not
+this kind of memory: it goes in a to-do. When the check finds what the memory
+says is missing, correct the memory as "Correct, do not add beside" says.
+
 ## Examples
 
 The user says they query the team's warehouse through its MCP rather than
