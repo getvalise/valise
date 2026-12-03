@@ -509,6 +509,99 @@ test.describe("on a wide desktop", () => {
   });
 });
 
+test("a card's circle completes it into Done and reopens it in its column", async ({
+  page,
+  baseURL,
+}) => {
+  const { board } = seed(baseURL!, 43);
+  await goto(page, board);
+  const [id] = await idsIn(column(page, 2));
+  const circle = () => card(page, id).locator(".board-check .check-circle");
+  await expect(circle()).toHaveAttribute("aria-checked", "false");
+  const complete = posted(page);
+  await circle().click();
+  await complete;
+  await expect(page.locator(".board-notice.is-error")).toHaveCount(0);
+  expect((await idsIn(column(page, 5)))[0]).toBe(id);
+  await expect(circle()).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => row(baseURL!, id).state).toBe("done");
+  expect(row(baseURL!, id).tags).toContain("column:week");
+  // The same circle reopens it in the column its tag names (P12).
+  await expect(circle()).toHaveAccessibleName(/^Reopen in This week: /);
+  const reopen = posted(page);
+  await circle().click();
+  await reopen;
+  expect(await idsIn(column(page, 2))).toContain(id);
+  await expect.poll(() => row(baseURL!, id).state).toBe("pending");
+  expect(row(baseURL!, id).tags).toContain("column:week");
+});
+
+test("a card's circle completes it with scripting off", async ({
+  browser,
+  baseURL,
+}) => {
+  const { board } = seed(baseURL!, 59);
+  const plain = await browser.newContext({
+    javaScriptEnabled: false,
+    viewport: { width: 1280, height: 900 },
+  });
+  try {
+    const page = await plain.newPage();
+    await page.goto(board);
+    const [id] = await idsIn(column(page, 0));
+    await card(page, id).locator(".board-check .check-circle").click();
+    await expect(page).toHaveURL(/view=board/);
+    expect(await idsIn(column(page, 5))).toContain(id);
+    expect(row(baseURL!, id).state).toBe("done");
+  } finally {
+    await plain.close();
+  }
+});
+
+test("a card's footer counts its sub-tasks, updates and files", async ({
+  page,
+  baseURL,
+}) => {
+  const { board, project } = seed(baseURL!, 53);
+  const count = (table: string) =>
+    `(SELECT COUNT(*) FROM ${table} x WHERE x.todo_id = t.todo_id)`;
+  const [threaded] = localQuery<{ todo_id: string; n: number }>(
+    baseURL!,
+    `SELECT t.todo_id, ${count("todo_updates")} + ${count("todo_comments")} AS n
+       FROM todos t WHERE t.project = '${project}' AND t.state <> 'done'
+      ORDER BY n DESC, t.todo_id LIMIT 1`,
+  );
+  const [filed] = localQuery<{ todo_id: string }>(
+    baseURL!,
+    `SELECT t.todo_id FROM todos t JOIN todo_attachments a USING (todo_id)
+      WHERE t.project = '${project}' AND t.state <> 'done' LIMIT 1`,
+  );
+  const [tasked] = localQuery<{ todo_id: string }>(
+    baseURL!,
+    `SELECT todo_id FROM todos WHERE project = '${project}'
+        AND state <> 'done' AND body LIKE '%- [x]%' LIMIT 1`,
+  );
+  const [bare] = localQuery<{ todo_id: string }>(
+    baseURL!,
+    `SELECT t.todo_id FROM todos t WHERE t.project = '${project}'
+        AND t.state = 'pending' AND t.body NOT LIKE '%- [%'
+        AND ${count("todo_updates")} + ${count("todo_comments")}
+          + ${count("todo_attachments")} = 0 LIMIT 1`,
+  );
+  await goto(page, board);
+  const titled = (id: string, title: string) =>
+    card(page, id).locator(`.board-fact[title="${title}"]`);
+  await expect(titled(threaded.todo_id, `${threaded.n} updates`)).toHaveText(
+    new RegExp(`^${threaded.n}`),
+  );
+  await expect(titled(filed.todo_id, "1 file")).toHaveText(/^1/);
+  await expect(titled(tasked.todo_id, "1 of 3 sub-tasks done")).toHaveText(
+    /^1\/3/,
+  );
+  // A card with nothing to count shows no icons, only its tags.
+  await expect(card(page, bare.todo_id).locator(".board-fact")).toHaveCount(0);
+});
+
 test.describe("at 390px", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Form, Link, useFetcher, useNavigate } from "react-router";
 import { useHydrated, ViaFetcher } from "~/components/editable";
-import { Icon } from "~/components/icon";
+import { Icon, type IconName } from "~/components/icon";
 import { Pill, ProjectChip } from "~/components/ui";
 import {
   KanbanBoard,
@@ -23,8 +23,10 @@ import {
   type BoardColumn,
   type BoardView,
   COLUMN_PREFIX,
+  catchAllIndex,
   columnIndexOf,
   DONE_WINDOW_DAYS,
+  doneIndex,
 } from "~/concepts/board";
 import { type ListFilters, listHref, withTag } from "~/concepts/list-filters";
 import { taskProgress } from "~/concepts/task-list";
@@ -477,6 +479,43 @@ const guard = { onMouseDown: stop, onTouchStart: stop, onKeyDown: stop };
 
 const MAX_TAGS = 3;
 
+/**
+ * The column a done card reopens in: the first open column its tags name,
+ * else the catch-all, as if it had never been completed. -1 when the board
+ * has neither.
+ */
+function reopenIndexOf(card: BoardCard, columns: BoardColumn[]): number {
+  const found = columns.findIndex(
+    (column) =>
+      !column.done &&
+      column.tag !== null &&
+      card.tags.some((tag) => tag.toLowerCase() === column.tag?.toLowerCase()),
+  );
+  return found === -1 ? catchAllIndex(columns) : found;
+}
+
+/** One icon and its count in the card's footer, with words for a reader. */
+function Fact({
+  icon,
+  count,
+  label,
+}: {
+  icon: IconName;
+  count: string;
+  label: string;
+}) {
+  return (
+    <span className="board-fact" title={label}>
+      <Icon name={icon} size={13} />
+      <span aria-hidden="true">{count}</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
 function BoardCardBody({
   item,
   columns,
@@ -509,6 +548,13 @@ function BoardCardBody({
   const known = ["pending", "claimed", "blocked", "done"].includes(card.state);
   return (
     <>
+      <CheckCircle
+        back={back}
+        columns={columns}
+        hydrated={hydrated}
+        item={item}
+        onMove={onMove}
+      />
       <h3 className="board-card-title">
         {/* The card is the link to its pane (P13); Space on it picks the
             card up for a keyboard move, Enter opens it. */}
@@ -533,6 +579,12 @@ function BoardCardBody({
         item={item}
         onMove={onMove}
       />
+      {card.state === "blocked" && card.blockedOn ? (
+        <p className="board-blocked" title={`Blocked on ${card.blockedOn}`}>
+          <Icon name="alert" size={13} />
+          <span>Blocked on {card.blockedOn}</span>
+        </p>
+      ) : null}
       <div className="board-card-facts" {...guard}>
         {spansProjects && card.project ? (
           <ProjectChip
@@ -543,46 +595,125 @@ function BoardCardBody({
         ) : null}
         {card.state === "claimed" ? (
           <span className="board-claim" title={card.leaseHolder ?? "claimed"}>
-            <Icon label="Claimed" name="claimed" size={14} />
-            {card.sourceSessionName && card.leaseHolder === card.sourceAgent
-              ? card.sourceSessionName
-              : "claimed"}
+            <Icon label="Claimed" name="claimed" size={13} />
+            <span>
+              {card.sourceSessionName && card.leaseHolder === card.sourceAgent
+                ? card.sourceSessionName
+                : "claimed"}
+            </span>
           </span>
         ) : null}
         {!known ? <Pill tone="label">{card.state}</Pill> : null}
         {tasks.total > 0 ? (
-          <span className="board-tasks" title="Sub-tasks done">
-            {tasks.done}/{tasks.total}
-          </span>
+          <Fact
+            count={`${tasks.done}/${tasks.total}`}
+            icon="todos"
+            label={`${tasks.done} of ${tasks.total} sub-tasks done`}
+          />
+        ) : null}
+        {card.updates > 0 ? (
+          <Fact
+            count={String(card.updates)}
+            icon="updates"
+            label={plural(card.updates, "update", "updates")}
+          />
+        ) : null}
+        {card.files > 0 ? (
+          <Fact
+            count={String(card.files)}
+            icon="attach"
+            label={plural(card.files, "file", "files")}
+          />
+        ) : null}
+        {labels.length ? (
+          <ul className="tags">
+            {labels.slice(0, MAX_TAGS).map((tag) => (
+              <li key={tag}>
+                <Link
+                  className="tag"
+                  preventScrollReset
+                  to={listHref("/todos", withTag(filters, tag))}
+                >
+                  {tag}
+                </Link>
+              </li>
+            ))}
+            {labels.length > MAX_TAGS ? (
+              <li
+                className="board-more-tags"
+                title={labels.slice(MAX_TAGS).join(", ")}
+              >
+                +{labels.length - MAX_TAGS}
+              </li>
+            ) : null}
+          </ul>
         ) : null}
       </div>
-      {card.state === "blocked" && card.blockedOn ? (
-        <p className="board-blocked">Blocked on {card.blockedOn}</p>
-      ) : null}
-      {labels.length ? (
-        <ul className="tags" {...guard}>
-          {labels.slice(0, MAX_TAGS).map((tag) => (
-            <li key={tag}>
-              <Link
-                className="tag"
-                preventScrollReset
-                to={listHref("/todos", withTag(filters, tag))}
-              >
-                {tag}
-              </Link>
-            </li>
-          ))}
-          {labels.length > MAX_TAGS ? (
-            <li
-              className="board-more-tags"
-              title={labels.slice(MAX_TAGS).join(", ")}
-            >
-              +{labels.length - MAX_TAGS}
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
     </>
+  );
+}
+
+/**
+ * Todoist's circle on the card: an open card completes into Done, a done one
+ * reopens in the column its tags name (P12, the same control both ways). It
+ * posts the Move menu's own intent, so it works without scripts, and with
+ * them it paints through the board's queue like any other move.
+ */
+function CheckCircle({
+  item,
+  columns,
+  back,
+  hydrated,
+  onMove,
+}: {
+  item: Item;
+  columns: BoardColumn[];
+  back: string;
+  hydrated: boolean;
+  onMove: (item: Item, column: number, position: "top" | "bottom") => void;
+}) {
+  const { card } = item;
+  const done = card.state === "done";
+  const target = done
+    ? reopenIndexOf(card, columns)
+    : movable(card)
+      ? doneIndex(columns)
+      : -1;
+  if (target < 0) return <span className="board-check" />;
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    if (!hydrated) return;
+    event.preventDefault();
+    onMove(item, target, "bottom");
+  };
+  return (
+    <Form
+      action={back}
+      className="board-check"
+      method="post"
+      onSubmit={submit}
+      preventScrollReset
+      {...guard}
+    >
+      <ViaFetcher />
+      <input name="intent" type="hidden" value="board-move-menu" />
+      <input name="id" type="hidden" value={card.id} />
+      <button
+        aria-checked={done}
+        aria-label={
+          done
+            ? `Reopen in ${columns[target].name}: ${card.title}`
+            : `Complete: ${card.title}`
+        }
+        className="check-circle"
+        name="to"
+        role="checkbox"
+        title={done ? `Reopen in ${columns[target].name}` : "Complete"}
+        type="submit"
+        value={`${target}:bottom`}
+      >
+        <Icon name="check" size={12} />
+      </button>
+    </Form>
   );
 }
 

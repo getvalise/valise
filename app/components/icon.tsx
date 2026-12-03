@@ -25,6 +25,7 @@ import {
   ListFilter,
   LogOut,
   type LucideIcon,
+  MessageSquare,
   Minus,
   Moon,
   PanelLeft,
@@ -237,6 +238,7 @@ const ICONS = {
   history: History,
   link: Link2,
   attach: Paperclip,
+  updates: MessageSquare,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

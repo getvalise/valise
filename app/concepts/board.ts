@@ -29,7 +29,15 @@ export type BoardConfig = {
   unreadable?: boolean;
 };
 
-export type BoardCard = ConsoleTodo & { rank: number };
+/**
+ * A card: the to-do, its rank, and two counts its footer shows without
+ * loading the thread: updates with a body plus comments, and attached files.
+ */
+export type BoardCard = ConsoleTodo & {
+  rank: number;
+  updates: number;
+  files: number;
+};
 
 /** What the page draws: the columns and the cards in scope, in board order. */
 export type BoardView = {
