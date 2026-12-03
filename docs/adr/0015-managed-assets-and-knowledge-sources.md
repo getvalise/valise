@@ -81,6 +81,33 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-12-03, the reader shows a source's notes. Owner report: the X
+  bookmark `src_9df89ca2-a356-4e73-ab8a-76a8365e7223` (@hwchase17, "How to
+  build a knowledge factory") showed none of its contents in the reader. Its
+  notes held the whole X Article, 8,698 characters; its one article row came
+  from the X embed (`valise-x-embed-1`, 30 words), which is the post's text
+  ending in a link to the Article, because X's embed carries no Article
+  body. `/library/read/<id>` rendered the article alone, so the Article was
+  only reachable inside Notes and details. The reader now renders the
+  source's notes as Markdown, under a "Notes" heading, between the header
+  and the article. The pane's "Open in the reader" shows when the source
+  has notes or a detected article; the byline's "Read the article" still
+  names the article and shows only with one.
+
+  Interaction contract. User job: read everything saved about an item in one
+  place. Default populated view: header, then Notes when there are any, then
+  the article and its provenance footer when one was detected. Primary
+  action: read; the rating stays the only write. Disclosed details:
+  unchanged. Failure states: no notes and no detected article keeps the
+  existing empty state; notes with no detected article show the notes and
+  no article footer, and the article's absence is said in one line under
+  them. Loading budget: none added; notes are on the source row the reader
+  already reads. Evidence boundary: notes are shown as written, Markdown
+  rendered with remote images as links, the same treatment as the article.
+  `test/ui/library-reader-notes.spec.ts` covers an X-shaped bookmark (a
+  30-word article and long notes) and a notes-only bookmark at desktop and
+  mobile widths.
+
 - 2026-11-30, Valise no longer asks robots.txt for a page a person saved.
   Owner decision, after the X embed amendment below: "i think we need to
   accept that pretty much all of this is user initiated, not blank

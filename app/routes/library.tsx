@@ -3153,7 +3153,7 @@ function SourceHeading({
             </a>
           ) : null}
         </Editable>
-        {article?.detected ? (
+        {article?.detected || source.notes.trim() ? (
           <Button asChild className="h-7" size="sm" variant="outline">
             <Link to={readerHref(source.sourceId)}>
               <Icon name="file" />
