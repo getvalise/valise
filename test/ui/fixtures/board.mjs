@@ -4,6 +4,11 @@
  * projects, titles averaging 85 characters and up to 160, about three tags
  * each), as SQL for one Playwright worker's D1 or the dev store. Titles are
  * made up from parts; none is anyone's real to-do.
+ *
+ * The thread around them follows production's open to-dos on 2026-12-03
+ * (178 open: 55 with updates or comments, at most 15 updates on one, 5 with
+ * files). Those rows are derived from the index rather than the generator, so
+ * the titles, tags and states a seed gave before stay the same.
  */
 
 const VERBS = [
@@ -105,6 +110,10 @@ export function boardSeedSql({
 }) {
   const next = random(seed);
   const rows = [];
+  const updates = [];
+  const comments = [];
+  const objects = [];
+  const attachments = [];
   for (let index = 0; index < open + done; index++) {
     const isDone = index >= open;
     const title = `${VERBS[Math.floor(next() * VERBS.length)]} ${
@@ -138,9 +147,54 @@ export function boardSeedSql({
     const completed = isDone
       ? now - Math.floor(((index - open) / done) * 30 * 86_400) - 3600
       : null;
+    const id = `${prefix}_${String(index).padStart(4, "0")}`;
+    // About a third carry a thread, one to five updates long, the odd one
+    // fifteen; one in eleven has a comment, one in thirty a file.
+    const threaded =
+      index % 3 === 1 ? (index % 47 === 1 ? 15 : (index % 5) + 1) : 0;
+    for (let one = 0; one < threaded; one++) {
+      updates.push(
+        `(${[
+          quote(`upd_${id}_${one}`),
+          quote(id),
+          quote("progress"),
+          quote("agent-session"),
+          quote(`Step ${one + 1}: read the code and wrote down what changes.`),
+          created + 60 * (one + 1),
+        ].join(", ")})`,
+      );
+    }
+    if (index % 11 === 5) {
+      comments.push(
+        `(${[
+          quote(`cmt_${id}`),
+          quote(id),
+          quote("owner"),
+          quote("web"),
+          quote("Does this need the staging restore first?"),
+          created + 30,
+        ].join(", ")})`,
+      );
+    }
+    if (index % 30 === 7) {
+      const object = `obj_${id}`;
+      objects.push(
+        `(${[
+          quote(object),
+          quote(userId),
+          quote(`u/${userId}/objects/${object}`),
+          quote("screenshot.png"),
+          quote("image/png"),
+          1024,
+          quote("0".repeat(64)),
+          created,
+        ].join(", ")})`,
+      );
+      attachments.push(`(${[quote(id), quote(object), created].join(", ")})`);
+    }
     rows.push(
       `(${[
-        quote(`${prefix}_${String(index).padStart(4, "0")}`),
+        quote(id),
         quote(userId),
         quote(title),
         quote(body),
@@ -158,8 +212,24 @@ export function boardSeedSql({
       ].join(", ")})`,
     );
   }
-  return `INSERT INTO todos (todo_id, user_id, title, body, project, tags_json,
+  const statements = [
+    `INSERT INTO todos (todo_id, user_id, title, body, project, tags_json,
     state, lease_holder, lease_expires_at, blocked_on, source_agent,
     source_session_name, created_at, updated_at, completed_at)
-  VALUES ${rows.join(",\n")};`;
+  VALUES ${rows.join(",\n")};`,
+  ];
+  if (updates.length)
+    statements.push(`INSERT INTO todo_updates (update_id, todo_id, kind, author,
+    body, created_at) VALUES ${updates.join(",\n")};`);
+  if (comments.length)
+    statements.push(`INSERT INTO todo_comments (comment_id, todo_id, author,
+    source_client, body, created_at) VALUES ${comments.join(",\n")};`);
+  if (objects.length)
+    statements.push(
+      `INSERT INTO objects (object_id, user_id, r2_key, name, content_type,
+    size, sha256, created_at) VALUES ${objects.join(",\n")};`,
+      `INSERT INTO todo_attachments (todo_id, object_id, created_at)
+    VALUES ${attachments.join(",\n")};`,
+    );
+  return statements.join("\n");
 }

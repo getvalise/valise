@@ -18,7 +18,15 @@ const db = env.DB;
 const user = "local";
 
 afterEach(async () => {
-  for (const table of ["todos", "todo_boards", "todo_board_order"])
+  for (const table of [
+    "todo_updates",
+    "todo_comments",
+    "todo_attachments",
+    "objects",
+    "todos",
+    "todo_boards",
+    "todo_board_order",
+  ])
     await db.prepare(`DELETE FROM ${table}`).run();
 });
 
@@ -217,5 +225,41 @@ describe("order", () => {
     const capped = await listBoardTodos(db, user, { project: "p" }, 2_000, 2);
     expect(capped.cards).toHaveLength(2);
     expect(capped.inScope).toBe(3);
+  });
+
+  it("counts each card's updates with a body, its comments and its files", async () => {
+    await todo("busy", 100);
+    await todo("bare", 200);
+    await db.batch([
+      db.prepare(
+        `INSERT INTO todo_updates (update_id, todo_id, kind, author, body, created_at)
+         VALUES ('u1', 'busy', 'progress', 'a', 'Read the code.', 101),
+                ('u2', 'busy', 'progress', 'a', 'Wrote the fix.', 102),
+                ('u3', 'busy', 'claim', 'a', '', 103)`,
+      ),
+      db.prepare(
+        `INSERT INTO todo_comments (comment_id, todo_id, author, source_client, body, created_at)
+         VALUES ('c1', 'busy', 'owner', 'web', 'Which branch?', 104)`,
+      ),
+      db.prepare(
+        `INSERT INTO objects (object_id, user_id, r2_key, name, content_type, size, sha256, created_at)
+         VALUES ('o1', '${user}', 'u/${user}/objects/o1', 'a.png', 'image/png', 1, '${"0".repeat(64)}', 105)`,
+      ),
+      db.prepare(
+        `INSERT INTO todo_attachments (todo_id, object_id, created_at)
+         VALUES ('busy', 'o1', 105)`,
+      ),
+    ]);
+    const { cards } = await listBoardTodos(db, user, { project: "p" }, 0, 500);
+    const counts = cards.map(({ id, updates, files }) => ({
+      id,
+      updates,
+      files,
+    }));
+    // The claim row has no body, so it is not an update a reader can open.
+    expect(counts).toEqual([
+      { id: "todo:busy", updates: 3, files: 1 },
+      { id: "todo:bare", updates: 0, files: 0 },
+    ]);
   });
 });

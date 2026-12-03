@@ -472,13 +472,17 @@ export async function listBoardTodos(
   doneSince: number,
   limit: number,
 ): Promise<{
-  cards: (ConsoleTodo & { rank: number })[];
+  cards: (ConsoleTodo & { rank: number; updates: number; files: number })[];
   inScope: number;
   olderDone: number;
 }> {
   const window = `AND (state <> 'done' OR COALESCE(completed_at, updated_at) >= ?)`;
   const [listed, counted] = await db.batch<
-    TodoRow & { board_rank: number } & { in_scope: number; older_done: number }
+    TodoRow & {
+      board_rank: number;
+      update_count: number;
+      file_count: number;
+    } & { in_scope: number; older_done: number }
   >([
     todoListStatement(
       db,
@@ -489,7 +493,13 @@ export async function listBoardTodos(
               COALESCE((SELECT o.rank FROM todo_board_order o
                          WHERE o.user_id = todos.user_id
                            AND o.todo_id = todos.todo_id), created_at)
-                AS board_rank`,
+                AS board_rank,
+              (SELECT COUNT(*) FROM todo_updates u
+                WHERE u.todo_id = todos.todo_id AND u.body <> '')
+                + (SELECT COUNT(*) FROM todo_comments c
+                    WHERE c.todo_id = todos.todo_id) AS update_count,
+              (SELECT COUNT(*) FROM todo_attachments a
+                WHERE a.todo_id = todos.todo_id) AS file_count`,
       `${window}
        ORDER BY state = 'done',
                 CASE WHEN state = 'done'
@@ -512,6 +522,8 @@ export async function listBoardTodos(
     cards: listed.results.map((row) => ({
       ...consoleTodo(row),
       rank: row.board_rank,
+      updates: row.update_count,
+      files: row.file_count,
     })),
     inScope: totals?.in_scope ?? 0,
     olderDone: totals?.older_done ?? 0,

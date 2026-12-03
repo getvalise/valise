@@ -6043,12 +6043,19 @@
     list-style: none;
   }
 
+  /*
+   * A card is Todoist's shape with Trello's footer: the circle, the title
+   * and the Move button on the first row; under the title, one wrapped row
+   * of muted icons with counts, then the tags. Everything below the title
+   * hangs from the title's left edge, so the circle stands alone.
+   */
   .board-card {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: calc(var(--space-unit) * 1) calc(var(--space-unit) * 1);
-    padding: calc(var(--space-unit) * 2) calc(var(--space-unit) * 2.5);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: calc(var(--space-unit) * 1) calc(var(--space-unit) * 2);
+    padding: calc(var(--space-unit) * 2) calc(var(--space-unit) * 2)
+      calc(var(--space-unit) * 2) calc(var(--space-unit) * 2.5);
     border: 1px solid var(--border);
     border-radius: calc(var(--radius) - 2px);
     background: var(--background);
@@ -6092,7 +6099,9 @@
   }
 
   .board-card-title {
-    grid-column: 1;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
     margin: 0;
     font-size: 0.875rem;
     font-weight: 500;
@@ -6118,50 +6127,94 @@
     inset: 0;
   }
 
-  .board-card :is(.board-move, .board-card-facts, .tags, .board-blocked) {
+  .board-card
+    :is(.board-check, .board-move, .board-card-facts, .board-blocked) {
     position: relative;
     z-index: 1;
   }
 
+  .board-check {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    align-self: start;
+    padding-top: 0.125rem;
+  }
+
+  .board-check > .check-circle {
+    width: 1rem;
+    height: 1rem;
+  }
+
   .board-card-facts,
-  .board-card > .tags,
   .board-blocked {
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
   }
 
   .board-card-facts {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: calc(var(--space-unit) * 1.5);
+    gap: calc(var(--space-unit) * 1) calc(var(--space-unit) * 2.5);
+    min-width: 0;
     color: var(--muted-foreground);
     font-size: 0.75rem;
+    line-height: 1.25rem;
   }
 
   .board-card-facts:empty {
     display: none;
   }
 
-  .board-claim,
-  .board-tasks {
+  .board-card-facts > .project-chip {
+    font-size: 0.75rem;
+  }
+
+  .board-fact,
+  .board-claim {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .board-claim {
+    min-width: 0;
+    max-width: 100%;
     color: var(--brand-ink);
   }
 
+  .board-claim > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .board-blocked {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
     margin: 0;
     color: var(--danger);
     font-size: 0.75rem;
-    overflow-wrap: anywhere;
   }
 
-  .board-card > .tags {
-    margin: 0;
+  .board-blocked > svg {
+    flex: none;
+  }
+
+  .board-blocked > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The tags flow in the same row as the icons, each wrapping on its own,
+     so a short footer and a tag share a line. The list keeps its role
+     (display: contents keeps list semantics in current engines). */
+  .board-card-facts > .tags {
+    display: contents;
   }
 
   .board-more-tags {
@@ -6174,7 +6227,7 @@
      menu is a popover in the top layer, anchored under the button where the
      browser positions anchors and centred where it does not. */
   .board-move {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 1;
     display: grid;
     width: 1.6rem;
