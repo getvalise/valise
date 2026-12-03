@@ -7,6 +7,17 @@ export const MIN_ARTICLE_SHARE = 0.1;
 /** Bounds what one save sends; the server refuses anything larger. */
 export const MAX_ARTICLE_CHARS = 200_000;
 
+/**
+ * An X post's page. Its post is the article at any length: a post is what
+ * the page is for, and nothing on the server fills the gap later for a save
+ * that already carries an archive.
+ */
+const X_POST =
+  /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}|i\/web|i)\/status\/\d+/i;
+/** An X Article, which a post links to and which has its own page. */
+const X_ARTICLE =
+  /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}|i)\/article\/\d+/i;
+
 const words = (text) => (text.match(/\S+/g) ?? []).length;
 const clean = (value, max) => {
   const text =
@@ -62,6 +73,17 @@ function htmlToText(html) {
     .trim();
 }
 
+/** The X Article the page's post links to, if it links one. */
+function linkedXArticle(doc, pageUrl) {
+  const post = doc.querySelector('article[data-testid="tweet"]');
+  if (!post) return null;
+  for (const link of post.querySelectorAll("a[href]")) {
+    const href = httpUrl(link.getAttribute("href"), pageUrl);
+    if (href && X_ARTICLE.test(href)) return href;
+  }
+  return null;
+}
+
 /**
  * Reads the article out of a document at capture time. Works on clones so the
  * live page is never modified: Defuddle normalizes attributes and strips
@@ -71,11 +93,14 @@ function htmlToText(html) {
 export function extractArticle(doc = document, pageUrl = location.href) {
   const pageText = doc.body?.innerText ?? doc.body?.textContent ?? "";
   const pageWords = words(pageText);
+  const xPost = X_POST.test(pageUrl);
   let defuddled = null;
   try {
     defuddled = new Defuddle(doc.cloneNode(true), {
       url: pageUrl,
       useAsync: false,
+      // A post's replies are other people's words, not the post.
+      ...(xPost ? { includeReplies: false } : {}),
     }).parse();
   } catch {
     defuddled = null;
@@ -83,7 +108,8 @@ export function extractArticle(doc = document, pageUrl = location.href) {
   let content = defuddled?.content ?? "";
   let extractor = "defuddle-0.19";
   let text = content ? htmlToText(content) : "";
-  if (words(text) < MIN_ARTICLE_WORDS) {
+  // Readability on a post's page reads the timeline, not the post.
+  if (!xPost && words(text) < MIN_ARTICLE_WORDS) {
     try {
       const readable = new Readability(doc.cloneNode(true)).parse();
       const readableText = readable?.content
@@ -102,9 +128,10 @@ export function extractArticle(doc = document, pageUrl = location.href) {
   // Prose, not link text, has to clear the bar: an extractor that falls back
   // to a page of navigation returns plenty of words and no article.
   const proseWords = wordCount - (content ? linkWords(content) : 0);
-  const detected =
-    proseWords >= MIN_ARTICLE_WORDS &&
-    proseWords >= MIN_ARTICLE_SHARE * Math.max(pageWords, wordCount);
+  const detected = xPost
+    ? wordCount > 0
+    : proseWords >= MIN_ARTICLE_WORDS &&
+      proseWords >= MIN_ARTICLE_SHARE * Math.max(pageWords, wordCount);
   let markdown = "";
   if (detected) {
     try {
@@ -133,5 +160,6 @@ export function extractArticle(doc = document, pageUrl = location.href) {
     leadImage: httpUrl(defuddled?.image, pageUrl),
     description: clean(defuddled?.description, 1000),
     language: clean(defuddled?.language || doc.documentElement.lang, 35),
+    xArticleUrl: xPost ? linkedXArticle(doc, pageUrl) : null,
   };
 }

@@ -1377,6 +1377,12 @@
     overflow-wrap: anywhere;
   }
 
+  /* A post that links an X Article gives a line to the link, so Save stays
+     in view. */
+  .capture-article:has(#x-article:not([hidden])) blockquote {
+    -webkit-line-clamp: 2;
+  }
+
   /* "or" between the password and Google, set on the stud line. */
   .auth-or {
     display: flex;

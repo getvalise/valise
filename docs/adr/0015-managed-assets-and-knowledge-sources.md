@@ -81,6 +81,49 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-12-03, the extension saves an X post as its article. Owner, asking
+  what the extension does on an X Article, approved the fix the same day.
+  On an Article's own page (`x.com/<handle>/article/<id>`) Defuddle's X
+  Article extractor already reads the whole text. On a post's page
+  (`x.com/<handle>/status/<id>`) the post is a few dozen words, under the
+  150-word floor, so the popup said "No article on this page", the archive
+  was kept, and nothing filled the gap: the drain skips a source with any
+  captured article row. Now a status page's post is a detected article at
+  any length, as the server's `valise-x-embed-1` already treats one;
+  Defuddle runs with `includeReplies: false`, so other people's replies are
+  not saved as the post, and the Readability fallback is skipped, since on
+  a status page it reads the timeline. When the post links an X Article
+  (an `/article/<id>` link inside the first `article[data-testid="tweet"]`),
+  the popup says so and links it, because the Article is a page of its own
+  and its text is saved there.
+
+  Interaction contract. User job: save an X post, or the Article it links,
+  with its text. Default populated view: on a status page the popup shows
+  "Save article" with the post's byline and opening lines. Primary action:
+  save. Disclosed details: the line "Links an X Article: open it to save its
+  text." when it links one, with the excerpt clamped to two lines so Save
+  stays in view in the 600px popup. Failure states: a status page whose
+  post Defuddle cannot find has no words and says "No article on this
+  page", as before. Loading budget: unchanged, one extraction when the
+  popup opens. Evidence boundary: Playwright on an X-shaped fixture page
+  routed at x.com: the extractor detects the 34-word post, leaves the reply
+  out and finds the linked Article, and the same page elsewhere keeps the
+  floor; the real popup shows the excerpt and the Article link with Save in
+  view, and saves the post as an article. No live x.com page is read in
+  tests.
+
+  By-hand migration 0090 repairs what the drain did before #62's notes
+  guard. On 2026-11-30, between #60 and #62, it stored X's 30-word embed
+  post as the article of 10 X bookmarks whose notes already held the post,
+  so the reader showed the embed and called it the article. Two of them,
+  `src_9df89ca2` and `src_d12a5240`, also held an X Article in their notes,
+  where the X bookmarks recipe had put it: they get a revision 2 whose
+  notes keep the post and whose article (`x-bookmarks-recipe`) is the
+  Article. The other eight lose the embed article, and all ten are made due
+  so the drain re-summarises and re-projects them without asking X. The
+  recipe now sends an Article as `article` (dumkydewilde/tools, branch
+  `docs/x-bookmarks-recipe`).
+
 - 2026-12-03, highlights belong to a source. Owner, 2026-12-03: "I'd like
   to add something that will allow me to replace raindrop.io to valise:
   highlighting", in the reader and from the page itself. Owner decisions the
