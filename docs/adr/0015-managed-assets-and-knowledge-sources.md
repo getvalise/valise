@@ -81,6 +81,35 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-12-03, the extension saves an X post as its article. Owner, asking
+  what the extension does on an X Article, approved the fix the same day.
+  On an Article's own page (`x.com/<handle>/article/<id>`) Defuddle's X
+  Article extractor already reads the whole text. On a post's page
+  (`x.com/<handle>/status/<id>`) the post is a few dozen words, under the
+  150-word floor, so the popup said "No article on this page", the archive
+  was kept, and nothing filled the gap: the drain skips a source with any
+  captured article row. Now a status page's post is a detected article at
+  any length, as the server's `valise-x-embed-1` already treats one;
+  Defuddle runs with `includeReplies: false`, so other people's replies are
+  not saved as the post, and the Readability fallback is skipped, since on
+  a status page it reads the timeline. When the post links an X Article
+  (an `/article/<id>` link inside the first `article[data-testid="tweet"]`),
+  the popup says so and links it, because the Article is a page of its own
+  and its text is saved there.
+
+  Interaction contract. User job: save an X post, or the Article it links,
+  with its text. Default populated view: on a status page the popup shows
+  "Save article" with the post's byline and opening lines. Primary action:
+  save. Disclosed details: the line "Links an X Article: open it to save its
+  text." when it links one, with the excerpt clamped to two lines so Save
+  stays in view in the 600px popup. Failure
+  states: a status page whose post Defuddle cannot find has no words and
+  says "No article on this page", as before. Loading budget: unchanged, one
+  extraction when the popup opens. Evidence boundary: a Playwright spec on
+  an X-shaped fixture page (post detected at 30-odd words, replies left
+  out, the linked Article found; a page that is not a status page keeps the
+  floor). No live x.com page is read in tests.
+
 - 2026-12-03, highlights belong to a source. Owner, 2026-12-03: "I'd like
   to add something that will allow me to replace raindrop.io to valise:
   highlighting", in the reader and from the page itself. Owner decisions the

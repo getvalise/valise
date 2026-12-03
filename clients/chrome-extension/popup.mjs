@@ -188,6 +188,9 @@ function showArticle(previewed) {
   // An svg has no `hidden` property, only the attribute.
   get("save-article-icon").toggleAttribute("hidden", !article);
   get("save-bookmark-icon").toggleAttribute("hidden", Boolean(article));
+  // A post's own text is short; the Article it links is a page of its own.
+  get("x-article").hidden = !found?.xArticleUrl;
+  if (found?.xArticleUrl) get("x-article-link").href = found.xArticleUrl;
   if (!article) return;
   get("article-byline").textContent = [
     article.authors.length ? `By ${names(article.authors)}` : null,

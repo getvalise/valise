@@ -13,6 +13,8 @@ export type ExtractedArticle = {
   leadImage: string | null;
   description: string | null;
   language: string | null;
+  /** On an X post's page, the X Article the post links to. */
+  xArticleUrl?: string | null;
 };
 /** A file the archive's HTML refers to by name, such as page.css or img-001.png. */
 export type ArchiveResource = {

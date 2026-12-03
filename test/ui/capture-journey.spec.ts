@@ -563,3 +563,66 @@ test("J1 capture: the archive keeps the page's stylesheet and images in one fold
     await context.close();
   }
 });
+
+test("J1 capture: an X post saves as its article and the popup links the X Article it points to", async ({
+  baseURL,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const extension = await launchExtension(testInfo.outputPath("extension"));
+  const { context, openPopup } = extension;
+  try {
+    const suffix = Math.random().toString(36).slice(2, 10);
+    const html = (
+      await readFile(
+        new URL("./fixtures/x-post-capture.html", import.meta.url),
+        "utf8",
+      )
+    ).replace(
+      "The harbour survey is out.",
+      `The harbour survey ${suffix} is out.`,
+    );
+    await context.route("https://x.com/**", (route) =>
+      route.fulfill({ contentType: "text/html; charset=utf-8", body: html }),
+    );
+    const consolePage = await connectWithToken(extension, baseURL!, suffix);
+    const page = await context.newPage();
+    await page.goto(`https://x.com/wrenhalvorsen/status/19${Date.now()}`);
+    const popup = await openPopup(page);
+    await expect(popup.locator("#capture")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await expect(popup.locator("#no-article")).toBeHidden();
+    await expect(popup.locator("#article-excerpt")).toContainText(
+      `The harbour survey ${suffix} is out.`,
+    );
+    await expect(popup.locator("#article-excerpt")).not.toContainText(
+      "Brightwater",
+    );
+    await expect(popup.locator("#x-article")).toBeVisible();
+    await expect(popup.locator("#x-article-link")).toHaveAttribute(
+      "href",
+      "https://x.com/wrenhalvorsen/article/1900000000000000002",
+    );
+    await popup.screenshot({ path: testInfo.outputPath("popup-x-post.png") });
+    // The extra line leaves Save reachable without scrolling.
+    const box = await popup
+      .getByRole("button", { name: "Save article", exact: true })
+      .boundingBox();
+    const height = (await popup.evaluate("window.innerHeight")) as number;
+    expect(box && box.y + box.height).toBeLessThanOrEqual(height);
+    await popup
+      .getByRole("button", { name: "Save article", exact: true })
+      .click();
+    await expect(popup.locator("#status")).toHaveText(
+      /^Saved article \(\d+ words/,
+      {
+        timeout: 20_000,
+      },
+    );
+    await popup.close();
+    await consolePage.close();
+  } finally {
+    await context.close();
+  }
+});
