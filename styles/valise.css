@@ -5953,7 +5953,10 @@
    * a board of the window's height, so a card can be dropped at the end of a
    * column whose end is not on screen. Below 48rem one column shows at a
    * time, snapping, with the next one's edge in view and a row of names to
-   * jump between them.
+   * jump between them. On desktop the board takes the window's width rather
+   * than the console's 72rem cap: columns grow from 15rem to 22rem to share
+   * it, and past six at 22rem the rest stays empty on the right, so a card
+   * never becomes a line too long to scan.
    */
   .board-wrap {
     display: grid;
@@ -5979,7 +5982,7 @@
 
   .board {
     display: grid;
-    grid-auto-columns: minmax(15rem, 1fr);
+    grid-auto-columns: minmax(15rem, 22rem);
     grid-auto-flow: column;
     gap: calc(var(--space-unit) * 2);
     align-items: start;
