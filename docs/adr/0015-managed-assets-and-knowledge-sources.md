@@ -102,13 +102,27 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   "Save article" with the post's byline and opening lines. Primary action:
   save. Disclosed details: the line "Links an X Article: open it to save its
   text." when it links one, with the excerpt clamped to two lines so Save
-  stays in view in the 600px popup. Failure
-  states: a status page whose post Defuddle cannot find has no words and
-  says "No article on this page", as before. Loading budget: unchanged, one
-  extraction when the popup opens. Evidence boundary: a Playwright spec on
-  an X-shaped fixture page (post detected at 30-odd words, replies left
-  out, the linked Article found; a page that is not a status page keeps the
-  floor). No live x.com page is read in tests.
+  stays in view in the 600px popup. Failure states: a status page whose
+  post Defuddle cannot find has no words and says "No article on this
+  page", as before. Loading budget: unchanged, one extraction when the
+  popup opens. Evidence boundary: Playwright on an X-shaped fixture page
+  routed at x.com: the extractor detects the 34-word post, leaves the reply
+  out and finds the linked Article, and the same page elsewhere keeps the
+  floor; the real popup shows the excerpt and the Article link with Save in
+  view, and saves the post as an article. No live x.com page is read in
+  tests.
+
+  By-hand migration 0090 repairs what the drain did before #62's notes
+  guard. On 2026-11-30, between #60 and #62, it stored X's 30-word embed
+  post as the article of 10 X bookmarks whose notes already held the post,
+  so the reader showed the embed and called it the article. Two of them,
+  `src_9df89ca2` and `src_d12a5240`, also held an X Article in their notes,
+  where the X bookmarks recipe had put it: they get a revision 2 whose
+  notes keep the post and whose article (`x-bookmarks-recipe`) is the
+  Article. The other eight lose the embed article, and all ten are made due
+  so the drain re-summarises and re-projects them without asking X. The
+  recipe now sends an Article as `article` (dumkydewilde/tools, branch
+  `docs/x-bookmarks-recipe`).
 
 - 2026-12-03, highlights belong to a source. Owner, 2026-12-03: "I'd like
   to add something that will allow me to replace raindrop.io to valise:
