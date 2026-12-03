@@ -2,7 +2,7 @@ import { expect, goto, mcp, test } from "./fixtures/session";
 
 /**
  * The author lens: a byline on a saved page links to the author, the author
- * page gathers their items and the highlights saved from them, and a short
+ * page gathers their items and the passages highlighted in them, and a short
  * spelling of the same name lands on the same page. Synthetic people only.
  */
 test("follows a byline to an author page with their items and highlights, at desktop and 320px", async ({
@@ -42,12 +42,14 @@ test("follows a byline to an author page with their items and highlights, at des
     authors: [`I ${surname}`],
   });
   await mcp(request, "save_source", {
-    kind: "reference",
-    title: `Tidal ledgers ${run} — Highlight`,
-    url,
-    tags: [run],
-    notes:
-      "Captured text selection from the page.\n\nSelected text:\nA structure can succeed at its job and still cause a problem nobody asked it to solve.\n\nContext before:\nShe wrote that",
+    id: article.id,
+    highlights: [
+      {
+        quote:
+          "A structure can succeed at its job and still cause a problem nobody asked it to solve.",
+        prefix: "She wrote that ",
+      },
+    ],
   });
 
   for (const width of [1280, 320]) {

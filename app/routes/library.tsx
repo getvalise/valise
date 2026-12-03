@@ -275,14 +275,23 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   // the fallback pane instead.
   const mounted = view === "pages" ? htmlFiles : assets;
   const detailsSource = sourceIdOf(params.get("details") ?? "");
-  const [openArticle, openEnrichment, enrichment, ratings] = await Promise.all([
+  const [
+    openArticle,
+    openEnrichment,
+    openHighlights,
+    enrichment,
+    ratings,
+    highlightCounts,
+  ] = await Promise.all([
     detailsSource ? sourcesStore.article(detailsSource) : null,
     detailsSource ? sourcesStore.enrichment(detailsSource) : null,
+    detailsSource ? sourcesStore.highlights(detailsSource) : [],
     sourcesStore.enrichmentStatus(),
     library.ratings(
       "source",
       sources.map((source) => source.sourceId),
     ),
+    sourcesStore.highlightCounts(sources.map((source) => source.sourceId)),
   ]);
   const detailAssetId = assetIdOf(params.get("details") ?? "");
   // A deep link may name a non-representative member or a file on another
@@ -340,6 +349,12 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     adding: params.get("add"),
     openArticle,
     openEnrichment,
+    openHighlights: openHighlights.map((h) => ({
+      highlightId: h.highlightId,
+      quote: h.quote,
+      note: h.note,
+    })),
+    highlightCounts: Object.fromEntries(highlightCounts),
     enrichment,
     ratings,
     assets,
@@ -1418,6 +1433,14 @@ export default function Library({ loaderData }: Route.ComponentProps) {
                       ? loaderData.openEnrichment
                       : null
                   }
+                  highlights={
+                    loaderData.expanded === sourceRef(source.sourceId)
+                      ? loaderData.openHighlights
+                      : []
+                  }
+                  highlightCount={
+                    loaderData.highlightCounts[source.sourceId] ?? 0
+                  }
                   importBackupIds={loaderData.importBackupIds}
                   stars={loaderData.ratings[source.sourceId] ?? null}
                 />
@@ -2397,11 +2420,17 @@ function SourceCard({
   importBackupIds,
   article,
   enrichment,
+  highlights,
+  highlightCount,
   maxBytes,
   stars,
 }: {
   /** The owner's 1 to 3 stars, or null when unrated. */
   stars: 1 | 2 | 3 | null;
+  /** The opened source's live highlights, oldest first; empty when closed. */
+  highlights: PaneHighlight[];
+  /** Live highlights on this source, for the byline. */
+  highlightCount: number;
   article: SourceArticle | null;
   enrichment: SourceEnrichment | null;
   source: Source;
@@ -2495,7 +2524,12 @@ function SourceCard({
       <Editable {...field("title")} defaultValue={source.title} label="Title">
         <h3>{source.title}</h3>
       </Editable>
-      <SourceByline source={source} stars={stars} snapshot={!!snapshot} />
+      <SourceByline
+        highlights={highlightCount}
+        source={source}
+        stars={stars}
+        snapshot={!!snapshot}
+      />
       <LibraryLabels
         project={source.project}
         tags={source.tags}
@@ -2566,6 +2600,11 @@ function SourceCard({
               {text.from === "notes" ? (
                 <ShownWholeNote enrichment={enrichment} text={text} />
               ) : null}
+              <HighlightsSection
+                highlights={highlights}
+                readable={!!article?.detected || !!source.notes.trim()}
+                sourceId={source.sourceId}
+              />
               {/* A set and its suggestions read as one group. */}
               <div className="grid gap-2">
                 <Editable
@@ -2762,14 +2801,66 @@ function SnapshotSection({ snapshot }: { snapshot: Source["assets"][number] }) {
   );
 }
 
+type PaneHighlight = { highlightId: string; quote: string; note: string };
+
+/**
+ * The opened source's highlights, each a quote linking to its passage in the
+ * reader, where they are made and edited (ADR-0015, 2026-12-03).
+ */
+function HighlightsSection({
+  highlights,
+  sourceId,
+  readable,
+}: {
+  highlights: PaneHighlight[];
+  sourceId: string;
+  /** Whether the reader has text to highlight in. */
+  readable: boolean;
+}) {
+  if (!highlights.length && !readable) return null;
+  return (
+    <DetailSection title="Highlights">
+      {highlights.length ? (
+        <ol aria-label="Highlights" className="m-0 grid list-none gap-3 p-0">
+          {highlights.map((highlight) => (
+            <li key={highlight.highlightId}>
+              <blockquote className="m-0 border-l-2 border-[var(--highlight)] pl-3">
+                <Link
+                  className="whitespace-pre-line text-foreground no-underline hover:underline"
+                  to={`${readerHref(sourceId)}#${highlight.highlightId}`}
+                >
+                  {highlight.quote}
+                </Link>
+              </blockquote>
+              {highlight.note ? (
+                <p className="muted mt-1 mb-0 whitespace-pre-line pl-[calc(0.75rem+2px)]">
+                  {highlight.note}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="muted m-0">
+          None yet. <Link to={readerHref(sourceId)}>Open it in the reader</Link>
+          , select a passage and choose Highlight.
+        </p>
+      )}
+    </DetailSection>
+  );
+}
+
 /** Who wrote it, where, when it was published and saved, then what capture found. */
 function SourceByline({
   source,
   stars,
+  highlights = 0,
   snapshot = false,
 }: {
   source: Source;
   stars: 1 | 2 | 3 | null;
+  /** Live highlights on the source. */
+  highlights?: number;
   /** Whether a full-page snapshot belongs to it. */
   snapshot?: boolean;
 }) {
@@ -2781,6 +2872,11 @@ function SourceByline({
     ),
     <Day key="saved" label="Saved" seconds={source.createdAt} />,
     snapshot ? <span key="snapshot">Snapshot</span> : null,
+    highlights ? (
+      <span key="highlights">
+        {highlights} {highlights === 1 ? "highlight" : "highlights"}
+      </span>
+    ) : null,
     stars ? <RatingStars key="stars" stars={stars} /> : null,
   ].filter(Boolean);
   const names = source.authors;

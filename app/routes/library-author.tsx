@@ -1,10 +1,10 @@
 import { Link } from "react-router";
 import { ItemList, ItemRow } from "~/components/item-list";
 import { ApplicationShell, Empty, TagLinks } from "~/components/ui";
-import { highlightQuote } from "~/concepts/authors";
 import { sourceRef } from "~/concepts/sources";
 import { requireConsoleActor } from "~/console/context.server";
 import { LibraryNav } from "~/features/library/nav";
+import { readerHref } from "~/features/library/presentation";
 import type { Route } from "./+types/library-author";
 
 export async function loader({ context, request, params }: Route.LoaderArgs) {
@@ -112,13 +112,17 @@ export default function AuthorPage({ loaderData }: Route.ComponentProps) {
         {highlights.length ? (
           <ItemList className="author-highlights" label="Highlights">
             {highlights.map((highlight) => {
-              const quote = highlightQuote(highlight.notes);
+              const quote = highlight.quote;
               return (
                 <ItemRow
-                  description={`From ${highlight.title.replace(/ — Highlight$/, "")}`}
-                  href={itemHref(highlight.title, highlight.sourceId)}
+                  description={
+                    highlight.note
+                      ? `${highlight.note} — from ${highlight.title}`
+                      : `From ${highlight.title}`
+                  }
+                  href={`${readerHref(highlight.sourceId)}#${highlight.highlightId}`}
                   className={stackOnPhone}
-                  key={highlight.sourceId}
+                  key={highlight.highlightId}
                   meta={
                     <time
                       dateTime={new Date(
@@ -135,8 +139,8 @@ export default function AuthorPage({ loaderData }: Route.ComponentProps) {
           </ItemList>
         ) : (
           <Empty>
-            No highlights from {author.name} yet. Select a passage on one of
-            their pages and choose Save selection as highlight in the extension.
+            No highlights from {author.name} yet. Select a passage in one of
+            their items in the reader and choose Highlight.
           </Empty>
         )}
       </section>

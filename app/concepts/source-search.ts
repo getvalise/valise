@@ -21,6 +21,10 @@ export function sourceSearchStatements(
              COALESCE(s.url, '') || char(10) ||
              COALESCE((SELECT group_concat(value, ' ') FROM json_each(s.authors_json) WHERE type = 'text'), '') || char(10) ||
              s.notes || char(10) ||
+             COALESCE((SELECT group_concat(h.quote || CASE WHEN h.note != '' THEN char(10) || h.note ELSE '' END, char(10))
+               FROM (SELECT quote, note FROM source_highlights
+                      WHERE source_id = s.source_id AND user_id = s.user_id AND removed_at IS NULL
+                      ORDER BY created_at, rowid) h), '') || char(10) ||
              COALESCE(e.summary, '') || char(10) ||
              COALESCE((SELECT group_concat(value, '; ') FROM json_each(e.concepts_json) WHERE type = 'text'), '') || char(10) ||
              CASE WHEN e.passages_json IS NOT NULL THEN '' ELSE COALESCE((SELECT sa.text FROM source_articles sa

@@ -17,6 +17,11 @@ import { SUBJECT_KINDS } from "~/concepts/memory-subjects";
 import { MEMORY_TYPES } from "~/concepts/memory-types";
 import { MAX_ARTICLE_CHARS } from "~/concepts/source-articles";
 import {
+  HIGHLIGHT_CONTEXT_MAX,
+  HIGHLIGHT_NOTE_MAX,
+  HIGHLIGHT_QUOTE_MAX,
+} from "~/concepts/source-highlights";
+import {
   MAX_AUTHORS,
   MAX_NOTES_LENGTH,
   MAX_SOURCE_ASSETS,
@@ -1666,6 +1671,29 @@ export const saveSourceInput = z
       .describe(
         "Only from a client that extracted the article from the live page at capture: its text and the page's metadata. Searchable. Never write your own summary here; that belongs in notes.",
       ),
+    highlights: z
+      .array(
+        z.object({
+          quote: z.string().trim().min(1).max(HIGHLIGHT_QUOTE_MAX),
+          prefix: z
+            .string()
+            .max(HIGHLIGHT_CONTEXT_MAX * 4)
+            .optional()
+            .describe("Text just before the quote, to tell repeats apart."),
+          suffix: z
+            .string()
+            .max(HIGHLIGHT_CONTEXT_MAX * 4)
+            .optional()
+            .describe("Text just after the quote."),
+          note: z.string().trim().max(HIGHLIGHT_NOTE_MAX).optional(),
+        }),
+      )
+      .min(1)
+      .max(50)
+      .optional()
+      .describe(
+        "Passages marked in the page, quoted exactly, each with an optional note. Added to the source; one already on it is not added twice.",
+      ),
     check: z
       .boolean()
       .optional()
@@ -1686,14 +1714,40 @@ export const saveSourceInput = z
         ctx.addIssue({ code: "custom", path: ["kind"], message: "required" });
       if (input.title === undefined)
         ctx.addIssue({ code: "custom", path: ["title"], message: "required" });
-    } else if (input.expected_revision === undefined) {
+    } else if (
+      input.expected_revision === undefined &&
+      !highlightsOnly(input)
+    ) {
       ctx.addIssue({
         code: "custom",
         path: ["expected_revision"],
-        message: "required with id",
+        message: "required with id, unless the save only adds highlights",
       });
     }
   });
+
+/**
+ * A save that only adds highlights to a source already saved: no field of
+ * the source changes, so it makes no revision and needs none. `kind`, `url`
+ * and `title` are allowed because they find or would create the bookmark.
+ */
+export function highlightsOnly(input: {
+  readonly highlights?: readonly unknown[];
+}): boolean {
+  if (!input.highlights?.length) return false;
+  const finding = new Set([
+    "id",
+    "expected_revision",
+    "kind",
+    "url",
+    "title",
+    "highlights",
+    "check",
+  ]);
+  return Object.entries(input).every(
+    ([key, value]) => finding.has(key) || value === undefined,
+  );
+}
 
 const savedSourceRecord = z.looseObject({
   id: sourceId,
@@ -1717,6 +1771,15 @@ const savedSourceRecord = z.looseObject({
     .looseObject({ detected: z.boolean(), word_count: z.number() })
     .nullable(),
   published_at: z.number().nullable(),
+  highlights: z
+    .array(
+      z.looseObject({
+        id: z.string(),
+        quote: z.string(),
+        note: z.string(),
+      }),
+    )
+    .optional(),
   images: z
     .array(
       z.looseObject({

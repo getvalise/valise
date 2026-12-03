@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   authorSlug,
   groupAuthors,
-  highlightQuote,
   listAuthors,
   readAuthor,
 } from "~/concepts/authors";
+import { addHighlights } from "~/concepts/source-highlights";
 import { saveSource, setSourceArchived } from "~/concepts/sources";
 
 const provenance = (userId = "local") => ({
@@ -19,6 +19,7 @@ const provenance = (userId = "local") => ({
 afterEach(async () => {
   for (const table of [
     "search_docs",
+    "source_highlights",
     "source_articles",
     "source_revision_assets",
     "source_revisions",
@@ -70,7 +71,7 @@ describe("groupAuthors", () => {
 });
 
 describe("author view", () => {
-  it("collects an author's items and the highlights saved from their pages", async () => {
+  it("collects an author's items and the passages highlighted in them", async () => {
     const url = "https://example.com/wardley-maps";
     const article = await saveSource(
       env,
@@ -107,16 +108,12 @@ describe("author view", () => {
       },
       provenance(),
     );
-    await saveSource(
-      env,
-      {
-        kind: "reference",
-        title: "On being lost — Highlight",
-        url,
-        notes:
-          "Captured text selection from the page.\n\nSelected text:\nAll models are wrong.\n\nContext before:\nAs ever,",
-      },
+    await addHighlights(
+      env.DB,
+      article.sourceId,
+      [{ quote: "All models are wrong.", prefix: "As ever, ", note: "Box" }],
       provenance(),
+      1_000,
     );
     const archived = await saveSource(
       env,
@@ -159,8 +156,13 @@ describe("author view", () => {
       wordCount: 2400,
       detected: true,
     });
-    expect(view?.highlights.map((h) => highlightQuote(h.notes))).toEqual([
-      "All models are wrong.",
+    expect(view?.highlights).toEqual([
+      expect.objectContaining({
+        sourceId: article.sourceId,
+        title: "On being lost",
+        quote: "All models are wrong.",
+        note: "Box",
+      }),
     ]);
     expect(await readAuthor(env.DB, "local", "nobody")).toBeNull();
   });

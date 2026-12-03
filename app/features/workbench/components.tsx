@@ -56,6 +56,7 @@ const ROLES = [
   ["--input", "field borders"],
   ["--strong-rule", "control outlines"],
   ["--ring", "focus"],
+  ["--highlight", "a passage the owner highlighted in the reader"],
 ] as const;
 
 const SIGNALS = [

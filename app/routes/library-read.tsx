@@ -1,9 +1,10 @@
-import { Link } from "react-router";
+import { data, Link } from "react-router";
 import { Markdown } from "~/components/markdown";
 import { ApplicationShell, Empty } from "~/components/ui";
 import { assetRef } from "~/concepts/assets";
 import { authorSlug } from "~/concepts/authors";
 import { FETCH_EXTRACTOR } from "~/concepts/source-fetch";
+import { HighlightRefused, highlightIdOf } from "~/concepts/source-highlights";
 import { sourceIdOf, sourceRef } from "~/concepts/sources";
 import { X_EXTRACTOR } from "~/concepts/x-posts";
 import {
@@ -11,6 +12,7 @@ import {
   requireSameOriginAction,
 } from "~/console/context.server";
 import { afterSave } from "~/console/forms.server";
+import { Highlighter } from "~/features/library/highlights";
 import {
   pageHost,
   publishedDate,
@@ -35,7 +37,10 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     throw new Response("No saved item has this id.", { status: 404 });
   // Reading an item is the use search orders by; it never fails the page.
   await actor.store.library.recordUse("source", source.sourceId, "opened");
-  const stars = await actor.store.library.rating("source", source.sourceId);
+  const [stars, highlights] = await Promise.all([
+    actor.store.library.rating("source", source.sourceId),
+    actor.store.sources.highlights(source.sourceId, { removed: true }),
+  ]);
   const article =
     source.article && "markdown" in source.article ? source.article : null;
   const archive = source.assets.find(
@@ -43,6 +48,15 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   );
   return {
     stars,
+    editing: new URL(request.url).searchParams.get("edit") ?? undefined,
+    highlights: highlights.map((h) => ({
+      highlightId: h.highlightId,
+      quote: h.quote,
+      prefix: h.prefix,
+      suffix: h.suffix,
+      note: h.note,
+      removedAt: h.removedAt,
+    })),
     sourceId: source.sourceId,
     title: source.title,
     url: source.url,
@@ -71,7 +85,11 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   };
 }
 
-/** Sets or clears the item's rating; the only write the reader makes. */
+/**
+ * The reader's writes: the rating, and highlights (add, note, remove,
+ * restore). A highlight the reader cannot save answers with the reason as
+ * data, so the fetcher that posted it can say so beside the text.
+ */
 export async function action({ context, request, params }: Route.ActionArgs) {
   requireSameOriginAction(request);
   const actor = await requireConsoleActor(context, request);
@@ -80,13 +98,67 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   if (!source)
     throw new Response("No saved item has this id.", { status: 404 });
   const form = await request.formData();
+  const back = new URL(request.url).pathname;
+  const intent = form.get("intent");
+  if (intent === "highlight") {
+    try {
+      await actor.store.sources.addHighlights(source.sourceId, [
+        {
+          quote: String(form.get("quote") ?? ""),
+          prefix: String(form.get("prefix") ?? ""),
+          suffix: String(form.get("suffix") ?? ""),
+          note: String(form.get("note") ?? ""),
+        },
+      ]);
+    } catch (error) {
+      if (error instanceof HighlightRefused)
+        return data({ error: error.message }, { status: 400 });
+      throw error;
+    }
+    return afterSave(form, back);
+  }
+  if (
+    intent === "highlight-note" ||
+    intent === "highlight-remove" ||
+    intent === "highlight-restore"
+  ) {
+    const id = highlightIdOf(String(form.get("id") ?? ""));
+    const owned = id
+      ? (
+          await actor.store.sources.highlights(source.sourceId, {
+            removed: true,
+          })
+        ).some((h) => h.highlightId === id)
+      : false;
+    if (!id || !owned)
+      throw new Response("No highlight with this id is on this item.", {
+        status: 404,
+      });
+    try {
+      if (intent === "highlight-note")
+        await actor.store.sources.setHighlightNote(
+          id,
+          String(form.get("value") ?? ""),
+        );
+      else
+        await actor.store.sources.setHighlightRemoved(
+          id,
+          intent === "highlight-remove",
+        );
+    } catch (error) {
+      if (error instanceof HighlightRefused)
+        throw new Response(error.message, { status: 400 });
+      throw error;
+    }
+    return afterSave(form, back);
+  }
   const stars = postedStars(form);
-  if (form.get("intent") !== "rate" || stars === null)
+  if (intent !== "rate" || stars === null)
     throw new Response("A rating is 1 to 3 stars, or 0 to clear.", {
       status: 400,
     });
   await actor.store.library.setRating("source", source.sourceId, stars || null);
-  return afterSave(form, new URL(request.url).pathname);
+  return afterSave(form, back);
 }
 
 export default function ReaderPage({ loaderData }: Route.ComponentProps) {
@@ -100,6 +172,8 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
     archive,
     archivedAt,
     stars,
+    editing,
+    highlights,
   } = loaderData;
   const back = `/library?${new URLSearchParams({ q: title.slice(0, 200), details: sourceRef(sourceId) })}`;
   const published = publishedDate(article?.published ?? null);
@@ -162,67 +236,81 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
           </ReaderLine>
           <RatingControl stars={stars} />
         </ReaderHeader>
-        {notes ? (
-          <ReaderBody label="Notes">
-            <h3 className="eyebrow mt-0 mb-2">Notes</h3>
-            <Markdown>{notes}</Markdown>
-            {article?.detected ? null : (
-              <p className="muted mt-4">
+        <Highlighter
+          action={`/library/read/${sourceId}`}
+          editing={editing}
+          highlights={highlights}
+        >
+          {notes ? (
+            <ReaderBody label="Notes">
+              <h3 className="eyebrow mt-0 mb-2" data-quote-skip>
+                Notes
+              </h3>
+              <Markdown>{notes}</Markdown>
+              {article?.detected ? null : (
+                <p className="muted mt-4" data-quote-skip>
+                  {article
+                    ? "No article was found on the page when it was saved."
+                    : "No article text was saved for this item."}{" "}
+                  {archive
+                    ? "The archived copy keeps the whole page."
+                    : url
+                      ? "Open the original page for the rest."
+                      : ""}
+                </p>
+              )}
+            </ReaderBody>
+          ) : null}
+          {article?.detected ? (
+            <ReaderBody label="Article text">
+              {notes ? (
+                <h3 className="eyebrow mt-8 mb-2" data-quote-skip>
+                  Article
+                </h3>
+              ) : null}
+              <Markdown>{article.markdown}</Markdown>
+            </ReaderBody>
+          ) : notes ? null : (
+            <div data-quote-skip>
+              <Empty>
                 {article
-                  ? "No article was found on the page when it was saved."
+                  ? `No article was found on this page when it was saved (${article.wordCount.toLocaleString("en-US")} of ${article.pageWordCount.toLocaleString("en-US")} words looked like prose), so there is nothing to read here.`
                   : "No article text was saved for this item."}{" "}
                 {archive
                   ? "The archived copy keeps the whole page."
                   : url
-                    ? "Open the original page for the rest."
+                    ? "Open the original page to read it."
                     : ""}
-              </p>
-            )}
-          </ReaderBody>
-        ) : null}
+              </Empty>
+            </div>
+          )}
+        </Highlighter>
         {article?.detected ? (
-          <>
-            <ReaderBody label="Article text">
-              {notes ? <h3 className="eyebrow mt-8 mb-2">Article</h3> : null}
-              <Markdown>{article.markdown}</Markdown>
-            </ReaderBody>
-            <ReaderFooter>
-              {article.extractor === X_EXTRACTOR
-                ? "Read by Valise from X's embed of the post"
-                : article.extractor === FETCH_EXTRACTOR
-                  ? "Fetched from the page by Valise"
-                  : `Extracted from the page at capture by ${article.extractor}`}{" "}
-              on{" "}
-              {new Date(article.createdAt * 1000).toLocaleDateString("en-GB", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-                timeZone: "UTC",
-              })}
-              .{" "}
-              {article.truncated
-                ? article.extractor === X_EXTRACTOR
-                  ? "X's embed gives only the start of a long post; the rest is on X. "
-                  : "The text was cut at 200,000 characters; the rest is in the original. "
-                : ""}
-              Images are links, so reading loads nothing from the original site.{" "}
-              {archive
-                ? "The archived copy keeps the whole page as it was."
-                : "No page archive was kept; this text is the saved copy."}
-            </ReaderFooter>
-          </>
-        ) : notes ? null : (
-          <Empty>
-            {article
-              ? `No article was found on this page when it was saved (${article.wordCount.toLocaleString("en-US")} of ${article.pageWordCount.toLocaleString("en-US")} words looked like prose), so there is nothing to read here.`
-              : "No article text was saved for this item."}{" "}
+          <ReaderFooter>
+            {article.extractor === X_EXTRACTOR
+              ? "Read by Valise from X's embed of the post"
+              : article.extractor === FETCH_EXTRACTOR
+                ? "Fetched from the page by Valise"
+                : `Extracted from the page at capture by ${article.extractor}`}{" "}
+            on{" "}
+            {new Date(article.createdAt * 1000).toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              timeZone: "UTC",
+            })}
+            .{" "}
+            {article.truncated
+              ? article.extractor === X_EXTRACTOR
+                ? "X's embed gives only the start of a long post; the rest is on X. "
+                : "The text was cut at 200,000 characters; the rest is in the original. "
+              : ""}
+            Images are links, so reading loads nothing from the original site.{" "}
             {archive
-              ? "The archived copy keeps the whole page."
-              : url
-                ? "Open the original page to read it."
-                : ""}
-          </Empty>
-        )}
+              ? "The archived copy keeps the whole page as it was."
+              : "No page archive was kept; this text is the saved copy."}
+          </ReaderFooter>
+        ) : null}
       </ReaderArticle>
     </ApplicationShell>
   );

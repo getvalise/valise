@@ -81,6 +81,76 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-12-03, highlights belong to a source. Owner, 2026-12-03: "I'd like
+  to add something that will allow me to replace raindrop.io to valise:
+  highlighting", in the reader and from the page itself. Owner decisions the
+  same day: a highlight is its text and an optional note, in one colour; the
+  extension highlights by right-click with no new site permission
+  (todo:tdo_3cbd12bf-85d6-4dc7-852f-fba753f31358); and the Raindrop-style
+  version on every site (a selection button, highlights repainted on
+  revisit) waits for the Chrome Web Store submission
+  (todo:tdo_728be32c-57e8-414f-9cf6-0ad85242be94).
+
+  Until now a highlight was its own `reference` source at the page's URL,
+  with its quote inside notes (the selected-text capture of 2026-10-24). The
+  author page and the use score found it by URL. Production held none of
+  those on 2026-12-03. The 77 Raindrop-imported bookmarks with highlights
+  carry them as text in their notes; folding those is
+  todo:tdo_5884a938-5f57-4109-9eb3-1ea721775296. A reference source cannot
+  be painted on the text it quotes, so migration 0089 adds
+  `source_highlights`: one row per highlight, owned by a source and a user,
+  with the quote (1 to 20,000 characters), up to 64 characters of the text
+  before and after it, an optional note (up to 5,000), provenance,
+  `created_at`, `updated_at` and `removed_at`. Quote, prefix and suffix are
+  the W3C Web Annotation TextQuoteSelector, so one anchor finds the passage
+  in the reader's text and on the live page, and a re-extraction that moves
+  the text does not lose it. A source keeps at most 500. The rows are
+  authoritative and are in `TABLES` (ADR-0019), and deleting a source
+  deletes them. Remove sets `removed_at`; Restore clears it, in the same
+  place (P12). Every write runs `sourceSearchStatements` in the same batch,
+  which now puts the live quotes and notes into the source's search body
+  right after its notes, so a passage the owner marked finds the item
+  (ADR-0001). Highlights get no passages or vectors of their own. The
+  author page and the use score read the table; a `reference` source no
+  longer counts as a highlight of the bookmark at its URL. The extension's
+  popup still saves a selection as a reference source until the right-click
+  to-do replaces it.
+
+  MCP: `save_source` takes `highlights` and `fetch` returns them, recorded
+  in ADR-0003. Editing and removing are console-only.
+
+  Interaction contract for the reader. User job: mark the passages worth
+  keeping while reading, with a word on why, and find them again. Default
+  populated view: the reader as before, each live highlight painted on the
+  notes and article text with the CSS Custom Highlight API (no node added,
+  so the rendered Markdown is unchanged), and a Highlights section under
+  the text listing each quote, its note and Remove, oldest first. Primary
+  action: select text in the notes or the article and choose the Highlight
+  button that appears under the selection; the passage paints on the click
+  and the list gains it when the save lands (P11). A selection outside that
+  text (the title, the header) offers nothing. Disclosed secondary details:
+  Add note on a listed highlight opens the editor in the note's place (P6,
+  P8); Remove leaves the row, struck through, with Restore. A quote in the
+  list, and a link to `/library/read/<id>#<highlight id>`, scroll to the
+  passage and underline it. Failure states: a highlight whose quote no
+  longer matches the text says "Not found in the current text"; a source
+  with no text in Valise lists its highlights without that line; a refused
+  save says why under the text; with scripting off the list shows, and the
+  note, Remove and Restore work as form posts, while making a highlight
+  needs scripting because it needs a selection. Loading budget: one more
+  query on the reader's load, at most 500 rows. Evidence boundary:
+  `test/ui/library-highlights.spec.ts` with a synthetic article at desktop
+  and phone widths and with scripting off, `test/d1/source-highlights.worker.test.ts`
+  for the table, search and deletion, and `test/mcp/sources.worker.test.ts`
+  for `save_source` and `fetch`. No walkthrough of real saved articles was
+  made before the pull request.
+
+  The Library pane lists the opened source's highlights under its notes,
+  each quote linking to its passage in the reader, and points at the reader
+  when there are none and the source has text. The card's byline says "2
+  highlights". The pane adds one query for the opened source; the list adds
+  one count query per page.
+
 - 2026-12-03, the reader shows a source's notes. Owner report: the X
   bookmark `src_9df89ca2-a356-4e73-ab8a-76a8365e7223` (@hwchase17, "How to
   build a knowledge factory") showed none of its contents in the reader. Its

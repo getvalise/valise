@@ -26,6 +26,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const table of [
     "search_docs",
+    "source_highlights",
     "source_articles",
     "source_revision_assets",
     "source_revisions",
@@ -289,11 +290,11 @@ describe("save_source", () => {
       ),
     ).toEqual(["@petrel: media post", "@petrel: Storm petrel field notes"]);
 
-    // Highlights share their page's URL and stay separate sources.
+    // References at the bookmark's URL stay separate sources.
     const highlight = {
       ...post,
       kind: "reference",
-      title: "Petrel — Highlight",
+      title: "Petrel — reference",
     };
     const one = ok(await tool("save_source", highlight, ["sources:write"]));
     const two = ok(await tool("save_source", highlight, ["sources:write"]));
@@ -308,6 +309,136 @@ describe("save_source", () => {
     const again = ok(await tool("save_source", post, ["sources:write"]));
     expect(again).toMatchObject({ revision: 1 });
     expect(again.id).not.toBe(first.id);
+  });
+
+  it("adds highlights to a saved bookmark without a revision, and fetch returns them", async () => {
+    const page = {
+      kind: "bookmark",
+      title: "Gannet colonies",
+      url: "https://seabirds.example/gannets",
+      notes: "Bass Rock counts.",
+    };
+    const saved = ok(await tool("save_source", page, ["sources:write"]));
+
+    // The extension's right-click: the page's URL, kind and title, and the
+    // passage. The saved title is the owner's, so the page's is not applied.
+    const marked = ok(
+      await tool(
+        "save_source",
+        {
+          kind: "bookmark",
+          url: page.url,
+          title: "Gannets | Seabird Notes",
+          highlights: [
+            {
+              quote: "Gannets dive from thirty metres.",
+              prefix: "At Bass Rock, ",
+              suffix: " They fold",
+            },
+          ],
+        },
+        ["sources:write"],
+      ),
+    );
+    expect(marked).toMatchObject({
+      id: saved.id,
+      revision: 1,
+      title: "Gannet colonies",
+      highlights: [
+        expect.objectContaining({ quote: "Gannets dive from thirty metres." }),
+      ],
+    });
+
+    // By id, a save that only adds highlights needs no expected_revision,
+    // and a passage already there is not added twice.
+    const byId = ok(
+      await tool(
+        "save_source",
+        {
+          id: saved.id,
+          highlights: [
+            {
+              quote: "Gannets dive from thirty metres.",
+              prefix: "At Bass Rock, ",
+              suffix: " They fold",
+            },
+            { quote: "Chicks fledge in September.", note: "late season" },
+          ],
+        },
+        ["sources:write"],
+      ),
+    );
+    expect(byId.revision).toBe(1);
+    expect(
+      (byId.highlights as { quote: string }[]).map((h) => h.quote),
+    ).toEqual(["Chicks fledge in September."]);
+
+    // Any other field still needs the revision.
+    const withNotes = await tool(
+      "save_source",
+      {
+        id: saved.id,
+        notes: "changed",
+        highlights: [{ quote: "Another passage." }],
+      },
+      ["sources:write"],
+    );
+    expect(withNotes.result?.isError).toBe(true);
+
+    const fetched = ok(await tool("fetch", { id: saved.id }, ["search:read"]));
+    expect(fetched.text).toBe(
+      "Bass Rock counts.\n\n## Highlights\n\n> Gannets dive from thirty metres.\n\n> Chicks fledge in September.\nlate season",
+    );
+    expect(
+      (fetched.metadata as { highlights: { quote: string; note: string }[] })
+        .highlights,
+    ).toEqual([
+      expect.objectContaining({
+        quote: "Gannets dive from thirty metres.",
+        note: "",
+      }),
+      expect.objectContaining({
+        quote: "Chicks fledge in September.",
+        note: "late season",
+      }),
+    ]);
+
+    // Search finds the bookmark by a highlighted passage.
+    const found = ok(
+      await tool("search", { query: "fledge September", type: "source" }, [
+        "search:read",
+      ]),
+    ) as { results: { id: string }[] };
+    expect(found.results.map((hit) => hit.id)).toContain(saved.id);
+  });
+
+  it("creates the bookmark when a highlight arrives for a page not saved yet", async () => {
+    const marked = ok(
+      await tool(
+        "save_source",
+        {
+          kind: "bookmark",
+          url: "https://seabirds.example/puffins",
+          title: "Puffins",
+          highlights: [{ quote: "Puffins carry ten sand eels at once." }],
+        },
+        ["sources:write"],
+      ),
+    );
+    expect(marked).toMatchObject({
+      revision: 1,
+      title: "Puffins",
+      highlights: [expect.objectContaining({ note: "" })],
+    });
+    const missing = await tool(
+      "save_source",
+      {
+        id: `source:src_${crypto.randomUUID()}`,
+        highlights: [{ quote: "Nowhere." }],
+      },
+      ["sources:write"],
+    );
+    expect(missing.result?.isError).toBe(true);
   });
 
   it("keeps when a post was published beside when it was saved, and a rerun adds it", async () => {

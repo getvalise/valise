@@ -761,6 +761,9 @@ export async function deleteSource(
       .prepare("DELETE FROM source_articles WHERE source_id = ?")
       .bind(sourceId),
     db
+      .prepare("DELETE FROM source_highlights WHERE source_id = ?")
+      .bind(sourceId),
+    db
       .prepare(
         "DELETE FROM search_docs WHERE user_id = ? AND concept = 'source' AND concept_id = ?",
       )

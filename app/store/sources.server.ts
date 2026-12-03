@@ -8,6 +8,15 @@ import {
   enrichmentStatus,
   readSourceEnrichment,
 } from "~/concepts/source-enrichment";
+import {
+  addHighlights,
+  type HighlightInput,
+  HighlightRefused,
+  highlightCounts,
+  listHighlights,
+  setHighlightNote,
+  setHighlightRemoved,
+} from "~/concepts/source-highlights";
 import { captureImages } from "~/concepts/source-images";
 import { type Capture, captureBookmark } from "~/concepts/source-paste";
 import { querySources, type SourceQuery } from "~/concepts/source-query";
@@ -23,6 +32,7 @@ import {
   setSourceArchived,
   sourcesSavedAt,
 } from "~/concepts/sources";
+import { nowSeconds } from "~/r2/objects";
 
 /**
  * Sources (bookmarks, documents, references) bound to one tenant. Ids are
@@ -60,6 +70,24 @@ export function sourceStore(
     setArchived: (sourceId: string, archived: boolean) =>
       setSourceArchived(db, userId, sourceId, archived),
     delete: (sourceId: string) => deleteSource(db, userId, sourceId),
+    /** Live highlights oldest first; with `removed`, removed ones too. */
+    highlights: (sourceId: string, options?: { removed?: boolean }) =>
+      listHighlights(db, userId, sourceId, options),
+    highlightCounts: (sourceIds: readonly string[]) =>
+      highlightCounts(db, userId, sourceIds),
+    /** Adds highlights to an owned source; refused when it is not one. */
+    addHighlights: async (
+      sourceId: string,
+      inputs: readonly HighlightInput[],
+    ) => {
+      if (!(await readSource(db, userId, sourceId)))
+        throw new HighlightRefused(`No source exists for source:${sourceId}.`);
+      return addHighlights(db, sourceId, inputs, provenance, nowSeconds());
+    },
+    setHighlightNote: (highlightId: string, note: string) =>
+      setHighlightNote(db, userId, highlightId, note, nowSeconds()),
+    setHighlightRemoved: (highlightId: string, removed: boolean) =>
+      setHighlightRemoved(db, userId, highlightId, removed, nowSeconds()),
     /** Turns down one suggested tag from one enrichment. */
     dismissTag: (sourceId: string, enrichmentId: string, tag: string) =>
       dismissSourceTag(db, userId, sourceId, enrichmentId, tag),

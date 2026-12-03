@@ -1320,6 +1320,47 @@ export const sourceArticles = sqliteTable(
 );
 
 /**
+ * A passage the owner marked in a source, with an optional note. The quote
+ * with the text just before and after it is the W3C TextQuoteSelector, so
+ * the same anchor finds the passage in the reader and on the live page.
+ * Not tied to a revision: a re-extraction keeps the highlight, and one whose
+ * quote no longer matches says so. Removing sets `removed_at`; restoring
+ * clears it. Every write re-projects the source (ADR-0001). ADR-0015,
+ * amendment of 2026-12-03.
+ */
+export const sourceHighlights = sqliteTable(
+  "source_highlights",
+  {
+    highlightId: text("highlight_id").primaryKey(),
+    sourceId: text("source_id")
+      .notNull()
+      .references(() => sources.sourceId),
+    userId: text("user_id").notNull(),
+    quote: text("quote").notNull(),
+    prefix: text("prefix").notNull().default(""),
+    suffix: text("suffix").notNull().default(""),
+    note: text("note").notNull().default(""),
+    sourceAgent: text("source_agent").notNull(),
+    sourceClient: text("source_client").notNull(),
+    sourceSession: text("source_session"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    removedAt: integer("removed_at"),
+  },
+  (table) => [
+    index("source_highlights_source").on(
+      table.userId,
+      table.sourceId,
+      table.createdAt,
+    ),
+    check(
+      "source_highlight_quote",
+      sql`length(${table.quote}) BETWEEN 1 AND 20000`,
+    ),
+  ],
+);
+
+/**
  * One processing attempt for a source revision: the page fetch, if Valise
  * fetched one, a generated summary and key concepts, the article's passage
  * index, and what the model call cost. Append-only; the newest ready row is
