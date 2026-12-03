@@ -55,6 +55,8 @@
   /* Signals and the darker control rule, which have no shadcn role. */
   --ok: oklch(0.47 0.08 140);
   --warn: oklch(0.5 0.1 70);
+  /* A passage the owner highlighted: marker yellow under body ink. */
+  --highlight: oklch(0.89 0.1 95);
   --strong-rule: oklch(0.6 0.045 68);
   --scrim: rgb(46 28 14 / 0.45);
   /* A primary button under the pointer: near-black brown, not a paler purple. */
@@ -121,6 +123,7 @@
 
   --ok: #9ece6a;
   --warn: #e0af68;
+  --highlight: oklch(0.42 0.07 85);
   --strong-rule: oklch(0.58 0.04 66);
   --scrim: rgb(18 11 6 / 0.6);
   --primary-hover: oklch(0.14 0.012 50);
@@ -210,6 +213,32 @@
 }
 
 @layer components {
+  /* Highlights in the reader (ADR-0015, 2026-12-03): painted with the CSS
+     Custom Highlight API, so no node is added to the rendered Markdown. */
+  ::highlight(valise-highlight) {
+    background-color: var(--highlight);
+    color: inherit;
+  }
+  ::highlight(valise-highlight-active) {
+    text-decoration: underline 2px var(--brand-ink);
+    text-underline-offset: 3px;
+  }
+  .reader-highlight-offer {
+    position: absolute;
+    z-index: 20;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+    border-radius: var(--radius);
+  }
+  .reader-highlight-quote {
+    white-space: pre-line;
+  }
+  .reader-highlight[data-removed] .reader-highlight-quote {
+    color: var(--muted-foreground);
+    text-decoration: line-through;
+  }
+  .reader-highlight[data-removed] blockquote {
+    border-color: var(--border);
+  }
   /*
    * Valise. One stylesheet, served at a stable path so both the React console
    * and the standalone OAuth consent page can link it. Colours come only from

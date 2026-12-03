@@ -132,7 +132,7 @@ export function forgetUseStatements(
 
 export type UseSignals = {
   stars: number | null;
-  /** Highlights the owner saved from this page: references sharing its URL. */
+  /** Live passages the owner highlighted in this source. */
   highlights: number;
   noted: boolean;
   /** Each event's age in seconds, newest first. */
@@ -194,10 +194,9 @@ export async function useSignals(
       ? db
           .prepare(
             `SELECT s.source_id AS sourceId, s.notes != '' AS noted,
-                    (SELECT COUNT(*) FROM sources h WHERE h.user_id = s.user_id
-                       AND h.kind = 'reference' AND h.archived_at IS NULL
-                       AND s.url IS NOT NULL AND h.url = s.url
-                       AND h.source_id != s.source_id) AS highlights
+                    (SELECT COUNT(*) FROM source_highlights h
+                      WHERE h.user_id = s.user_id AND h.source_id = s.source_id
+                        AND h.removed_at IS NULL) AS highlights
                FROM sources s
               WHERE s.user_id = ? AND s.source_id IN (SELECT value FROM json_each(?))`,
           )

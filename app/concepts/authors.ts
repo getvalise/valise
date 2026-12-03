@@ -177,10 +177,12 @@ export type AuthorItem = {
 };
 
 export type AuthorHighlight = {
+  highlightId: string;
   sourceId: string;
+  /** The title of the source the passage was marked in. */
   title: string;
-  url: string;
-  notes: string;
+  quote: string;
+  note: string;
   createdAt: number;
 };
 
@@ -195,9 +197,7 @@ export type AuthorView = {
 
 /**
  * One author's page: the sources that name any of their spellings, and the
- * highlights the owner saved from those sources' URLs. Highlights are found
- * by URL because the extension saves a selection as its own reference with
- * the page URL; there is no stored link between the two.
+ * passages the owner highlighted in those sources (ADR-0015, 2026-12-03).
  */
 export async function readAuthor(
   db: D1Database,
@@ -238,26 +238,25 @@ export async function readAuthor(
     authors: strings(authorsJson),
     detected: detected === null ? null : !!detected,
   }));
-  const urls = [
-    ...new Set(items.map((item) => item.url).filter((url) => url !== null)),
-  ];
-  const highlights = urls.length
+  const ids = items.map((item) => item.sourceId);
+  const highlights = ids.length
     ? (
         await db
           .prepare(
-            `SELECT source_id AS sourceId, title, url, notes, created_at AS createdAt
-               FROM sources
-              WHERE user_id = ? AND archived_at IS NULL AND kind = 'reference'
-                AND url IN (SELECT value FROM json_each(?))
-              ORDER BY created_at DESC, source_id DESC
+            `SELECT h.highlight_id AS highlightId, h.source_id AS sourceId,
+                    s.title, h.quote, h.note, h.created_at AS createdAt
+               FROM source_highlights h
+               JOIN sources s ON s.source_id = h.source_id AND s.user_id = h.user_id
+              WHERE h.user_id = ? AND h.removed_at IS NULL
+                AND h.source_id IN (SELECT value FROM json_each(?))
+              ORDER BY h.created_at DESC, h.highlight_id DESC
               LIMIT 100`,
           )
-          .bind(userId, JSON.stringify(urls))
+          .bind(userId, JSON.stringify(ids))
           .all<AuthorHighlight>()
       ).results
     : [];
-  const highlightIds = new Set(highlights.map((h) => h.sourceId));
-  const own = items.filter((item) => !highlightIds.has(item.sourceId));
+  const own = items;
   const times = [...own, ...highlights].map((row) => row.createdAt);
   return {
     author,
@@ -266,15 +265,6 @@ export async function readAuthor(
     firstSavedAt: times.length ? Math.min(...times) : null,
     lastSavedAt: times.length ? Math.max(...times) : null,
   };
-}
-
-/** The quote out of a highlight's notes, as the extension writes them. */
-export function highlightQuote(notes: string): string {
-  const match =
-    /Selected text:\n([\s\S]*?)(?:\n\nContext before:|\n\nContext after:|$)/.exec(
-      notes,
-    );
-  return (match ? match[1] : notes).trim();
 }
 
 function strings(json: string): string[] {

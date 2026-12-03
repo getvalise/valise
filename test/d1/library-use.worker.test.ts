@@ -11,6 +11,7 @@ import {
   useScore,
   useSignals,
 } from "~/concepts/library-use";
+import { addHighlights } from "~/concepts/source-highlights";
 import { deleteSource, saveSource } from "~/concepts/sources";
 
 const db = env.DB;
@@ -25,6 +26,7 @@ const NOW = 1_800_000_000;
 afterEach(async () => {
   for (const table of [
     "search_docs",
+    "source_highlights",
     "source_revisions",
     "sources",
     "library_use_events",
@@ -100,22 +102,17 @@ describe("recording use", () => {
 });
 
 describe("signals and score", () => {
-  it("counts highlights saved from the same page, notes, and another owner's nothing", async () => {
+  it("counts live highlights, notes, and another owner's nothing", async () => {
     const page = await bookmark({
       notes: "Worth rereading for the windbreak bit.",
     });
-    for (const text of ["first", "second"])
-      await saveSource(
-        { DB: db },
-        {
-          kind: "reference",
-          title: `Highlight ${text}`,
-          url: "https://example.org/hedgerows",
-          notes: text,
-          tags: [],
-        },
-        provenance,
-      );
+    await addHighlights(
+      db,
+      page,
+      [{ quote: "first" }, { quote: "second" }],
+      provenance,
+      NOW,
+    );
     const bare = await bookmark({ url: "https://example.org/other" });
     const signals = await useSignals(db, "local", [
       { concept: "source", conceptId: page },
