@@ -2602,7 +2602,6 @@ function SourceCard({
               ) : null}
               <HighlightsSection
                 highlights={highlights}
-                readable={!!article?.detected || !!source.notes.trim()}
                 sourceId={source.sourceId}
               />
               {/* A set and its suggestions read as one group. */}
@@ -2810,42 +2809,32 @@ type PaneHighlight = { highlightId: string; quote: string; note: string };
 function HighlightsSection({
   highlights,
   sourceId,
-  readable,
 }: {
   highlights: PaneHighlight[];
   sourceId: string;
-  /** Whether the reader has text to highlight in. */
-  readable: boolean;
 }) {
-  if (!highlights.length && !readable) return null;
+  if (!highlights.length) return null;
   return (
     <DetailSection title="Highlights">
-      {highlights.length ? (
-        <ol aria-label="Highlights" className="m-0 grid list-none gap-3 p-0">
-          {highlights.map((highlight) => (
-            <li key={highlight.highlightId}>
-              <blockquote className="m-0 border-l-2 border-[var(--highlight)] pl-3">
-                <Link
-                  className="whitespace-pre-line text-foreground no-underline hover:underline"
-                  to={`${readerHref(sourceId)}#${highlight.highlightId}`}
-                >
-                  {highlight.quote}
-                </Link>
-              </blockquote>
-              {highlight.note ? (
-                <p className="muted mt-1 mb-0 whitespace-pre-line pl-[calc(0.75rem+2px)]">
-                  {highlight.note}
-                </p>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="muted m-0">
-          None yet. <Link to={readerHref(sourceId)}>Open it in the reader</Link>
-          , select a passage and choose Highlight.
-        </p>
-      )}
+      <ol aria-label="Highlights" className="m-0 grid list-none gap-3 p-0">
+        {highlights.map((highlight) => (
+          <li key={highlight.highlightId}>
+            <blockquote className="m-0 border-l-2 border-[var(--highlight)] pl-3">
+              <Link
+                className="whitespace-pre-line text-foreground no-underline hover:underline"
+                to={`${readerHref(sourceId)}#${highlight.highlightId}`}
+              >
+                {highlight.quote}
+              </Link>
+            </blockquote>
+            {highlight.note ? (
+              <p className="muted mt-1 mb-0 whitespace-pre-line pl-[calc(0.75rem+2px)]">
+                {highlight.note}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ol>
     </DetailSection>
   );
 }

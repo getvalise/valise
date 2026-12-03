@@ -124,8 +124,13 @@ for (const [name, viewport] of [
     // A note, in the row's own place.
     await list(page).getByRole("link", { name: "Add note" }).click();
     await list(page).getByRole("textbox", { name: "Note" }).fill("queens feed");
+    const noted = page.waitForResponse(
+      (response) => response.request().method() === "POST" && response.ok(),
+    );
     await list(page).getByRole("button", { name: "Save" }).click();
+    // The note paints on the click (P11); reload only once the write landed.
     await expect(list(page)).toContainText("queens feed");
+    await noted;
     await page.reload();
     await expect(list(page)).toContainText("queens feed");
     await page.screenshot({

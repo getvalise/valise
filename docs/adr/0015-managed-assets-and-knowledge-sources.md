@@ -146,9 +146,9 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   made before the pull request.
 
   The Library pane lists the opened source's highlights under its notes,
-  each quote linking to its passage in the reader, and points at the reader
-  when there are none and the source has text. The card's byline says "2
-  highlights". The pane adds one query for the opened source; the list adds
+  each quote linking to its passage in the reader, and shows no section
+  when there are none, so a pane without highlights is no longer than it
+  was. The card's byline says "2 highlights". The pane adds one query for the opened source; the list adds
   one count query per page.
 
 - 2026-12-03, the reader shows a source's notes. Owner report: the X

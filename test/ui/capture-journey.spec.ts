@@ -392,7 +392,9 @@ test("J1 capture: see the article before saving, save it or archive the page, la
           /^By Mara Lindqvist and Tomas Oyelaran · 14 Sept 2026 · \d{3} words$/,
         ),
       ).toBeVisible();
-      await expect(reader.locator(".eyebrow")).toHaveText("Coastal Notes");
+      await expect(reader.locator("header .eyebrow")).toHaveText(
+        "Coastal Notes",
+      );
       await expect(
         reader.getByRole("link", { name: "Original page" }),
       ).toHaveAttribute(
