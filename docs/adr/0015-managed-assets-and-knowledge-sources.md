@@ -124,6 +124,15 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   recipe now sends an Article as `article` (dumkydewilde/tools, branch
   `docs/x-bookmarks-recipe`).
 
+  Making a source due does not make it waiting. The drain counts an
+  enrichment as current while its `article_revision` is at least the
+  newest detected article's, and with the eight's articles deleted that is
+  -1, so their 2026-11-30 enrichments, and the passages they cut from the
+  embed, still counted: the drain cleared the flag and did nothing.
+  By-hand migration 0091 deletes those eight enrichments, which leaves each
+  source waiting. A repair that removes an article also removes the
+  enrichments that read it.
+
 - 2026-12-03, highlights belong to a source. Owner, 2026-12-03: "I'd like
   to add something that will allow me to replace raindrop.io to valise:
   highlighting", in the reader and from the page itself. Owner decisions the

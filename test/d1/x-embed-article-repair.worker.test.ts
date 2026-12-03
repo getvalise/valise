@@ -1,8 +1,9 @@
 import { env } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import { readSourceArticle } from "~/concepts/source-articles";
-import { enrichSource } from "~/concepts/source-enrichment";
+import { maintainSourceEnrichment } from "~/concepts/source-enrichment";
 import migration from "../../drizzle/0090_x_embed_article_repair.sql?raw";
+import followUp from "../../drizzle/0091_x_embed_enrichment_repair.sql?raw";
 
 /**
  * The by-hand repair of ADR-0015's amendment of 2026-12-03, run on rows
@@ -11,6 +12,9 @@ import migration from "../../drizzle/0090_x_embed_article_repair.sql?raw";
  * 30-word embed article at revision 1. The migration already ran, as a
  * no-op, when this file's database was migrated; here it runs again after
  * the rows exist, then a second time to show it changes nothing more.
+ * Each bookmark also carries the drain's enrichment of 2026-11-30, with one
+ * passage cut from the embed. The drain itself then runs: after 0090 it
+ * re-enriches only the Article's bookmark, and the post's waits for 0091.
  */
 
 const ARTICLE_SOURCE = "src_9df89ca2-a356-4e73-ab8a-76a8365e7223";
@@ -38,6 +42,7 @@ function statements(sql: string): string[] {
 afterEach(async () => {
   for (const table of [
     "source_enrichments",
+    "source_vector_pending",
     "source_articles",
     "source_revision_assets",
     "source_revisions",
@@ -66,6 +71,14 @@ async function xBookmark(sourceId: string, url: string, notes: string) {
     env.DB.prepare(
       `INSERT INTO source_articles (source_id,revision,user_id,detected,markdown,text,word_count,page_word_count,extractor,created_at)
        VALUES (?, 1, 'local', 1, 'the first 280 characters', 'the first 280 characters', 30, 30, 'valise-x-embed-1', 139)`,
+    ).bind(sourceId),
+    env.DB.prepare(
+      `INSERT INTO source_enrichments (enrichment_id,user_id,source_id,revision,article_revision,state,fetch_status,summary,concepts_json,suggested_tags_json,passages_json,created_at)
+       VALUES ('sen_' || ?1, 'local', ?1, 1, 1, 'ready', 'fetched', 'A post.', '[]', '[]', '{"passages":[{"start":0,"length":24}]}', 139)`,
+    ).bind(sourceId),
+    env.DB.prepare(
+      `INSERT INTO search_docs (doc_key,user_id,concept,concept_id,project,title,body,tags,updated_at)
+       VALUES ('source:' || ?1 || '#0', 'local', 'source', ?1, 'x-bookmarks', '', 'the first 280 characters', '', 139)`,
     ).bind(sourceId),
   ]);
 }
@@ -160,18 +173,71 @@ it("moves the X Article out of notes, drops the embed stand-in, and leaves other
       .first(),
   ).toEqual({ due: null });
 
-  // The drain then asks X for neither: one has notes, the other an article.
+  // The drain, as it runs every minute, asks X for nothing. After 0090 it
+  // takes only the Article's bookmark: the post's 2026-11-30 enrichment
+  // still counts as current, though the article it read is gone.
   const fetcher = vi.fn(async () => new Response("", { status: 500 }));
-  const ai = {
-    run: vi.fn(async () => ({ response: "{}" })),
-  } as unknown as Pick<Ai, "run">;
-  for (const sourceId of [ARTICLE_SOURCE, POST_SOURCE])
-    await enrichSource({ DB: env.DB, AI: ai }, "local", sourceId, fetcher);
+  const run = vi.fn(async () => ({
+    response: JSON.stringify({
+      summary: "How a company turns its work into knowledge.",
+      concepts: ["knowledge factory"],
+      tags: [],
+    }),
+    usage: { prompt_tokens: 200, completion_tokens: 30 },
+  }));
+  const bindings = { DB: env.DB, AI: { run } as unknown as Ai };
+  const enrichedAt = (sourceId: string) =>
+    env.DB.prepare(
+      "SELECT count(*) AS n FROM source_enrichments WHERE source_id = ? AND enrichment_id != 'sen_' || source_id",
+    )
+      .bind(sourceId)
+      .first<{ n: number }>()
+      .then((row) => row?.n);
+  const passages = (sourceId: string) =>
+    env.DB.prepare(
+      "SELECT count(*) AS n FROM search_docs WHERE concept_id = ? AND doc_key != 'source:' || concept_id",
+    )
+      .bind(sourceId)
+      .first<{ n: number }>()
+      .then((row) => row?.n);
+  expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+    attempted: 1,
+  });
+  expect(await enrichedAt(ARTICLE_SOURCE)).toBe(1);
+  expect(await enrichedAt(POST_SOURCE)).toBe(0);
+  expect(await passages(POST_SOURCE)).toBe(1);
+
+  // 0091 deletes that enrichment; the next tick re-enriches the post from
+  // its notes and takes the embed's passage out of search.
+  for (let pass = 0; pass < 2; pass++)
+    await env.DB.batch(statements(followUp).map((sql) => env.DB.prepare(sql)));
+  expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+    attempted: 1,
+  });
+  expect(await enrichedAt(POST_SOURCE)).toBe(1);
+  expect(await passages(POST_SOURCE)).toBe(0);
+  expect(await enrichedAt(OTHER_SOURCE)).toBe(0);
+  expect(await passages(OTHER_SOURCE)).toBe(1);
+  expect(await maintainSourceEnrichment(bindings, fetcher)).toMatchObject({
+    attempted: 0,
+  });
   expect(fetcher).not.toHaveBeenCalled();
+  // The Article's bookmark: its summary in the source row, its Article in
+  // passage rows, none of them the embed's.
   const indexed = await env.DB.prepare(
-    "SELECT body FROM search_docs WHERE doc_key = ?",
+    "SELECT doc_key AS key, body FROM search_docs WHERE concept_id = ? ORDER BY doc_key",
   )
-    .bind(`source:${ARTICLE_SOURCE}`)
-    .first<{ body: string }>();
-  expect(indexed?.body).toContain("In order to make AI work for your company");
+    .bind(ARTICLE_SOURCE)
+    .all<{ key: string; body: string }>();
+  expect(indexed.results[0].body).toContain(
+    "How a company turns its work into knowledge.",
+  );
+  const articlePassages = indexed.results
+    .slice(1)
+    .map((row) => row.body)
+    .join(" ");
+  expect(articlePassages).toContain(
+    "In order to make AI work for your company",
+  );
+  expect(articlePassages).not.toContain("the first 280 characters");
 });
