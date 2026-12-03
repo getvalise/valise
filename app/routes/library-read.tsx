@@ -46,6 +46,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     sourceId: source.sourceId,
     title: source.title,
     url: source.url,
+    notes: withoutRemoteImages(source.notes.trim()),
     authors: source.authors,
     archivedAt: source.archivedAt,
     article: article
@@ -89,8 +90,17 @@ export async function action({ context, request, params }: Route.ActionArgs) {
 }
 
 export default function ReaderPage({ loaderData }: Route.ComponentProps) {
-  const { sourceId, title, url, authors, article, archive, archivedAt, stars } =
-    loaderData;
+  const {
+    sourceId,
+    title,
+    url,
+    notes,
+    authors,
+    article,
+    archive,
+    archivedAt,
+    stars,
+  } = loaderData;
   const back = `/library?${new URLSearchParams({ q: title.slice(0, 200), details: sourceRef(sourceId) })}`;
   const published = publishedDate(article?.published ?? null);
   const facts = [
@@ -152,9 +162,28 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
           </ReaderLine>
           <RatingControl stars={stars} />
         </ReaderHeader>
+        {notes ? (
+          <ReaderBody label="Notes">
+            <h3 className="eyebrow mt-0 mb-2">Notes</h3>
+            <Markdown>{notes}</Markdown>
+            {article?.detected ? null : (
+              <p className="muted mt-4">
+                {article
+                  ? "No article was found on the page when it was saved."
+                  : "No article text was saved for this item."}{" "}
+                {archive
+                  ? "The archived copy keeps the whole page."
+                  : url
+                    ? "Open the original page for the rest."
+                    : ""}
+              </p>
+            )}
+          </ReaderBody>
+        ) : null}
         {article?.detected ? (
           <>
             <ReaderBody label="Article text">
+              {notes ? <h3 className="eyebrow mt-8 mb-2">Article</h3> : null}
               <Markdown>{article.markdown}</Markdown>
             </ReaderBody>
             <ReaderFooter>
@@ -182,7 +211,7 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
                 : "No page archive was kept; this text is the saved copy."}
             </ReaderFooter>
           </>
-        ) : (
+        ) : notes ? null : (
           <Empty>
             {article
               ? `No article was found on this page when it was saved (${article.wordCount.toLocaleString("en-US")} of ${article.pageWordCount.toLocaleString("en-US")} words looked like prose), so there is nothing to read here.`
