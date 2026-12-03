@@ -172,6 +172,7 @@ function BoardPage({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
             changes the tag, and dropping it on Done completes it.
           </>
         }
+        measure="full"
         title="To-dos"
       >
         <TodoListControls data={loaderData} />

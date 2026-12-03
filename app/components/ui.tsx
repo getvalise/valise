@@ -76,8 +76,10 @@ export function ApplicationShell({
   actions?: ReactNode;
   sections?: ReactNode;
   /** "reading": the header and the content share one centred column at the
-   * reader's measure, so a page that is one article has one left edge. */
-  measure?: "reading";
+   * reader's measure, so a page that is one article has one left edge.
+   * "full": the page takes the window's width, not the 72rem cap, for a
+   * board whose columns use whatever room there is. */
+  measure?: "reading" | "full";
   children: ReactNode;
 }) {
   const root = useRouteLoaderData("root") as
@@ -95,6 +97,7 @@ export function ApplicationShell({
           className={cn(
             "workspace",
             measure === "reading" && "mx-auto w-full max-w-[68ch]",
+            measure === "full" && "max-w-none",
           )}
         >
           <JobAlerts />

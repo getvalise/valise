@@ -122,8 +122,8 @@ test("the board lays a project's to-dos out by their column tags, at production 
     `${older} done before the last 14 days`,
   );
   // At 1280 the columns are wide enough for a two-line title, so the board,
-  // not the page, scrolls sideways by less than two columns, and a column cut
-  // at the edge says there is more.
+  // not the page, scrolls sideways by less than two columns, and Done, cut at
+  // the edge, says there is more.
   const { client, scroll, pageFits } = await page.evaluate<{
     client: number;
     scroll: number;
@@ -143,7 +143,7 @@ test("the board lays a project's to-dos out by their column tags, at production 
   expect(scroll).toBeGreaterThan(client);
   expect(scroll - client).toBeLessThan(2 * width);
   const edge = (await page.locator(".board-scroll").boundingBox())!;
-  const cut = (await column(page, 4).boundingBox())!;
+  const cut = (await column(page, 5).boundingBox())!;
   expect(cut.x).toBeLessThan(edge.x + edge.width);
   expect(cut.x + cut.width).toBeGreaterThan(edge.x + edge.width);
   // A title is two lines at most, the rest in its tooltip.
@@ -452,6 +452,61 @@ test("a column's foot adds a to-do with that column's tag", async ({
     `SELECT tags_json, project FROM todos WHERE title = 'Draft the board notes' AND project = '${project}'`,
   );
   expect(JSON.parse(made.tags_json)).toContain("column:week");
+});
+
+test.describe("on a wide desktop", () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test("the columns share the window's width, up to 22rem each", async ({
+    page,
+    baseURL,
+  }) => {
+    const { board } = seed(baseURL!, 47);
+    await goto(page, board);
+    await expect(page.locator(".board-column h2")).toHaveText(COLUMNS);
+    const measure = () =>
+      page.evaluate<{
+        client: number;
+        scroll: number;
+        pageFits: boolean;
+        rem: number;
+        widths: number[];
+        right: number;
+        edge: number;
+      }>(`(() => {
+        const scroll = document.querySelector(".board-scroll");
+        const columns = [...document.querySelectorAll(".board-column")];
+        return {
+          client: scroll.clientWidth,
+          scroll: scroll.scrollWidth,
+          pageFits:
+            document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+          rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+          widths: columns.map((one) => one.getBoundingClientRect().width),
+          right: columns.at(-1).getBoundingClientRect().right,
+          edge: scroll.getBoundingClientRect().right,
+        };
+      })()`);
+    // At 1920 the board is past the console's 72rem cap and all six columns
+    // fit side by side, wider than their 15rem floor, so nothing scrolls.
+    const wide = await measure();
+    expect(wide.pageFits).toBe(true);
+    expect(wide.scroll).toBeLessThanOrEqual(wide.client);
+    const { rem } = wide;
+    expect(wide.client).toBeGreaterThan(72 * rem);
+    for (const width of wide.widths) {
+      expect(width).toBeGreaterThan(15 * rem);
+      expect(width).toBeLessThanOrEqual(22 * rem);
+    }
+    expect(Math.max(...wide.widths) - Math.min(...wide.widths)).toBeLessThan(1);
+    // At 2560 a column stops at 22rem and the room left over stays empty on
+    // the right, rather than stretching a card past a scannable line.
+    await page.setViewportSize({ width: 2560, height: 1080 });
+    const widest = await measure();
+    expect(widest.pageFits).toBe(true);
+    for (const width of widest.widths) expect(width).toBeCloseTo(22 * rem, 0);
+    expect(widest.right).toBeLessThan(widest.edge - 16);
+  });
 });
 
 test.describe("at 390px", () => {
