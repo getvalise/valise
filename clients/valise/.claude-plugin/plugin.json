@@ -11,7 +11,7 @@
   "license": "Apache-2.0",
   "keywords": ["mcp", "skills", "memory", "todos", "agents"],
   "icon": "./assets/icon.png",
-  "privacyPolicyUrl": "https://getvalise.dev/privacy",
+  "privacyPolicyUrl": "https://getvalise.dev/privacy/",
   "network": {
     "hosts": ["app.valise.run"]
   }

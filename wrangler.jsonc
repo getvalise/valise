@@ -30,7 +30,12 @@
     // this Worker, so a public page's reputation stays off the app's. It
     // applies only to requests for APP_ORIGIN; local dev and tests serve
     // pages on their own origin. ADR-0026.
-    "PAGES_ORIGIN": "https://pages.valise.run"
+    "PAGES_ORIGIN": "https://pages.valise.run",
+    // The sign-in and invite forms link the privacy policy, terms and
+    // support page under this origin. They describe the hosted service, so a
+    // self-hosted Valise leaves it unset and shows no links.
+    // docs/operations/legal-pages.md.
+    "LEGAL_ORIGIN": "https://getvalise.dev"
   },
   "workers_dev": true,
   // Wrangler loads only the secrets named here from `.dev.vars`, so Google
@@ -144,7 +149,8 @@
       "VALISE_VECTOR_NAMESPACE": "valise-preview-v1",
       "VALISE_RERANK": "hybrid",
       // Previews serve pages on their own origin. ADR-0026.
-      "PAGES_ORIGIN": ""
+      "PAGES_ORIGIN": "",
+      "LEGAL_ORIGIN": "https://getvalise.dev"
     },
     "d1_databases": [
       {

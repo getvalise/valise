@@ -23,8 +23,8 @@
     "composerIcon": "./assets/icon.png",
     "logo": "./assets/icon.png",
     "websiteURL": "https://getvalise.dev",
-    "supportURL": "https://github.com/getvalise/valise/issues",
-    "privacyPolicyURL": "https://getvalise.dev/privacy",
-    "termsOfServiceURL": "https://getvalise.dev/terms"
+    "supportURL": "https://getvalise.dev/support/",
+    "privacyPolicyURL": "https://getvalise.dev/privacy/",
+    "termsOfServiceURL": "https://getvalise.dev/terms/"
   }
 }

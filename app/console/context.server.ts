@@ -53,6 +53,8 @@ export type ConsoleEnv = OAuthEnv &
     TOKEN_PEPPER?: string;
     EMAIL_API_KEY?: string;
     EMAIL_FROM?: string;
+    /** Where the privacy policy, terms and support page live; unset hides the links. docs/operations/legal-pages.md. */
+    LEGAL_ORIGIN?: string;
     /** The Capture Shortcut's iCloud link; `none` hides it. */
     IOS_SHORTCUT_LINK?: string;
     /** Optional inbox provider; users explicitly select OpenRouter before any evidence is sent. */

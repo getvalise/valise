@@ -16,8 +16,13 @@
 --     TYPE r2, KEY_ID '…', SECRET '…', ACCOUNT_ID '…');
 -- Retention (ADR-0024): a 90-day lifecycle rule on the bucket's `otel/`
 -- prefix, set once by the owner; a removed member's `user=` prefixes are
--- deleted by the nightly cron (`app/otel/retention.ts`). Tables here keep
--- what they loaded until you delete it.
+-- deleted by the nightly cron (`app/otel/retention.ts`). The privacy policy
+-- promises the same of the copy here (getvalise.dev, `src/pages/privacy.html`), so every
+-- load ends by deleting rows from files dated more than 90 days ago, and a
+-- deleted member's rows go by hand with their account:
+--   DELETE FROM spans WHERE user_id = '…';  -- and logs, metric_points
+-- Load at least weekly, or run the three retention DELETEs at the end of
+-- this file on their own, or the copy here outlives the policy.
 -- `otel_dt` limits a load to one UTC day, so a load lists and reads one day's
 -- files rather than the whole bucket; '*' loads everything.
 --   SET VARIABLE otel_dt = '2026-11-06';
@@ -48,6 +53,10 @@ CREATE OR REPLACE MACRO otel_source(file) AS
   regexp_extract(file, '/source=([^/]+)/', 1);
 CREATE OR REPLACE MACRO otel_user(file) AS
   regexp_extract(file, '/user=([^/]+)/', 1);
+
+-- The UTC day in a file's key, which the R2 lifecycle rule also counts from.
+CREATE OR REPLACE MACRO otel_file_dt(file) AS
+  regexp_extract(file, '/dt=([0-9]{4}-[0-9]{2}-[0-9]{2})/', 1)::DATE;
 
 CREATE OR REPLACE MACRO otel_glob(signal) AS
   getvariable('otel_root') || '/otel/' || signal || '/*/*/dt='
@@ -211,6 +220,12 @@ CREATE OR REPLACE TEMP TABLE batch_metric_points AS
 DELETE FROM metric_points
   WHERE file IN (SELECT DISTINCT file FROM batch_metric_points);
 INSERT INTO metric_points FROM batch_metric_points;
+
+-- Retention: 90 days, as in R2 and the privacy policy.
+DELETE FROM spans WHERE otel_file_dt(file) < current_date - INTERVAL 90 DAY;
+DELETE FROM logs WHERE otel_file_dt(file) < current_date - INTERVAL 90 DAY;
+DELETE FROM metric_points
+  WHERE otel_file_dt(file) < current_date - INTERVAL 90 DAY;
 
 -- Valise's MCP server spans, one per request.
 CREATE OR REPLACE VIEW mcp_server_spans AS
