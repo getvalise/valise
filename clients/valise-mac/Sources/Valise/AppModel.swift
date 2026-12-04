@@ -88,12 +88,12 @@ final class AppModel: ObservableObject {
   /// CLI's agent instead, which runs this same engine.
   func startSending() {
     let handWritten = (try? status?.get())?.agent.installed ?? false
-    act("Sending existing sessions…") { [agent] engine in
+    act("Sending existing sessions…") { [self] engine in
       let sent = try await engine.run(["import"])
       guard sent.exitCode == 0 else { return sent.lastLine }
       if handWritten { _ = try await engine.run(["uninstall"]) }
       do {
-        if agent.status == .enabled { try await agent.unregister() }
+        if agent.status == .enabled { try await unregisterAgent() }
         try agent.register()
         return sent.lastLine
       } catch {
@@ -107,9 +107,9 @@ final class AppModel: ObservableObject {
 
   func stopSending() {
     let handWritten = (try? status?.get())?.agent.installed ?? false
-    act("Stopping…") { [agent] engine in
+    act("Stopping…") { [self] engine in
       if agent.status == .enabled || agent.status == .requiresApproval {
-        try await agent.unregister()
+        try await unregisterAgent()
       }
       if handWritten { _ = try await engine.run(["uninstall"]) }
       return "Stopped. Sessions already sent stay in Valise."
@@ -153,7 +153,22 @@ final class AppModel: ObservableObject {
     if let url = URL(string: origin) { NSWorkspace.shared.open(url) }
   }
 
-  private func act(_ doing: String, _ work: @escaping (Engine) async throws -> String?) {
+  /// `SMAppService.unregister()` is a nonisolated async method on a type that
+  /// is not `Sendable`, which Swift 6.0 refuses to call from the main actor;
+  /// the completion-handler form keeps the service here.
+  private func unregisterAgent() async throws {
+    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+      agent.unregister { error in
+        if let error { done.resume(throwing: error) } else { done.resume() }
+      }
+    }
+  }
+
+  /// Runs on the main actor, like the model: `SMAppService` is not
+  /// `Sendable`, and the engine's runs are what take time, off this actor.
+  private func act(
+    _ doing: String, _ work: @escaping @MainActor (Engine) async throws -> String?
+  ) {
     guard busy == nil, let engine else { return }
     busy = doing
     outcome = nil
