@@ -1,6 +1,13 @@
 #!/usr/bin/env node
-import { existsSync, realpathSync } from "node:fs";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+} from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { format } from "node:util";
 import { accessToken, login, logout, SignInNeeded } from "./auth.mjs";
 import { configPath, readConfig } from "./config.mjs";
 import {
@@ -43,7 +50,8 @@ import { watchSessions } from "./watch.mjs";
  *   valise import [--client claude-code|codex|opencode]   send every session once
  *   valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
  *                                  send the sessions in copies or exports that Valise does not hold yet
- *   valise watch                   send sessions as they are written; what the login agent runs
+ *   valise watch [--log]           send sessions as they are written; what the login agent runs.
+ *                                  --log appends output to the log file, for an agent that cannot name it
  *   valise status [--json]         the same facts as `valise`, tab-separated or as one JSON object, on stdout
  *   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
  *   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
@@ -154,6 +162,7 @@ async function main() {
       break;
     }
     case "watch": {
+      if (flag("log")) appendOutputTo(paths().log);
       // A watcher that exits on a lapsed sign-in would restart every 10 s
       // under launchd; it keeps watching and its passes retry instead.
       const config = readConfig();
@@ -306,6 +315,19 @@ function facts() {
     installed: existsSync(paths().plist),
     running: Boolean(beat?.pid && alive(beat.pid)),
   };
+}
+
+/**
+ * Send console output to `file`, appended. The Mac app's login agent is a
+ * plist inside the app bundle, which cannot name a path under the person's
+ * home, so the watcher opens its own log (ADR-0027).
+ */
+function appendOutputTo(file) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const out = createWriteStream(file, { flags: "a" });
+  const write = (...args) => out.write(`${format(...args)}\n`);
+  console.log = write;
+  console.error = write;
 }
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);

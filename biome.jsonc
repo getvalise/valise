@@ -7,6 +7,8 @@
       "!.wrangler",
       "!.react-router",
       "!build",
+      // Generated: Swift Package Manager output, clients/valise-mac.
+      "!**/.build",
       "!test-results",
       "!playwright-report",
       "!drizzle",

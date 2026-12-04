@@ -1621,6 +1621,40 @@ describe("status for the Mac app", () => {
     });
   });
 
+  it("appends the watcher's output to its log when asked, for an agent inside the app bundle", async () => {
+    const { spawn } = await import("node:child_process");
+    const home = mkdtempSync(path.join(tmpdir(), "valise-watch-log-"));
+    const log = path.join(home, "Library", "Logs", "valise", "watch.log");
+    mkdirSync(path.dirname(log), { recursive: true });
+    writeFileSync(log, "an earlier line\n");
+    const child = spawn(process.execPath, [VALISE, "watch", "--log"], {
+      env: { ...process.env, HOME: home, VALISE_HOME: path.join(home, "v") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let printed = "";
+    child.stdout.on("data", (d) => {
+      printed += d;
+    });
+    child.stderr.on("data", (d) => {
+      printed += d;
+    });
+    try {
+      const deadline = Date.now() + 10_000;
+      while (
+        !readFileSync(log, "utf8").includes("valise watch: sending") &&
+        Date.now() < deadline
+      )
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      child.kill();
+    }
+    const text = readFileSync(log, "utf8");
+    expect(text.startsWith("an earlier line\n")).toBe(true);
+    expect(text).toContain("Not signed in");
+    expect(text).toContain("valise watch: sending new sessions");
+    expect(printed).toBe("");
+  });
+
   it("bundles into one CommonJS file, which a Node single-executable needs", async () => {
     const { build } = await import("esbuild");
     const result = await build({

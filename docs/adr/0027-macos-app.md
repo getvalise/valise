@@ -181,3 +181,20 @@ clients suite like the rest of the CLI.
 - Not yet verified: whether `SMAppService` accepts an ad-hoc signed app. If it
   does not, slice 1 falls back to `valise install`'s own LaunchAgent, pointed
   at the packaged binary.
+
+## Amendments
+
+- 2026-12-04, slice 1 as built (todo:tdo_76efa6b6-fa00-4ba3-bec5-81b4abe98fc1).
+  The app's agent has its own label, `run.valise.app.watch`, so it never
+  collides in launchd with the `run.valise.watch` that `valise install`
+  writes; the app still removes that one before registering its own. A plist
+  inside the bundle cannot name `~/Library/Logs/valise/watch.log`, so the
+  agent runs `watch --log` and the CLI opens the log itself. The `valise`
+  link goes only to `~/.local/bin`, never `/usr/local/bin`, which would need
+  an administrator prompt. The menu says when that directory is not on the
+  login shell's PATH or another `valise` comes first there. Swift Testing
+  builds with the Command Line Tools alone once `build.mjs --test` adds the
+  framework search paths and turns cross-import overlays off, because the
+  Foundation overlay ships without a module. Driving the real menu from a
+  script needs the Accessibility permission, so the walkthrough evidence is
+  the owner's own screenshots.

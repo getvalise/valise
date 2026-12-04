@@ -1,0 +1,78 @@
+# valise-mac
+
+The Valise Mac app: a menu-bar app that carries the Valise CLI inside it as
+its engine. ADR-0027 is the decision behind it. Apache-2.0.
+
+macOS 14 or later. Builds with the Command Line Tools; Xcode is not needed.
+
+```sh
+npm run mac:build     # clients/valise-mac/dist/Valise.app, ad-hoc signed
+npm run mac:test      # the Swift tests
+```
+
+Move `Valise.app` to `/Applications` and open it. The build is ad-hoc signed,
+so it runs on the Mac that built it; Developer ID signing waits on
+todo:tdo_6c8fedc2-1311-48f4-9010-afb17bc2b9d7.
+
+## What is inside
+
+| Path in the bundle | What it is |
+|---|---|
+| `Contents/MacOS/Valise` | the SwiftUI app, `Sources/Valise` and `Sources/ValiseCore` |
+| `Contents/Resources/valise` | the engine: `clients/valise-cli` bundled by esbuild into a Node single-executable |
+| `Contents/Library/LaunchAgents/run.valise.app.watch.plist` | the watcher the app registers as a login item |
+
+The engine is the Node that ran `build.mjs`, with the CLI injected, so the
+app carries its own runtime and does not depend on a Node on PATH. The build
+injects with `postject@1.0.0-alpha.6` through `npx`.
+
+The app drives the engine only through its commands: `status --json` for
+what the menu shows, `login`, `import`, `import --from`, `uninstall` and,
+when macOS refuses the login item, `install`. It never reads the CLI's
+`cli.json` or `sent.json`.
+
+## The menu
+
+The menu opens on the last snapshot and reads `valise status --json` again
+each time it opens and every 60 s. That reads local files only; the app makes
+no network call of its own. It shows one line of state, a problem line when
+something is wrong, at most one action to take next, then the details:
+
+| State | Action |
+|---|---|
+| Not signed in | Sign in… (opens the consent page) |
+| Valise refused this Mac's sign-in | Sign in again… |
+| Not sending sessions | Start sending sessions |
+| Sending waits for your approval | Open Login Items… |
+| Watcher not running | Restart sending |
+| Sending sessions · last sent 4 min ago | none |
+| Valise's engine did not run | reinstall the app |
+
+Start sending sends every session already on disk with `valise import`,
+removes a `run.valise.watch` agent that `valise install` wrote, so two
+watchers never run, and registers `run.valise.app.watch` with
+`SMAppService`. That agent runs `Contents/Resources/valise watch --log`,
+which appends to `~/Library/Logs/valise/watch.log`; launchd cannot expand
+`~` in a plist inside the bundle. If macOS refuses the login item, the app
+runs `valise install` instead, which writes the CLI's own agent pointing at
+the same engine.
+
+Quitting the app leaves the watcher running. Stop sending removes it.
+
+## The `valise` command
+
+The Claude Code plugin's hook runner and Claude Code's `otelHeadersHelper`
+call `valise` by name. Link the `valise` command puts a symbolic link at
+`~/.local/bin/valise` to the app's engine. The app never replaces a file
+there that is not a link to an app's engine. The menu says when
+`~/.local/bin` is not on your login shell's PATH, or when the shell finds
+another `valise` first, such as one from `npm run cli:install`.
+
+## Tests
+
+`npm run mac:test` runs `swift test`. With only the Command Line Tools, Swift
+Testing needs framework search paths that Xcode supplies, and its Foundation
+overlay ships without a module, so `build.mjs --test` adds the paths and
+builds with cross-import overlays off. CI runs the same on `macos-15` in the
+`mac` job of `.github/workflows/ci.yml`. That job is not a required check,
+and it is not part of `npm run verify`.
