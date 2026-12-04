@@ -44,23 +44,23 @@ something is wrong, at most one action to take next, then the details:
 |---|---|
 | Not signed in | Sign in… (opens the consent page) |
 | Valise refused this Mac's sign-in | Sign in again… |
-| Not sending sessions | Start sending sessions |
+| Starting to send sessions… | none; the app registers its watcher |
+| Not sending sessions | none; Send sessions is off |
 | Sending waits for your approval | Open Login Items… |
 | Watcher not running | Restart sending |
-| Sending sessions, from the CLI's own `run.valise.watch` | Send from this app instead |
 | Sending sessions · last sent 4 min ago | none |
 | Valise's engine did not run | reinstall the app |
 
-Start sending sends every session already on disk with `valise import`,
-removes a `run.valise.watch` agent that `valise install` wrote, so two
-watchers never run, and registers `run.valise.app.watch` with
-`SMAppService`. That agent runs `Contents/Resources/valise watch --log`,
-which appends to `~/Library/Logs/valise/watch.log`; launchd cannot expand
-`~` in a plist inside the bundle. If macOS refuses the login item, the app
-runs `valise install` instead, which writes the CLI's own agent pointing at
-the same engine.
+A signed-in app sends: it registers `run.valise.app.watch` with
+`SMAppService` by itself. That agent runs `Contents/Resources/valise watch
+--log`, which appends to `~/Library/Logs/valise/watch.log`; launchd cannot
+expand `~` in a plist inside the bundle. The watcher's first pass sends every
+session on disk that has not been sent. The Send sessions toggle removes the
+agent, and the app remembers that it is off. Quitting the app leaves the
+watcher running. Sign out runs `valise logout`.
 
-Quitting the app leaves the watcher running. Stop sending removes it.
+The app leaves a `run.valise.watch` agent that `valise install` wrote alone.
+Remove it with `valise uninstall`, or two watchers send.
 
 The first launch registers the app itself with `SMAppService.mainApp`, so
 its menu comes back after a restart. The Open at Login toggle turns that

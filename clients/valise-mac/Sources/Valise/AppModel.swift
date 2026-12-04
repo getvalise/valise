@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
   /// `Contents/Library/LaunchAgents/`. A label of its own, so it never
   /// collides with the `run.valise.watch` that `valise install` writes.
   static let agentPlist = "run.valise.app.watch.plist"
+  /// Set when the person turns Send sessions off; until then a signed-in
+  /// app sends.
+  static let sendingOffKey = "sendingOff"
 
   @Published private(set) var status: Result<EngineStatus, EngineFailure>?
   @Published private(set) var loginItem: LoginItem = .notRegistered
@@ -21,14 +24,15 @@ final class AppModel: ObservableObject {
   @Published private(set) var outcome: String?
   /// The app itself opens at login, as `SMAppService.mainApp` reports it.
   @Published private(set) var opensAtLogin = false
-  /// The CLI's agent runs this app's engine: the fallback when macOS refused
-  /// the app's own login item, so moving sending into the app is not offered.
-  @Published private(set) var cliAgentRunsThisApp = false
+  @Published private(set) var sendingOff = UserDefaults.standard.bool(forKey: sendingOffKey)
   /// The engine's refusal line from the last action, until a sign-in works.
   @Published private(set) var refusedSignIn: String?
 
   let engine: Engine?
   private let agent = SMAppService.agent(plistName: AppModel.agentPlist)
+  /// The watcher is registered by itself at most once per launch, so a
+  /// refusal from macOS shows instead of repeating every refresh.
+  private var startedByItself = false
   private var timer: Timer?
   private var menuObserver: NSObjectProtocol?
 
@@ -50,7 +54,7 @@ final class AppModel: ObservableObject {
 
   var menu: MenuModel {
     MenuModel.from(
-      status: status, loginItem: loginItem, cliAgentRunsThisApp: cliAgentRunsThisApp,
+      status: status, loginItem: loginItem, sendingOff: sendingOff,
       refusedByAction: refusedSignIn)
   }
 
@@ -62,8 +66,7 @@ final class AppModel: ObservableObject {
       return
     }
     status = await engine.status()
-    cliAgentRunsThisApp =
-      (try? status?.get()).map { Self.agent(at: $0.agent.plist, runs: engine.executable) } ?? false
+    startSendingIfDue()
     let shell = await Self.shellLookup()
     command = CommandLink.inspect(
       home: FileManager.default.homeDirectoryForCurrentUser, engine: engine.executable,
@@ -74,9 +77,27 @@ final class AppModel: ObservableObject {
     switch status {
     case .enabled: .enabled
     case .requiresApproval: .requiresApproval
-    case .notFound: .notFound
     default: .notRegistered
     }
+  }
+
+  /// Signed in and not turned off: register the watcher. Its first pass
+  /// sends every session on disk that has not been sent.
+  private func startSendingIfDue() {
+    guard !startedByItself, !sendingOff, loginItem == .notRegistered,
+      (try? status?.get())?.signedIn == true
+    else { return }
+    startedByItself = true
+    register()
+  }
+
+  private func register() {
+    do {
+      try agent.register()
+    } catch {
+      outcome = "macOS refused the watcher: \(error.localizedDescription)"
+    }
+    loginItem = Self.loginItem(agent.status)
   }
 
   // MARK: Actions
@@ -84,7 +105,7 @@ final class AppModel: ObservableObject {
   func perform(_ action: PrimaryAction) {
     switch action {
     case .signIn, .signInAgain: signIn()
-    case .startSending, .restartSending, .moveToApp: startSending()
+    case .restartSending: restartSending()
     case .openLoginItems: SMAppService.openSystemSettingsLoginItems()
     }
   }
@@ -97,36 +118,34 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Send what is on disk, retire a hand-written agent, then start the
-  /// app's own. If macOS refuses the login item, `valise install` writes the
-  /// CLI's agent instead, which runs this same engine.
-  func startSending() {
-    let handWritten = (try? status?.get())?.agent.installed ?? false
-    act("Sending existing sessions…") { [self] engine in
-      let sent = try await engine.run(["import"])
-      guard sent.exitCode == 0 else { return sent.lastLine }
-      if handWritten { _ = try await engine.run(["uninstall"]) }
-      do {
-        if agent.status == .enabled { try await unregisterAgent() }
-        try agent.register()
-        return sent.lastLine
-      } catch {
-        let installed = try await engine.run(["install"])
-        return installed.exitCode == 0
-          ? "macOS refused the login item (\(error.localizedDescription)); the CLI's agent runs instead."
-          : installed.lastLine
-      }
+  func signOut() {
+    act("Signing out…") { engine in
+      let run = try await engine.run(["logout"])
+      return run.exitCode == 0 ? "Signed out." : run.lastLine
     }
   }
 
-  func stopSending() {
-    let handWritten = (try? status?.get())?.agent.installed ?? false
-    act("Stopping…") { [self] engine in
+  /// The menu's Send sessions toggle. Off stays off across launches.
+  func setSending(_ on: Bool) {
+    sendingOff = !on
+    UserDefaults.standard.set(!on, forKey: Self.sendingOffKey)
+    act(on ? "Starting…" : "Stopping…") { [self] _ in
+      if on {
+        register()
+        return nil
+      }
       if agent.status == .enabled || agent.status == .requiresApproval {
         try await unregisterAgent()
       }
-      if handWritten { _ = try await engine.run(["uninstall"]) }
       return "Stopped. Sessions already sent stay in Valise."
+    }
+  }
+
+  private func restartSending() {
+    act("Restarting…") { [self] _ in
+      if agent.status == .enabled { try await unregisterAgent() }
+      register()
+      return nil
     }
   }
 
@@ -179,17 +198,6 @@ final class AppModel: ObservableObject {
     guard !UserDefaults.standard.bool(forKey: key) else { return }
     UserDefaults.standard.set(true, forKey: key)
     try? SMAppService.mainApp.register()
-  }
-
-  /// Whether the launchd plist at `path` starts `engine`, comparing resolved
-  /// paths. A missing or unreadable plist does not.
-  static func agent(at path: String, runs engine: URL) -> Bool {
-    guard
-      let plist = NSDictionary(contentsOfFile: path),
-      let program = (plist["ProgramArguments"] as? [String])?.first ?? plist["Program"] as? String
-    else { return false }
-    return URL(fileURLWithPath: program).resolvingSymlinksInPath().path
-      == engine.resolvingSymlinksInPath().path
   }
 
   func openLog() {

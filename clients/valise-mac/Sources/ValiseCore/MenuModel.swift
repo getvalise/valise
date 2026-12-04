@@ -4,20 +4,17 @@ import Foundation
 public enum LoginItem: Equatable, Sendable {
   case enabled
   case requiresApproval
+  /// Never registered. `SMAppService` reports an agent it has not seen as
+  /// `.notFound` even when its plist is in the bundle, so that maps here too.
   case notRegistered
-  /// The plist is missing from the bundle: a damaged or half-built app.
-  case notFound
 }
 
 /// The one thing the menu asks the person to do next, if anything.
 public enum PrimaryAction: Equatable, Sendable {
   case signIn
   case signInAgain
-  case startSending
   case restartSending
   case openLoginItems
-  /// The CLI's own agent sends; hand sending to the app's login item.
-  case moveToApp
 }
 
 /// The engine could not answer `status --json`.
@@ -36,32 +33,35 @@ public struct MenuModel: Equatable, Sendable {
   public var details: [String]
   /// The menu-bar symbol shows a warning instead of the suitcase.
   public var attention: Bool
-  /// Sessions are set to be sent, so the menu offers Stop sending.
-  public var canStop: Bool
+  /// Signed in, so the menu shows the Send sessions toggle and Sign out.
+  public var signedIn: Bool
 
   public var primaryTitle: String? {
     switch primary {
     case .signIn: "Sign in…"
     case .signInAgain: "Sign in again…"
-    case .startSending: "Start sending sessions"
     case .restartSending: "Restart sending"
     case .openLoginItems: "Open Login Items…"
-    case .moveToApp: "Send from this app instead"
     case nil: nil
     }
   }
 
+  /// - Parameters:
+  ///   - sendingOff: the person turned Send sessions off. Otherwise a
+  ///     signed-in app sends: it registers its watcher by itself.
+  ///   - refusedByAction: the engine's refusal line from an action the app
+  ///     ran, until a sign-in works.
   public static func from(
     status: Result<EngineStatus, EngineFailure>?,
     loginItem: LoginItem,
-    cliAgentRunsThisApp: Bool = false,
+    sendingOff: Bool = false,
     refusedByAction: String? = nil,
     now: Date = Date()
   ) -> MenuModel {
     guard let status else {
       return MenuModel(
         headline: "Reading this Mac's setup…", problem: nil, primary: nil, details: [],
-        attention: false, canStop: false)
+        attention: false, signedIn: false)
     }
     let s: EngineStatus
     switch status {
@@ -69,55 +69,53 @@ public struct MenuModel: Equatable, Sendable {
       return MenuModel(
         headline: "Valise's engine did not run",
         problem: "\(failure.message) Reinstall the app.",
-        primary: nil, details: [], attention: true, canStop: false)
+        primary: nil, details: [], attention: true, signedIn: false)
     case .success(let value):
       s = value
     }
 
-    let appItem = loginItem == .enabled || loginItem == .requiresApproval
-    let sending = appItem || s.agent.installed
-    var details = ["\(host(s.origin)) as “\(s.device)”"]
+    let account = "\(host(s.origin)) as “\(s.device)”"
+    if !s.signedIn {
+      return MenuModel(
+        headline: "Not signed in", problem: nil, primary: .signIn, details: [account],
+        attention: false, signedIn: false)
+    }
+
+    var details = [account]
     details.append(s.sessionsSent == 1 ? "1 session sent" : "\(s.sessionsSent) sessions sent")
     if s.watcher.running, let pid = s.watcher.pid { details.append("Watcher pid \(pid)") }
-    if s.agent.installed && !appItem {
-      details.append("Started by \(s.agent.label), from `valise install`")
-    }
     if let error = s.watcher.lastError, s.watcher.running {
       details.append("Last error: \(error)")
     }
 
     func model(
-      _ headline: String, problem: String? = nil, primary: PrimaryAction?, attention: Bool
+      _ headline: String, problem: String? = nil, primary: PrimaryAction? = nil,
+      attention: Bool = false
     ) -> MenuModel {
       MenuModel(
         headline: headline, problem: problem, primary: primary, details: details,
-        attention: attention, canStop: sending)
+        attention: attention, signedIn: true)
     }
 
-    if !s.signedIn {
-      // A watcher left running without a sign-in sends nothing: say so.
-      return MenuModel(
-        headline: "Not signed in",
-        problem: sending ? "Sessions wait until this Mac signs in." : nil,
-        primary: .signIn, details: ["\(host(s.origin)) as “\(s.device)”"],
-        attention: sending, canStop: sending)
-    }
-    // A watcher from an older CLI never records a refusal, so an action the
-    // app ran that met one counts too.
     if let refused = (s.watcher.running ? s.watcher.signInError : nil) ?? refusedByAction {
       return model(
         "Valise refused this Mac's sign-in",
         problem: "\(refused). Sessions wait until you sign in again.",
         primary: .signInAgain, attention: true)
     }
-    if loginItem == .requiresApproval {
+    if sendingOff { return model("Not sending sessions") }
+    switch loginItem {
+    case .requiresApproval:
       return model(
         "Sending waits for your approval",
         problem: "Allow Valise in System Settings › General › Login Items.",
         primary: .openLoginItems, attention: true)
-    }
-    if !sending {
-      return model("Not sending sessions", primary: .startSending, attention: false)
+    case .notRegistered:
+      // The app registers its watcher as soon as it sees this; a refusal
+      // shows as the outcome line under the headline.
+      return model("Starting to send sessions…")
+    case .enabled:
+      break
     }
     if !s.watcher.running {
       return model(
@@ -126,13 +124,7 @@ public struct MenuModel: Equatable, Sendable {
         primary: .restartSending, attention: true)
     }
     let last = s.watcher.lastSentAt.map { "last sent \(ago($0, now: now))" } ?? "nothing new yet"
-    // An agent `valise install` wrote for another `valise`, such as a
-    // Homebrew one, sends fine but stays outside the app. When the app's
-    // login item was refused, its fallback is the CLI's agent running this
-    // app's engine, and offering the move again would loop.
-    let handOver = s.agent.installed && !appItem && !cliAgentRunsThisApp
-    return model(
-      "Sending sessions · \(last)", primary: handOver ? .moveToApp : nil, attention: false)
+    return model("Sending sessions · \(last)")
   }
 }
 

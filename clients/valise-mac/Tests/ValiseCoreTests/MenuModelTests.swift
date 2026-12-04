@@ -76,15 +76,7 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.primaryTitle == "Sign in…")
   #expect(menu.details == ["app.valise.run as “dumbook.home”"])
   #expect(!menu.attention)
-  #expect(!menu.canStop)
-}
-
-@Test func aWatcherWithoutASignInIsFlagged() {
-  let menu = MenuModel.from(
-    status: status(statusJSON(signedIn: false)), loginItem: .enabled, now: now)
-  #expect(menu.primary == .signIn)
-  #expect(menu.attention)
-  #expect(menu.canStop)
+  #expect(!menu.signedIn)
 }
 
 @Test func aRefusedSignInAsksToSignInAgain() {
@@ -104,18 +96,27 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.headline == "Sending waits for your approval")
   #expect(menu.primary == .openLoginItems)
   #expect(menu.attention)
-  #expect(menu.canStop)
 }
 
-@Test func signedInWithNoWatcherOffersToStart() {
+@Test func signedInWithNoWatcherStartsByItself() {
   let menu = MenuModel.from(
     status: status(statusJSON(running: false)), loginItem: .notRegistered, now: now)
-  #expect(menu.headline == "Not sending sessions")
-  #expect(menu.primary == .startSending)
+  #expect(menu.headline == "Starting to send sessions…")
+  #expect(menu.primary == nil)
   #expect(!menu.attention)
-  #expect(!menu.canStop)
+  #expect(menu.signedIn)
   #expect(menu.details.contains("317 sessions sent"))
 }
+
+@Test func sendingTurnedOffSaysSoAndAsksNothing() {
+  let menu = MenuModel.from(
+    status: status(statusJSON(running: false)), loginItem: .notRegistered, sendingOff: true,
+    now: now)
+  #expect(menu.headline == "Not sending sessions")
+  #expect(menu.primary == nil)
+  #expect(!menu.attention)
+}
+
 
 @Test func aRegisteredWatcherThatIsNotRunningOffersARestart() {
   let menu = MenuModel.from(
@@ -130,28 +131,7 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.headline == "Sending sessions · last sent 4 min ago")
   #expect(menu.primary == nil)
   #expect(!menu.attention)
-  #expect(menu.canStop)
   #expect(menu.details.contains("Watcher pid 22232"))
-}
-
-@Test func theCLIsOwnAgentCountsAsSendingAndIsNamed() {
-  let menu = MenuModel.from(
-    status: status(statusJSON(agentInstalled: true, lastSentAt: nil)), loginItem: .notRegistered,
-    now: now)
-  #expect(menu.headline == "Sending sessions · nothing new yet")
-  #expect(menu.canStop)
-  #expect(menu.details.contains("Started by run.valise.watch, from `valise install`"))
-  #expect(menu.primary == .moveToApp)
-  #expect(menu.primaryTitle == "Send from this app instead")
-  #expect(!menu.attention)
-}
-
-@Test func theCLIsAgentRunningThisAppsEngineIsNotOfferedTheMoveAgain() {
-  let menu = MenuModel.from(
-    status: status(statusJSON(agentInstalled: true)), loginItem: .notRegistered,
-    cliAgentRunsThisApp: true, now: now)
-  #expect(menu.headline == "Sending sessions · last sent 4 min ago")
-  #expect(menu.primary == nil)
 }
 
 @Test func aRecordedErrorIsADetailNotAnAlarm() {

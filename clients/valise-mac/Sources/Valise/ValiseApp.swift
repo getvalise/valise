@@ -41,8 +41,11 @@ struct MenuContent: View {
     }
 
     Divider()
-    if menu.canStop {
-      Button("Stop sending") { model.stopSending() }.disabled(model.busy != nil)
+    if menu.signedIn {
+      Toggle(
+        "Send sessions",
+        isOn: Binding(get: { !model.sendingOff }, set: { model.setSending($0) })
+      ).disabled(model.busy != nil)
     }
     Button("Import an export…") { model.importExport() }.disabled(model.busy != nil)
     Button("Open log") { model.openLog() }
@@ -52,6 +55,10 @@ struct MenuContent: View {
       isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
 
     Divider()
+    // Signed out, Sign in… is the menu's primary action at the top.
+    if menu.signedIn {
+      Button("Sign out") { model.signOut() }.disabled(model.busy != nil)
+    }
     Button("Quit Valise") { NSApp.terminate(nil) }.keyboardShortcut("q")
   }
 }
