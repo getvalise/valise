@@ -198,3 +198,13 @@ clients suite like the rest of the CLI.
   Foundation overlay ships without a module. Driving the real menu from a
   script needs the Accessibility permission, so the walkthrough evidence is
   the owner's own screenshots.
+- 2026-12-04, after the owner's first walkthrough
+  (todo:tdo_064d60f2-57cc-4642-a25b-601d9badc8a5). A running
+  `run.valise.watch` counted as sending and offered nothing, so the app never
+  registered its own agent and macOS never asked. The menu offers **Send from
+  this app instead** in that state, which is Start sending: import, remove the
+  CLI's agent, register the app's. It is not offered when the CLI's agent runs
+  this app's own engine, the fallback when macOS refused the login item, or
+  the offer would loop; the app reads that from the agent's plist. The first
+  launch also registers the app with `SMAppService.mainApp`, once, with an
+  Open at Login toggle in the menu, so the menu comes back after a restart.

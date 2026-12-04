@@ -141,6 +141,17 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.headline == "Sending sessions · nothing new yet")
   #expect(menu.canStop)
   #expect(menu.details.contains("Started by run.valise.watch, from `valise install`"))
+  #expect(menu.primary == .moveToApp)
+  #expect(menu.primaryTitle == "Send from this app instead")
+  #expect(!menu.attention)
+}
+
+@Test func theCLIsAgentRunningThisAppsEngineIsNotOfferedTheMoveAgain() {
+  let menu = MenuModel.from(
+    status: status(statusJSON(agentInstalled: true)), loginItem: .notRegistered,
+    cliAgentRunsThisApp: true, now: now)
+  #expect(menu.headline == "Sending sessions · last sent 4 min ago")
+  #expect(menu.primary == nil)
 }
 
 @Test func aRecordedErrorIsADetailNotAnAlarm() {

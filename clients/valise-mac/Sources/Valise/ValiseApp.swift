@@ -47,6 +47,9 @@ struct MenuContent: View {
     Button("Import an export…") { model.importExport() }.disabled(model.busy != nil)
     Button("Open log") { model.openLog() }
     Button("Open Valise") { model.openConsole() }
+    Toggle(
+      "Open at Login",
+      isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
 
     Divider()
     Button("Quit Valise") { NSApp.terminate(nil) }.keyboardShortcut("q")

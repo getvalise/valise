@@ -16,6 +16,8 @@ public enum PrimaryAction: Equatable, Sendable {
   case startSending
   case restartSending
   case openLoginItems
+  /// The CLI's own agent sends; hand sending to the app's login item.
+  case moveToApp
 }
 
 /// The engine could not answer `status --json`.
@@ -44,6 +46,7 @@ public struct MenuModel: Equatable, Sendable {
     case .startSending: "Start sending sessions"
     case .restartSending: "Restart sending"
     case .openLoginItems: "Open Login Items…"
+    case .moveToApp: "Send from this app instead"
     case nil: nil
     }
   }
@@ -51,6 +54,7 @@ public struct MenuModel: Equatable, Sendable {
   public static func from(
     status: Result<EngineStatus, EngineFailure>?,
     loginItem: LoginItem,
+    cliAgentRunsThisApp: Bool = false,
     now: Date = Date()
   ) -> MenuModel {
     guard let status else {
@@ -119,7 +123,13 @@ public struct MenuModel: Equatable, Sendable {
         primary: .restartSending, attention: true)
     }
     let last = s.watcher.lastSentAt.map { "last sent \(ago($0, now: now))" } ?? "nothing new yet"
-    return model("Sending sessions · \(last)", primary: nil, attention: false)
+    // An agent `valise install` wrote for another `valise`, such as a
+    // Homebrew one, sends fine but stays outside the app. When the app's
+    // login item was refused, its fallback is the CLI's agent running this
+    // app's engine, and offering the move again would loop.
+    let handOver = s.agent.installed && !appItem && !cliAgentRunsThisApp
+    return model(
+      "Sending sessions · \(last)", primary: handOver ? .moveToApp : nil, attention: false)
   }
 }
 

@@ -19,6 +19,11 @@ final class AppModel: ObservableObject {
   @Published private(set) var busy: String?
   /// The outcome of the last action, until the next one.
   @Published private(set) var outcome: String?
+  /// The app itself opens at login, as `SMAppService.mainApp` reports it.
+  @Published private(set) var opensAtLogin = false
+  /// The CLI's agent runs this app's engine: the fallback when macOS refused
+  /// the app's own login item, so moving sending into the app is not offered.
+  @Published private(set) var cliAgentRunsThisApp = false
 
   let engine: Engine?
   private let agent = SMAppService.agent(plistName: AppModel.agentPlist)
@@ -27,6 +32,7 @@ final class AppModel: ObservableObject {
 
   init(engine: Engine? = Engine.bundled()) {
     self.engine = engine
+    Self.openAtLoginOnFirstLaunch()
     Task { await refresh() }
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       Task { await self?.refresh() }
@@ -41,16 +47,20 @@ final class AppModel: ObservableObject {
   }
 
   var menu: MenuModel {
-    MenuModel.from(status: status, loginItem: loginItem)
+    MenuModel.from(
+      status: status, loginItem: loginItem, cliAgentRunsThisApp: cliAgentRunsThisApp)
   }
 
   func refresh() async {
     loginItem = Self.loginItem(agent.status)
+    opensAtLogin = SMAppService.mainApp.status == .enabled
     guard let engine else {
       status = .failure(EngineFailure("The app holds no engine at Contents/Resources/valise."))
       return
     }
     status = await engine.status()
+    cliAgentRunsThisApp =
+      (try? status?.get()).map { Self.agent(at: $0.agent.plist, runs: engine.executable) } ?? false
     let shell = await Self.shellLookup()
     command = CommandLink.inspect(
       home: FileManager.default.homeDirectoryForCurrentUser, engine: engine.executable,
@@ -71,7 +81,7 @@ final class AppModel: ObservableObject {
   func perform(_ action: PrimaryAction) {
     switch action {
     case .signIn, .signInAgain: signIn()
-    case .startSending, .restartSending: startSending()
+    case .startSending, .restartSending, .moveToApp: startSending()
     case .openLoginItems: SMAppService.openSystemSettingsLoginItems()
     }
   }
@@ -141,6 +151,41 @@ final class AppModel: ObservableObject {
       outcome = (error as? EngineFailure)?.message ?? error.localizedDescription
     }
     Task { await refresh() }
+  }
+
+  /// The menu's Open at Login toggle.
+  func setOpensAtLogin(_ on: Bool) {
+    do {
+      if on {
+        try SMAppService.mainApp.register()
+      } else {
+        try SMAppService.mainApp.unregister()
+      }
+    } catch {
+      outcome = "macOS refused: \(error.localizedDescription)"
+    }
+    opensAtLogin = SMAppService.mainApp.status == .enabled
+  }
+
+  /// A menu-bar app that does not come back after a restart looks like it
+  /// stopped, so the first launch registers the app as a login item. Once:
+  /// turning it off in the menu or in System Settings sticks.
+  private static func openAtLoginOnFirstLaunch() {
+    let key = "registeredOpenAtLogin"
+    guard !UserDefaults.standard.bool(forKey: key) else { return }
+    UserDefaults.standard.set(true, forKey: key)
+    try? SMAppService.mainApp.register()
+  }
+
+  /// Whether the launchd plist at `path` starts `engine`, comparing resolved
+  /// paths. A missing or unreadable plist does not.
+  static func agent(at path: String, runs engine: URL) -> Bool {
+    guard
+      let plist = NSDictionary(contentsOfFile: path),
+      let program = (plist["ProgramArguments"] as? [String])?.first ?? plist["Program"] as? String
+    else { return false }
+    return URL(fileURLWithPath: program).resolvingSymlinksInPath().path
+      == engine.resolvingSymlinksInPath().path
   }
 
   func openLog() {
