@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isSea } from "node:sea";
 import { heartbeatPath } from "./watch.mjs";
 
 /**
@@ -50,10 +51,22 @@ const xml = (value) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-export function plist({ node, script, log, env = {} }) {
-  const args = [node, script, "watch"]
-    .map((a) => `    <string>${xml(a)}</string>`)
-    .join("\n");
+/**
+ * What launchd runs for `valise watch`. A packaged `valise` (a Node
+ * single-executable, ADR-0027) is its own program; from a checkout or an npm
+ * install it is `node` and the entry script.
+ */
+export function watchProgram({
+  entry,
+  packaged = isSea(),
+  execPath = process.execPath,
+  node = nodeBinary,
+}) {
+  return packaged ? [execPath, "watch"] : [node(), entry(), "watch"];
+}
+
+export function plist({ program, log, env = {} }) {
+  const args = program.map((a) => `    <string>${xml(a)}</string>`).join("\n");
   const vars = Object.entries(env)
     .filter(([, v]) => v)
     .map(([k, v]) => `    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>`)
@@ -121,7 +134,7 @@ function requireMac(platform) {
 }
 
 export async function install({
-  script,
+  program,
   platform = process.platform,
   home = homedir(),
   run = launchctl,
@@ -136,8 +149,7 @@ export async function install({
   writeFileSync(
     where.plist,
     plist({
-      node: nodeBinary(),
-      script,
+      program,
       log: where.log,
       env: {
         VALISE_HOME: process.env.VALISE_HOME,

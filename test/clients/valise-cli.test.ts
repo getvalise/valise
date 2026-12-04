@@ -844,8 +844,11 @@ describe("login agent", () => {
   it("runs valise watch at login and restarts it", async () => {
     const { plist, LABEL } = await cli("service.mjs");
     const text = plist({
-      node: "/opt/homebrew/bin/node",
-      script: "/usr/local/lib/node_modules/valise-cli/valise.mjs",
+      program: [
+        "/opt/homebrew/bin/node",
+        "/usr/local/lib/node_modules/valise-cli/valise.mjs",
+        "watch",
+      ],
       log: "/Users/a&b/watch.log",
       env: { VALISE_HOME: "/v", XDG_CONFIG_HOME: undefined },
     });
@@ -869,7 +872,7 @@ describe("login agent", () => {
     const calls: string[][] = [];
     await expect(
       install({
-        script: "/x/valise.mjs",
+        program: ["/n/node", "/x/valise.mjs", "watch"],
         platform: "darwin",
         home,
         heartbeat,
@@ -879,7 +882,7 @@ describe("login agent", () => {
     ).rejects.toThrow(/did not start/);
 
     const started = install({
-      script: "/x/valise.mjs",
+      program: ["/n/node", "/x/valise.mjs", "watch"],
       platform: "darwin",
       home,
       heartbeat,
@@ -909,7 +912,7 @@ describe("login agent", () => {
     let refusals = 2;
     const calls: string[] = [];
     const started = install({
-      script: "/x/valise.mjs",
+      program: ["/n/node", "/x/valise.mjs", "watch"],
       platform: "darwin",
       home,
       heartbeat,
@@ -929,7 +932,7 @@ describe("login agent", () => {
 
     await expect(
       install({
-        script: "/x/valise.mjs",
+        program: ["/n/node", "/x/valise.mjs", "watch"],
         platform: "darwin",
         home,
         heartbeat,
@@ -942,11 +945,34 @@ describe("login agent", () => {
     ).rejects.toThrow(/Input\/output error/);
   });
 
+  it("runs the packaged binary itself, and node with the entry otherwise", async () => {
+    const { watchProgram, plist } = await cli("service.mjs");
+    const app = "/Applications/Valise.app/Contents/Resources/valise";
+    const packaged = watchProgram({
+      packaged: true,
+      execPath: app,
+      entry: () => {
+        throw new Error("a packaged binary has no entry script");
+      },
+    });
+    expect(packaged).toEqual([app, "watch"]);
+    expect(plist({ program: packaged, log: "/l" })).toMatch(
+      /<array>\s*<string>\/Applications\/Valise\.app\/Contents\/Resources\/valise<\/string>\s*<string>watch<\/string>\s*<\/array>/,
+    );
+    expect(
+      watchProgram({
+        packaged: false,
+        node: () => "/opt/homebrew/bin/node",
+        entry: () => "/x/valise.mjs",
+      }),
+    ).toEqual(["/opt/homebrew/bin/node", "/x/valise.mjs", "watch"]);
+  });
+
   it("refuses outside macOS", async () => {
     const { install } = await cli("service.mjs");
-    await expect(install({ script: "x", platform: "linux" })).rejects.toThrow(
-      /macOS/,
-    );
+    await expect(
+      install({ program: ["x"], platform: "linux" }),
+    ).rejects.toThrow(/macOS/);
   });
 });
 
@@ -1487,5 +1513,126 @@ describe("Codex subagents and long imports", () => {
     expect(await api.get(session)).toBeNull();
     server.close();
     expect(seen).toEqual(["Bearer t1", "Bearer t2"]);
+  });
+});
+
+describe("status for the Mac app", () => {
+  const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
+
+  it("keeps a refused sign-in in the heartbeat until a refresh says otherwise", async () => {
+    const { watchSessions } = await cli("watch.mjs");
+    const dir = mkdtempSync(path.join(tmpdir(), "valise-signin-"));
+    const heartbeat = path.join(dir, "watch.json");
+    const watcher = watchSessions({
+      sender: { send: async () => "unchanged", save: () => {}, count: () => 0 },
+      roots: {
+        claude: path.join(dir, "none"),
+        codex: path.join(dir, "none"),
+        opencode: path.join(dir, "none.db"),
+      },
+      heartbeat,
+      log: () => {},
+      signInError:
+        "Valise no longer accepts this machine's sign-in (invalid_grant)",
+    });
+    const beat = () => JSON.parse(readFileSync(heartbeat, "utf8"));
+    try {
+      expect(beat().sign_in_error).toContain("invalid_grant");
+      // A refresh that failed for another reason, such as no network.
+      watcher.signIn(undefined);
+      expect(beat().sign_in_error).toContain("invalid_grant");
+      watcher.signIn(null);
+      expect(beat().sign_in_error).toBeNull();
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("prints the setup as one JSON object, from local files only", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-status-json-"));
+    writeFileSync(
+      path.join(home, "cli.json"),
+      JSON.stringify({
+        // Unreachable: a status that touched the network would fail or hang.
+        origin: "http://127.0.0.1:9",
+        device: "laptop",
+        auth: {
+          client_id: "c",
+          refresh_token: "r",
+          access_token: "a",
+          expires_at: 1,
+          scope: "search:read transcripts:write",
+        },
+      }),
+    );
+    writeFileSync(
+      path.join(home, "watch.json"),
+      JSON.stringify({
+        pid: process.pid,
+        started_at: Date.UTC(2026, 11, 4, 9),
+        last_pass_at: Date.UTC(2026, 11, 4, 9, 10),
+        last_sent_at: null,
+        last_error: "a session failed to send",
+        sign_in_error: null,
+      }),
+    );
+    const out = execFileSync(process.execPath, [VALISE, "status", "--json"], {
+      env: { ...process.env, VALISE_HOME: home },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    const status = JSON.parse(out);
+    expect(status).toMatchObject({
+      origin: "http://127.0.0.1:9",
+      device: "laptop",
+      config: path.join(home, "cli.json"),
+      signed_in: true,
+      scope: "search:read transcripts:write",
+      sessions_sent: 0,
+      agent: { label: "run.valise.watch" },
+      watcher: {
+        running: true,
+        pid: process.pid,
+        started_at: "2026-12-04T09:00:00.000Z",
+        last_pass_at: "2026-12-04T09:10:00.000Z",
+        last_sent_at: null,
+        last_error: "a session failed to send",
+        sign_in_error: null,
+      },
+    });
+    expect(typeof status.agent.installed).toBe("boolean");
+    expect(status.log).toMatch(/watch\.log$/);
+    expect(out.trim().split("\n")).toHaveLength(1);
+  });
+
+  it("reports no sign-in and no watcher on a fresh machine", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-status-fresh-"));
+    const status = JSON.parse(
+      execFileSync(process.execPath, [VALISE, "status", "--json"], {
+        env: { ...process.env, VALISE_HOME: home },
+        encoding: "utf8",
+      }),
+    );
+    expect(status).toMatchObject({
+      signed_in: false,
+      scope: null,
+      sessions_sent: 0,
+      watcher: { running: false, pid: null, started_at: null },
+    });
+  });
+
+  it("bundles into one CommonJS file, which a Node single-executable needs", async () => {
+    const { build } = await import("esbuild");
+    const result = await build({
+      entryPoints: [VALISE],
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      target: "node22",
+      write: false,
+      logLevel: "silent",
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.outputFiles[0].text).toContain("run.valise.watch");
   });
 });

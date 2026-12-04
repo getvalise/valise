@@ -16,6 +16,7 @@ import {
   paths,
   readHeartbeat,
   uninstall,
+  watchProgram,
 } from "./service.mjs";
 import { transcriptsApi } from "./sync.mjs";
 import {
@@ -43,7 +44,7 @@ import { watchSessions } from "./watch.mjs";
  *   valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
  *                                  send the sessions in copies or exports that Valise does not hold yet
  *   valise watch                   send sessions as they are written; what the login agent runs
- *   valise status                  the same facts as `valise`, tab-separated, on stdout
+ *   valise status [--json]         the same facts as `valise`, tab-separated or as one JSON object, on stdout
  *   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
  *   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
  *   valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
@@ -119,7 +120,7 @@ async function importWithProgress({
   return report;
 }
 
-try {
+async function main() {
   switch (command) {
     case undefined:
       await setupChecklist();
@@ -156,21 +157,29 @@ try {
       // A watcher that exits on a lapsed sign-in would restart every 10 s
       // under launchd; it keeps watching and its passes retry instead.
       const config = readConfig();
-      await accessToken(config).catch((error) =>
-        console.error(`valise: ${error.message}`),
-      );
+      // The reason Valise refused the sign-in, null when the refresh worked,
+      // or undefined when it failed for another reason, such as no network,
+      // which says nothing about the sign-in.
+      const refresh = () =>
+        accessToken(readConfig()).then(
+          () => null,
+          (error) => {
+            console.error(`valise: ${error.message}`);
+            return error instanceof SignInNeeded ? error.reason : undefined;
+          },
+        );
       const api = transcriptsApi(
         config.origin,
         () => readConfig().auth?.access_token ?? "",
       );
+      const watcher = watchSessions({
+        sender: createSender({ config, api }),
+        signInError: (await refresh()) ?? null,
+      });
       setInterval(
-        () =>
-          accessToken(readConfig()).catch((error) =>
-            console.error(`valise: ${error.message}`),
-          ),
+        async () => watcher.signIn(await refresh()),
         15 * 60 * 1000,
       ).unref();
-      watchSessions({ sender: createSender({ config, api }) });
       break;
     }
     case "install": {
@@ -184,7 +193,10 @@ try {
       done("Signed in", `${config.origin} as device "${config.device}"`);
       await importWithProgress({ config, api });
       const result = await install({
-        script: realpathSync(fileURLToPath(import.meta.url)),
+        // import.meta is empty in the packaged binary, which is its own program.
+        program: watchProgram({
+          entry: () => realpathSync(fileURLToPath(import.meta.url)),
+        }),
         step: done,
       });
       notice([
@@ -202,6 +214,10 @@ try {
       break;
     case "status": {
       const s = facts();
+      if (flag("json")) {
+        console.log(JSON.stringify(statusJson(s)));
+        break;
+      }
       console.log(
         [
           ["origin", s.config.origin],
@@ -274,10 +290,6 @@ try {
       );
       process.exit(1);
   }
-} catch (error) {
-  clearProgress();
-  console.error(`valise: ${error.message}`);
-  process.exit(1);
 }
 
 function facts() {
@@ -293,6 +305,40 @@ function facts() {
     sent,
     installed: existsSync(paths().plist),
     running: Boolean(beat?.pid && alive(beat.pid)),
+  };
+}
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+/**
+ * The machine's setup as one object, for a program rather than a person: the
+ * Mac app reads it (ADR-0027). Local files only; no network. A key once
+ * shipped keeps its name and meaning.
+ */
+function statusJson(s) {
+  const beat = s.beat ?? {};
+  return {
+    origin: s.config.origin,
+    device: s.config.device,
+    config: configPath(),
+    signed_in: Boolean(s.config.auth),
+    scope: s.config.auth?.scope ?? null,
+    sessions_sent: s.sent,
+    agent: {
+      label: LABEL,
+      installed: s.installed,
+      plist: paths().plist,
+    },
+    watcher: {
+      running: s.running,
+      pid: s.running ? beat.pid : null,
+      started_at: iso(beat.started_at),
+      last_pass_at: iso(beat.last_pass_at),
+      last_sent_at: iso(beat.last_sent_at),
+      last_error: beat.last_error ?? null,
+      sign_in_error: beat.sign_in_error ?? null,
+    },
+    log: paths().log,
   };
 }
 
@@ -334,6 +380,20 @@ async function setupChecklist() {
     else
       failed("Watcher not running; sessions wait until it does", paths().log);
   }
+  if (s.running && s.beat.sign_in_error)
+    failed(
+      `${s.beat.sign_in_error}; sessions wait until you sign in again`,
+      "valise login",
+    );
   const next = steps.find(([ok]) => !ok);
   console.error(next ? `\n  Next: ${bold(next[2])}\n` : "");
 }
+
+// No top-level await: a Node single-executable runs its entry as CommonJS,
+// so the entry has to bundle that way (ADR-0027).
+// Called last, so every declaration above is initialized.
+main().catch((error) => {
+  clearProgress();
+  console.error(`valise: ${error.message}`);
+  process.exit(1);
+});

@@ -62,6 +62,7 @@ The number is read off this directory, so two parallel sessions can take the sam
 | Record | Boundary |
 | --- | --- |
 | [0023](0023-runnable-hooks.md) | Runnable hooks: agents propose, the owner approves each version with a passkey, a `hooks:exec` manifest delivers them, and Stop stays silent. |
+| [0027](0027-macos-app.md) | A SwiftUI Mac app with its own Keychain grant, carrying the Node CLI as a single-executable engine that stays the only distiller and the `valise` on PATH. |
 
 ## Open questions
 
