@@ -100,6 +100,9 @@ export function watchSessions({
     const report = await runImport({ sender, clients, roots });
     for (const outcome of ["sent", "failed"])
       for (let i = 0; i < report[outcome]; i++) record(outcome);
+    // A full pass retries every session, so its outcome replaces an error
+    // from before it, such as sends refused until a sign-in.
+    if (!report.failed) beat.last_error = null;
     beat.last_pass_at = Date.now();
     writeBeat();
   };

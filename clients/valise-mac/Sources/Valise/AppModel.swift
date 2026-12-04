@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
   /// The app itself opens at login, as `SMAppService.mainApp` reports it.
   @Published private(set) var opensAtLogin = false
   @Published private(set) var sendingOff = UserDefaults.standard.bool(forKey: sendingOffKey)
+  /// Option held as the menu opened: show the details and Open log, like
+  /// the system's own menu-bar items.
+  @Published private(set) var showsDetails = false
   /// The engine's refusal line from the last action, until a sign-in works.
   @Published private(set) var refusedSignIn: String?
 
@@ -48,7 +51,11 @@ final class AppModel: ObservableObject {
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      Task { await self?.refresh() }
+      let option = NSEvent.modifierFlags.contains(.option)
+      Task { @MainActor in
+        self?.showsDetails = option
+        await self?.refresh()
+      }
     }
   }
 
