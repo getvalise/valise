@@ -111,10 +111,18 @@ final class AppModel: ObservableObject {
   }
 
   func signIn() {
-    act("Waiting for you to allow Valise in the browser…") { engine in
+    act("Waiting for you to allow Valise in the browser…") { [self] engine in
       let run = try await engine.run(["login"])
-      if run.exitCode == 0 { self.refusedSignIn = nil }
-      return run.exitCode == 0 ? "Signed in." : run.lastLine
+      guard run.exitCode == 0 else { return run.lastLine }
+      refusedSignIn = nil
+      // A running watcher checks its sign-in every 15 min and keeps showing
+      // the old refusal until then; a restart checks at once and sends what
+      // waited.
+      if agent.status == .enabled {
+        try await unregisterAgent()
+        register()
+      }
+      return "Signed in."
     }
   }
 
