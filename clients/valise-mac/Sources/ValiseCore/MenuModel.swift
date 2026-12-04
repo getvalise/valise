@@ -55,6 +55,7 @@ public struct MenuModel: Equatable, Sendable {
     status: Result<EngineStatus, EngineFailure>?,
     loginItem: LoginItem,
     cliAgentRunsThisApp: Bool = false,
+    refusedByAction: String? = nil,
     now: Date = Date()
   ) -> MenuModel {
     guard let status else {
@@ -101,7 +102,9 @@ public struct MenuModel: Equatable, Sendable {
         primary: .signIn, details: ["\(host(s.origin)) as “\(s.device)”"],
         attention: sending, canStop: sending)
     }
-    if let refused = s.watcher.signInError, s.watcher.running {
+    // A watcher from an older CLI never records a refusal, so an action the
+    // app ran that met one counts too.
+    if let refused = (s.watcher.running ? s.watcher.signInError : nil) ?? refusedByAction {
       return model(
         "Valise refused this Mac's sign-in",
         problem: "\(refused). Sessions wait until you sign in again.",

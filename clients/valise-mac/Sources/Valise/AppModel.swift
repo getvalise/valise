@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
   /// The CLI's agent runs this app's engine: the fallback when macOS refused
   /// the app's own login item, so moving sending into the app is not offered.
   @Published private(set) var cliAgentRunsThisApp = false
+  /// The engine's refusal line from the last action, until a sign-in works.
+  @Published private(set) var refusedSignIn: String?
 
   let engine: Engine?
   private let agent = SMAppService.agent(plistName: AppModel.agentPlist)
@@ -48,7 +50,8 @@ final class AppModel: ObservableObject {
 
   var menu: MenuModel {
     MenuModel.from(
-      status: status, loginItem: loginItem, cliAgentRunsThisApp: cliAgentRunsThisApp)
+      status: status, loginItem: loginItem, cliAgentRunsThisApp: cliAgentRunsThisApp,
+      refusedByAction: refusedSignIn)
   }
 
   func refresh() async {
@@ -89,6 +92,7 @@ final class AppModel: ObservableObject {
   func signIn() {
     act("Waiting for you to allow Valise in the browser…") { engine in
       let run = try await engine.run(["login"])
+      if run.exitCode == 0 { self.refusedSignIn = nil }
       return run.exitCode == 0 ? "Signed in." : run.lastLine
     }
   }
@@ -219,7 +223,14 @@ final class AppModel: ObservableObject {
     outcome = nil
     Task {
       do {
-        outcome = try await work(engine)
+        let line = try await work(engine)
+        // The engine's SignInNeeded line (clients/valise-cli/auth.mjs): the
+        // menu turns it into its Sign in again state rather than a bare line.
+        if let line, line.hasPrefix("Valise no longer accepts this machine's sign-in") {
+          refusedSignIn = line
+        } else {
+          outcome = line
+        }
       } catch {
         outcome = error.localizedDescription
       }

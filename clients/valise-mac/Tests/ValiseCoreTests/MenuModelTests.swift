@@ -176,3 +176,12 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
       "Sending 1/3\rSending 3/3\n\u{1B}[32m✓\u{1B}[0m Sent existing sessions  3 found: 3 sent\n\n")
   #expect(run.lastLine == "✓ Sent existing sessions  3 found: 3 sent")
 }
+
+@Test func anActionThatMetARefusedSignInAsksToSignInAgain() {
+  let menu = MenuModel.from(
+    status: status(statusJSON(agentInstalled: true)), loginItem: .notRegistered,
+    refusedByAction: "Valise no longer accepts this machine's sign-in (invalid_grant)", now: now)
+  #expect(menu.headline == "Valise refused this Mac's sign-in")
+  #expect(menu.primary == .signInAgain)
+  #expect(menu.attention)
+}
