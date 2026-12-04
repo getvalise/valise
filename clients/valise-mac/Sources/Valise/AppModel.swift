@@ -1,0 +1,199 @@
+import AppKit
+import ServiceManagement
+import ValiseCore
+
+/// The menu's state and every action it takes. Each action runs the engine,
+/// then reads `valise status --json` again, so the menu shows what happened
+/// rather than what was meant to.
+@MainActor
+final class AppModel: ObservableObject {
+  /// The watcher this app starts at login, from the plist in
+  /// `Contents/Library/LaunchAgents/`. A label of its own, so it never
+  /// collides with the `run.valise.watch` that `valise install` writes.
+  static let agentPlist = "run.valise.app.watch.plist"
+
+  @Published private(set) var status: Result<EngineStatus, EngineFailure>?
+  @Published private(set) var loginItem: LoginItem = .notRegistered
+  @Published private(set) var command: CommandLink?
+  /// What the engine is doing now, shown instead of the primary action.
+  @Published private(set) var busy: String?
+  /// The outcome of the last action, until the next one.
+  @Published private(set) var outcome: String?
+
+  let engine: Engine?
+  private let agent = SMAppService.agent(plistName: AppModel.agentPlist)
+  private var timer: Timer?
+  private var menuObserver: NSObjectProtocol?
+
+  init(engine: Engine? = Engine.bundled()) {
+    self.engine = engine
+    Task { await refresh() }
+    timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+      Task { await self?.refresh() }
+    }
+    // Opening the menu reads the setup again; the menu first shows the last
+    // snapshot, so it never waits on the engine.
+    menuObserver = NotificationCenter.default.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      Task { await self?.refresh() }
+    }
+  }
+
+  var menu: MenuModel {
+    MenuModel.from(status: status, loginItem: loginItem)
+  }
+
+  func refresh() async {
+    loginItem = Self.loginItem(agent.status)
+    guard let engine else {
+      status = .failure(EngineFailure("The app holds no engine at Contents/Resources/valise."))
+      return
+    }
+    status = await engine.status()
+    let shell = await Self.shellLookup()
+    command = CommandLink.inspect(
+      home: FileManager.default.homeDirectoryForCurrentUser, engine: engine.executable,
+      shellPath: shell.path, resolved: shell.valise)
+  }
+
+  static func loginItem(_ status: SMAppService.Status) -> LoginItem {
+    switch status {
+    case .enabled: .enabled
+    case .requiresApproval: .requiresApproval
+    case .notFound: .notFound
+    default: .notRegistered
+    }
+  }
+
+  // MARK: Actions
+
+  func perform(_ action: PrimaryAction) {
+    switch action {
+    case .signIn, .signInAgain: signIn()
+    case .startSending, .restartSending: startSending()
+    case .openLoginItems: SMAppService.openSystemSettingsLoginItems()
+    }
+  }
+
+  func signIn() {
+    act("Waiting for you to allow Valise in the browser…") { engine in
+      let run = try await engine.run(["login"])
+      return run.exitCode == 0 ? "Signed in." : run.lastLine
+    }
+  }
+
+  /// Send what is on disk, retire a hand-written agent, then start the
+  /// app's own. If macOS refuses the login item, `valise install` writes the
+  /// CLI's agent instead, which runs this same engine.
+  func startSending() {
+    let handWritten = (try? status?.get())?.agent.installed ?? false
+    act("Sending existing sessions…") { [agent] engine in
+      let sent = try await engine.run(["import"])
+      guard sent.exitCode == 0 else { return sent.lastLine }
+      if handWritten { _ = try await engine.run(["uninstall"]) }
+      do {
+        if agent.status == .enabled { try await agent.unregister() }
+        try agent.register()
+        return sent.lastLine
+      } catch {
+        let installed = try await engine.run(["install"])
+        return installed.exitCode == 0
+          ? "macOS refused the login item (\(error.localizedDescription)); the CLI's agent runs instead."
+          : installed.lastLine
+      }
+    }
+  }
+
+  func stopSending() {
+    let handWritten = (try? status?.get())?.agent.installed ?? false
+    act("Stopping…") { [agent] engine in
+      if agent.status == .enabled || agent.status == .requiresApproval {
+        try await agent.unregister()
+      }
+      if handWritten { _ = try await engine.run(["uninstall"]) }
+      return "Stopped. Sessions already sent stay in Valise."
+    }
+  }
+
+  func importExport() {
+    let panel = NSOpenPanel()
+    panel.message =
+      "Choose a folder of copies or exports: a copy of ~/.claude/projects, a claude.ai or ChatGPT export."
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    NSApp.activate()
+    guard panel.runModal() == .OK, let folder = panel.url else { return }
+    act("Sending sessions from \(folder.lastPathComponent)…") { engine in
+      let run = try await engine.run(["import", "--from", folder.path])
+      return run.lastLine
+    }
+  }
+
+  func linkCommand() {
+    guard let engine else { return }
+    do {
+      try CommandLink.link(
+        home: FileManager.default.homeDirectoryForCurrentUser, engine: engine.executable)
+      outcome = "Linked ~/.local/bin/valise to this app's engine."
+    } catch {
+      outcome = (error as? EngineFailure)?.message ?? error.localizedDescription
+    }
+    Task { await refresh() }
+  }
+
+  func openLog() {
+    guard let log = try? status?.get().log else { return }
+    NSWorkspace.shared.open(URL(fileURLWithPath: log))
+  }
+
+  func openConsole() {
+    let origin = (try? status?.get().origin) ?? "https://app.valise.run"
+    if let url = URL(string: origin) { NSWorkspace.shared.open(url) }
+  }
+
+  private func act(_ doing: String, _ work: @escaping (Engine) async throws -> String?) {
+    guard busy == nil, let engine else { return }
+    busy = doing
+    outcome = nil
+    Task {
+      do {
+        outcome = try await work(engine)
+      } catch {
+        outcome = error.localizedDescription
+      }
+      busy = nil
+      await refresh()
+    }
+  }
+
+  /// The PATH a login shell sets, and which `valise` it finds. An app started
+  /// by launchd has neither in its own environment.
+  static func shellLookup() async -> (path: String?, valise: String?) {
+    let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+    let engine = Engine(executable: URL(fileURLWithPath: shell))
+    let script = "printf '%s\\n' \"$PATH\"; command -v valise || true"
+    guard
+      let run = try? await withTimeout(seconds: 5, { try await engine.run(["-l", "-c", script]) }),
+      run.exitCode == 0
+    else { return (nil, nil) }
+    let lines = String(decoding: run.stdout, as: UTF8.self).split(separator: "\n").map(String.init)
+    return (lines.first, lines.count > 1 ? lines[1] : nil)
+  }
+}
+
+func withTimeout<T: Sendable>(
+  seconds: Double, _ work: @escaping @Sendable () async throws -> T
+) async throws -> T {
+  try await withThrowingTaskGroup(of: T.self) { group in
+    group.addTask { try await work() }
+    group.addTask {
+      try await Task.sleep(for: .seconds(seconds))
+      throw CancellationError()
+    }
+    let first = try await group.next()!
+    group.cancelAll()
+    return first
+  }
+}

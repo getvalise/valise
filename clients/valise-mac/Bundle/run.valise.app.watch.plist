@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The watcher the app registers with SMAppService (ADR-0027). launchd does not
+  expand "~", so the watcher's log flag makes it open
+  ~/Library/Logs/valise/watch.log itself.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>run.valise.app.watch</string>
+  <key>BundleProgram</key>
+  <string>Contents/Resources/valise</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>valise</string>
+    <string>watch</string>
+    <string>--log</string>
+  </array>
+  <key>AssociatedBundleIdentifiers</key>
+  <string>run.valise.mac</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

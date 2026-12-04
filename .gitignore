@@ -7,6 +7,8 @@ node_modules/
 wrangler.self-host.jsonc*
 .context/
 dist/
+# Swift Package Manager: clients/valise-mac.
+.build/
 # Store upload zips: npm run package:extension, npm run package:openai-plugin.
 /release/
 build/

@@ -29,3 +29,24 @@ jobs:
       # lint, typecheck, migration audit, D1 tests, MCP tests, client tests.
       # The Playwright suite is local only: `npm run verify` before a push.
       - run: npm run verify:ci
+
+  # The Mac app (ADR-0027) builds only on macOS, so it stays out of verify:ci,
+  # which the Linux Workers Build runs. Not a required check.
+  mac:
+    name: mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run mac:test
+
+      # Packages the CLI as the engine and assembles Valise.app, ad-hoc signed.
+      - run: npm run mac:build

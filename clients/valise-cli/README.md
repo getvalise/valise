@@ -100,7 +100,9 @@ transcripts after its retention period, so a watcher left off past that
 loses them.
 
 `valise uninstall` stops the watcher and removes the agent; what was sent
-stays in Valise. Output goes to `~/Library/Logs/valise/watch.log`, and
+stays in Valise. Output goes to `~/Library/Logs/valise/watch.log`; `valise
+watch --log` opens that file itself, for an agent whose plist cannot name a
+path under the home directory, such as the Mac app's (ADR-0027), and
 `watch.json` beside the config says when it last sent, the last error, and
 why Valise refused the sign-in, if it did. `valise status` prints the same
 facts as `valise`, tab-separated on stdout; `valise status --json` prints them

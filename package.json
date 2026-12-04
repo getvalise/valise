@@ -41,6 +41,8 @@
     "cf-typegen": "wrangler types && react-router typegen",
     "evals:trends": "node evals/trends.mjs",
     "cli:install": "npm install -g --install-links ./clients/valise-cli",
+    "mac:build": "node clients/valise-mac/build.mjs",
+    "mac:test": "node clients/valise-mac/build.mjs --test",
     "worktrees": "node scripts/worktrees.mjs list"
   },
   "dependencies": {
