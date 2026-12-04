@@ -6044,6 +6044,54 @@
   }
 
   /*
+   * The board's scrollbars: a thin thumb in the muted leather tone on no
+   * track, faint until the pointer is over the column or the board, so a
+   * column of 77 cards does not carry a grey OS bar down its edge.
+   * Chrome and Firefox read scrollbar-color; Safari, which does not, gets
+   * the same look from the WebKit pseudo-elements.
+   */
+  .board-scroll,
+  .board-cards {
+    --board-thumb: color-mix(
+      in oklch,
+      var(--muted-foreground) 30%,
+      transparent
+    );
+    scrollbar-width: thin;
+    scrollbar-color: var(--board-thumb) transparent;
+  }
+
+  .board-scroll:hover,
+  .board-column:hover > .board-cards,
+  .board-cards:focus-within {
+    --board-thumb: color-mix(
+      in oklch,
+      var(--muted-foreground) 60%,
+      transparent
+    );
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .board-scroll::-webkit-scrollbar,
+    .board-cards::-webkit-scrollbar {
+      width: 0.625rem;
+      height: 0.625rem;
+    }
+
+    .board-scroll::-webkit-scrollbar-track,
+    .board-cards::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .board-scroll::-webkit-scrollbar-thumb,
+    .board-cards::-webkit-scrollbar-thumb {
+      border: 0.1875rem solid transparent;
+      border-radius: 999px;
+      background: var(--board-thumb) padding-box;
+    }
+  }
+
+  /*
    * A card is Todoist's shape with Trello's footer: the circle, the title
    * and the Move button on the first row; under the title, one wrapped row
    * of muted icons with counts, then the tags. Everything below the title
