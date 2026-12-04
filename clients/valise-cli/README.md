@@ -101,10 +101,18 @@ loses them.
 
 `valise uninstall` stops the watcher and removes the agent; what was sent
 stays in Valise. Output goes to `~/Library/Logs/valise/watch.log`, and
-`watch.json` beside the config says when it last sent. `valise status`
-prints the same facts as `valise`, tab-separated on stdout.
+`watch.json` beside the config says when it last sent, the last error, and
+why Valise refused the sign-in, if it did. `valise status` prints the same
+facts as `valise`, tab-separated on stdout; `valise status --json` prints them
+as one JSON object for a program, the Mac app among them (ADR-0027). It reads
+local files only.
 
 macOS only. Elsewhere, run `valise watch` under your own service manager.
+
+The entry has no top-level `await`, so esbuild bundles it into one CommonJS
+file, which a Node single-executable needs: the Mac app ships the CLI that
+way (ADR-0027). A packaged `valise` installs a login agent that runs the
+binary itself rather than `node` and a script.
 
 ## Import
 

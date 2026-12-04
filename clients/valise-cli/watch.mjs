@@ -44,6 +44,7 @@ export function watchSessions({
   sweepMs = 10 * 60 * 1000,
   heartbeat = heartbeatPath(),
   log = console.error,
+  signInError = null,
 }) {
   const claudeRoot =
     roots.claude ?? path.join(homedir(), ".claude", "projects");
@@ -56,6 +57,9 @@ export function watchSessions({
     last_sent_at: null,
     sent: 0,
     last_error: null,
+    // Why Valise refused this machine's sign-in, until a refresh succeeds;
+    // what `valise status` and the Mac app show as "sign in again".
+    sign_in_error: signInError,
   };
   const writeBeat = () => {
     try {
@@ -142,6 +146,15 @@ export function watchSessions({
   return {
     ready,
     flush: () => chain,
+    /**
+     * Record the sign-in's state: the refusal's reason, or null once it
+     * works. Undefined, an attempt that said nothing either way, keeps it.
+     */
+    signIn(reason) {
+      if (reason === undefined || beat.sign_in_error === reason) return;
+      beat.sign_in_error = reason;
+      writeBeat();
+    },
     close() {
       clearInterval(sweep);
       for (const timer of timers.values()) clearTimeout(timer);
