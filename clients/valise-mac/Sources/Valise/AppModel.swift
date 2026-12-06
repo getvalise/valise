@@ -107,22 +107,50 @@ final class AppModel: ObservableObject {
   }
 
   /// Signed in and not turned off: register the watcher. Its first pass
-  /// sends every session on disk that has not been sent.
+  /// sends every session on disk that has not been sent. A watcher a
+  /// previous build registered is registered again: launchd keeps the code
+  /// requirement of the build that registered it, an ad-hoc signature
+  /// changes with every build, and launchd then refuses to start the new
+  /// engine (`OS_REASON_CODESIGNING`), so sending would stop at each update.
   private func startSendingIfDue() {
-    guard !startedByItself, !sendingOff, loginItem == .notRegistered,
-      (try? status?.get())?.signedIn == true
+    guard !startedByItself, !sendingOff, (try? status?.get())?.signedIn == true
     else { return }
-    startedByItself = true
-    register()
+    switch loginItem {
+    case .notRegistered:
+      startedByItself = true
+      register()
+    case .enabled
+    where UserDefaults.standard.string(forKey: Self.registeredEngineKey) != engineBuild:
+      startedByItself = true
+      Task {
+        try? await unregisterAgent()
+        register()
+      }
+    default:
+      break
+    }
   }
 
   private func register() {
     do {
       try agent.register()
+      UserDefaults.standard.set(engineBuild, forKey: Self.registeredEngineKey)
     } catch {
       outcome = "macOS refused the watcher: \(error.localizedDescription)"
     }
     loginItem = Self.loginItem(agent.status)
+  }
+
+  /// The engine build that last registered the watcher.
+  static let registeredEngineKey = "registeredEngine"
+
+  /// This bundle's engine build, as its size and modification time.
+  private var engineBuild: String? {
+    guard let engine,
+      let file = try? FileManager.default.attributesOfItem(atPath: engine.executable.path),
+      let modified = file[.modificationDate] as? Date, let size = file[.size] as? NSNumber
+    else { return nil }
+    return "\(size.intValue)-\(Int(modified.timeIntervalSince1970))"
   }
 
   // MARK: Actions

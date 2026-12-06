@@ -224,3 +224,14 @@ clients suite like the rest of the CLI.
   person deletes stays deleted. A link to a moved copy of the app is
   repointed on every refresh, since it is the app's own.
   `otelHeadersHelper` still needs `valise` on PATH.
+- 2026-12-06, an update has to register the watcher again. launchd keeps
+  the code requirement of the build that registered `run.valise.app.watch`,
+  and an ad-hoc signature changes with every build. After the owner's app
+  was replaced by a new build, launchd refused the new engine with
+  `OS_REASON_CODESIGNING` and sending stopped with no line in the menu. The
+  app records the engine build, its size and modification time, that
+  registered the watcher, and on launch registers it again when the bundle's
+  engine differs. Two reinstalls in a row on the owner's Mac each came back
+  sending, with a new watcher pid. Developer ID signing
+  (todo:tdo_6c8fedc2-1311-48f4-9010-afb17bc2b9d7) may make this unnecessary;
+  it stays until that is measured.
