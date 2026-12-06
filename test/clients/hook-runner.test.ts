@@ -398,7 +398,10 @@ describe("credentials", () => {
     // only the Mac app installed has its engine and nothing on PATH.
     valise.state.entries = [handoff()];
     const home = path.join(cache, "..");
-    const resources = path.join(home, "Applications/Valise.app/Contents/Resources");
+    const resources = path.join(
+      home,
+      "Applications/Valise.app/Contents/Resources",
+    );
     mkdirSync(resources, { recursive: true });
     symlinkSync(CLI, path.join(resources, "valise"));
     const nodeOnly = path.join(home, "node-only");
