@@ -1176,6 +1176,67 @@ describe("two-program sign-in", () => {
   });
 });
 
+describe("help", () => {
+  const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
+  /** Runs the CLI against a Valise that records every request it gets. */
+  async function run(args: string[]) {
+    const hits: string[] = [];
+    const server = http.createServer((req, res) => {
+      hits.push(req.url ?? "");
+      res.writeHead(500).end();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as { port: number };
+    const home = mkdtempSync(path.join(tmpdir(), "valise-help-"));
+    writeFileSync(
+      path.join(home, "cli.json"),
+      JSON.stringify({ origin: `http://127.0.0.1:${port}`, device: "laptop" }),
+    );
+    const { spawnSync } = await import("node:child_process");
+    const result = spawnSync(process.execPath, [VALISE, ...args], {
+      env: { ...process.env, VALISE_HOME: home, PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    server.close();
+    return {
+      code: result.status,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      hits,
+    };
+  }
+
+  it("prints a command's usage for --help, -h and help <command>, and runs nothing", async () => {
+    for (const args of [
+      ["login", "--help"],
+      ["login", "-h"],
+      ["help", "login"],
+    ]) {
+      const result = await run(args);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.hits).toEqual([]);
+      expect(result.stdout).toContain("valise login [--origin URL]");
+      expect(result.stdout).toContain("--companion-name");
+      expect(result.stdout).not.toContain("valise import");
+    }
+  });
+
+  it("prints every command for --help or help alone, and for an unknown command's --help", async () => {
+    for (const args of [["--help"], ["-h"], ["help"], ["nonsense", "--help"]]) {
+      const result = await run(args);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toContain("valise login [--origin URL]");
+      expect(result.stdout).toContain("valise hooks token");
+    }
+    const unknown = await run(["nonsense"]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("valise login [--origin URL]");
+  });
+});
+
 describe("hooks token", () => {
   const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
   function hooksToken(scope: string) {
