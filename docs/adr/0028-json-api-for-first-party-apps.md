@@ -1,0 +1,160 @@
+# 0028. A JSON API for first-party apps, starting with the Mac app's board window
+
+Date: 2026-12-06
+Status: proposed
+
+## Context
+
+The owner decided on 2026-12-04 (todo:tdo_ac1ea34b-8088-4d88-ad74-8073729a8f27)
+that the Mac app (ADR-0027) gets a full window, "very similar to the Valise
+web app": the to-dos board first, bookmarks after. The menu bar stays the
+transcript engine's status. The window reads and writes through a JSON API
+for first-party apps, authenticated by the app's own OAuth grant, and not
+through new MCP tools, which every agent would see and pay for on every turn
+(ADR-0003).
+
+What the server has today:
+
+- The board is console-only. A column is a tag (`column:today`,
+  `column:week`, `column:sometime`, `column:in-progress`, or none for
+  Backlog); Done is a state. Order is `todo_board_order.rank`, and the
+  column config is `todo_boards.columns_json` (`docs/design/board.md`).
+  `readBoard` and `moveOnBoard` in `app/console/board.server.ts` serve the
+  console, and the board store is attached only in `requireBrowserStore`
+  (`app/store/tenant.server.ts`). No MCP tool exposes ranks or columns.
+- Two kinds of bearer route exist. Routes behind the OAuth provider
+  (`apiRoute` in `workers/oauth.ts`: `/mcp`, `/mcp/transcripts`,
+  `/mcp/hooks/*`, `/mcp/otlp/*`) take OAuth grants and console-minted
+  tokens, check a scope with `mcpPrincipal`, bind data with
+  `mcpTenantStore`, and record each call with `observeCall`. The provider
+  matches those routes by prefix and validates every token against the one
+  `/mcp` resource. `/capture`, `/config/*` and `/library/*` take
+  console-minted tokens only.
+- `supportedRedirectUri` in `workers/oauth.ts` accepts loopback http with a
+  port, chromiumapp.org, claude.ai and chatgpt.com. The OAuth library also
+  refuses private-use schemes unless `allowPrivateUseRedirectUris` is set,
+  and Valise does not set it. `ASWebAuthenticationSession`, which ADR-0027
+  chose so the sign-in reuses Safari's passkey session, returns to the app
+  through a URL scheme. Its https callback needs an associated domain, which
+  an ad-hoc signed app cannot carry.
+- The engine signs in with `valise login`: a loopback listener on
+  `127.0.0.1`, PKCE, and the consent page in the default browser
+  (`clients/valise-cli/auth.mjs`).
+- The app is a menu-bar agent: `LSUIElement` is true in
+  `clients/valise-mac/Bundle/Info.plist`, so it has no Dock icon and no
+  windows. The menu's Open Valise opens the console in the browser.
+- The owner is the only person using Valise. The window is designed for
+  someone who installed the app on a fresh Mac.
+
+## Decision
+
+### Routes under `/mcp/app/`, behind the OAuth provider
+
+The API lives under `/mcp/app/`, beside `/mcp/transcripts`. It goes into
+`apiRoute` and `isOAuthProviderPath`, so the provider validates the bearer
+against the same resource, and each handler checks its scope with
+`mcpPrincipal` and records its call with `observeCall` (ADR-0006) as method
+`app/<route>`, so the logs tab shows the Mac app. It is JSON over HTTP,
+versioned by path only when a breaking change forces it; the app and the
+server ship from one repository.
+
+It is for first-party apps, so it carries what a screen needs, and nothing
+in it is a tool description an agent reads. It reuses the console's
+concept functions and does not reimplement them: a route that changes a
+to-do's state goes through the coordinator (ADR-0002), and a write that
+changes searchable content pairs with its projection statement (ADR-0001),
+exactly as the console's intent does.
+
+| Route | Scope | Does |
+|---|---|---|
+| `GET /mcp/app/board?project=&tag=&q=` | `todos:read` | The board for the console's filters: columns, cards in scope with their column, rank and counts (`readBoard`), and the projects the project picker offers. |
+| `POST /mcp/app/board/move` | `todos:write` | Move a card: `{id, column, before?, after?, position?, order?}`, where `column` is a tag, `""` for Backlog or `done`, and `order` is the target column's card ids as the app shows them, which the server re-ranks from when neighbours are too close to split (`moveOnBoard`). |
+| `POST /mcp/app/todos` | `todos:write` | File a to-do: `{title, project?, column?}`, the column's tag added as the console's quick-add does. |
+| `GET /mcp/app/todos/{id}` | `todos:read` | One to-do for the inspector: body, tags, relations, updates and comments, newest first. |
+| `POST /mcp/app/todos/{id}/state` | `todos:write` | Complete or reopen, through the coordinator. |
+
+Errors are `{error, message}` with the HTTP status: 401 for a bearer the
+provider refuses, 403 `insufficient_scope`, 404 for a to-do the caller does
+not own, 409 for a move the coordinator refuses, with `message` saying why
+in a sentence the window can show.
+
+Column config stays in the console for now; the window shows the person's
+columns and links to Edit columns there. Bookmarks add routes over sources
+in a later slice, with `sources:read` and `sources:write`.
+
+### The app signs in the way the engine does: loopback and PKCE
+
+The app is a public client named "Valise for Mac", registered through
+`/register`. It signs in exactly as `valise login` does: a listener on
+`127.0.0.1` at a free port, PKCE with S256, `state`, `resource` set to the
+`/mcp` resource, and the consent page in the default browser. The redirect
+is loopback http with a port, which `supportedRedirectUri` already accepts,
+so the server changes nothing. The app keeps its refresh token in the
+Keychain and refreshes it in one place in the process, as ADR-0027 requires.
+Scopes: `search:read todos:read todos:write sources:read sources:write
+assets:read`.
+
+This amends ADR-0027, which chose `ASWebAuthenticationSession`. The menu
+runs the engine's sign-in first, in the default browser. A Safari sheet
+straight after it would, for anyone whose default browser is not Safari,
+ask for a second passkey in a second browser. Loopback puts both consent
+pages in the browser the person just signed in with, where the second needs
+one click. It also needs no private-use redirect, which would mean setting
+`allowPrivateUseRedirectUris` for every client: the library calls
+`clientRegistrationCallback`, and so `validateMcpClientRegistration`, only
+on `/register`, so a client-ID metadata document client never meets
+Valise's allowlist (`@cloudflare/workers-oauth-provider`, read on
+2026-12-06).
+
+### One sign-in for the person, two grants underneath
+
+ADR-0027 accepted two grants per Mac and two consent pages. A new person
+should not meet the second one by surprise when they first open the window.
+The menu's Sign in… runs both, back to back: the engine's `valise login`,
+then the app's own. The window never asks to sign in unless the app's
+grant is refused later. Two consent pages remain the visible cost; see Open
+questions.
+
+### The app gains a Dock icon while its window is open
+
+The app stays a menu-bar agent (`LSUIElement`). Opening the window switches
+it to a regular app with `NSApp.setActivationPolicy(.regular)`, so the
+window has a Dock icon, ⌘-Tab and a menu bar of its own; closing the last
+window switches it back to `.accessory`. The menu's Open Valise opens the
+window; Open in Browser opens the console.
+
+### Interaction contract: the board window
+
+| | |
+|---|---|
+| User job | Decide what to work on next and say so where agents can read it, from the Mac without a browser tab: put a to-do in Today, This week or Sometime, order it, open it, and finish it. The same job as the console's board (`docs/design/board.md`). |
+| Default populated view | A window titled Valise, opened from the menu's Open Valise, every project by default. A toolbar holds a project picker and a search field. Below it, the person's columns left to right, as the console draws them: name and count in each header, cards in manual order, Done showing 14 days, newest first. A card shows a completion circle, its title on up to two lines, "Blocked on …" when blocked, then one row: project when the board spans projects, claim holder, sub-task progress, an updates-and-comments count, a files count, up to three tags other than its column's. Counts that are zero draw nothing. System fonts, controls and SF Symbols (ADR-0027, "Look"); colour only where it carries meaning, such as a blocked card. |
+| Primary action | Move a card: drag it to a column and position. The circle completes an open card into Done's top, and on a done card reopens it in the first open column its tags name. A move paints at once and writes in the background; nothing else on the board moves (principle P4 in `docs/design/principles.md`). |
+| Disclosed secondary details | A click on a card opens an inspector on the right: body, tags, relations, updates and comments, with Open in Browser. Each column's foot has New To-do, which files a to-do with that column's tag and the board's project. ⌘R reloads. Edit Columns… opens the console's editor in the browser. |
+| Failure states | Not signed in, or the app's grant refused: the window shows one line and Sign In… instead of the board. Valise unreachable: the last board stays, dimmed, with "Couldn't reach Valise" and Retry above it. A refused move puts the card back and names the card and the reason above the board. A to-do changed or deleted elsewhere shows on the next load. A board over 500 cards shows the first 500 and says how many it left out, with a link to the console's list. |
+| Loading budget | The window opens on the last board it drew, kept in memory for the session, and loads the current one in under a second at 500 cards (the board read is under 300 ms server time). It reloads when the window becomes key and every 60 s while it is visible. No spinner; a pending move dims its card until it lands. |
+| Evidence boundary | Worker tests in `test/mcp/` for every route: scope refusals, the coordinator path for Done and reopen, a move's tag and rank on a real D1, and an `mcp_calls` row per call. Swift tests decoding the routes' fixtures into the board model and mapping each failure to its line. A walkthrough on the owner's Mac at realistic volume, 150 cards across projects, with screenshots of the default view, a drag, the inspector and each failure state. Not proven by tests: the drag itself (no test drives AppKit drag and drop) and VoiceOver speech. |
+
+## Consequences
+
+- A second client of the board's server functions. A change to
+  `readBoard`'s shape is a change to a JSON contract the app decodes; the
+  route's tests pin it.
+- The OAuth server is unchanged: the app's redirect is loopback, as the
+  CLI's is.
+- Each sign-in leaves a browser tab saying it is done, as `valise login`
+  does.
+- The Mac app holds a refresh token in the Keychain beside the engine's in
+  `cli.json`, and Connections shows two rows per Mac.
+- The window duplicates the console's board in SwiftUI. The console stays
+  the reference; the window copies its contract, not its code.
+
+## Open questions
+
+- **One consent page instead of two.** Forced by: the owner finding the
+  second page in a row a stumble, or a second person setting up the app.
+  Candidates: a consent page that grants both programs at once, issuing two
+  grants from one approval; or the app's sheet minting the engine's grant
+  and writing it to `cli.json`, which keeps one refresher per grant. Kept
+  open by: the menu running both sign-ins back to back, so the person
+  starts one sign-in and clicks Allow twice.

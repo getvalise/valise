@@ -235,3 +235,9 @@ clients suite like the rest of the CLI.
   sending, with a new watcher pid. Developer ID signing
   (todo:tdo_6c8fedc2-1311-48f4-9010-afb17bc2b9d7) may make this unnecessary;
   it stays until that is measured.
+- 2026-12-06, slice 2 is ADR-0028. The owner's decision of 2026-12-04 made
+  the window a copy of the console's board over a JSON API for first-party
+  apps, not MCP tools, so slice 2 no longer waits for
+  todo:tdo_74ae1861-e47b-497d-a19f-f3f116c638b6. ADR-0028 also replaces this
+  record's `ASWebAuthenticationSession` with the engine's loopback sign-in,
+  and gives the app a Dock icon while its window is open.
