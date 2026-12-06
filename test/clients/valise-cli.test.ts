@@ -1201,7 +1201,12 @@ describe("help", () => {
       timeout: 10_000,
     });
     server.close();
-    return { code: result.status, stdout: result.stdout, stderr: result.stderr, hits };
+    return {
+      code: result.status,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      hits,
+    };
   }
 
   it("prints a command's usage for --help, -h and help <command>, and runs nothing", async () => {
