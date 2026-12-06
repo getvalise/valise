@@ -1,0 +1,51 @@
+{
+ "id": "todo:tdo_fd24db17-d099-4d79-ad49-20c51c467b92",
+ "title": "Measure NAS backup to SeaweedFS",
+ "body": "",
+ "project": "cookbook",
+ "tags": [],
+ "refs": [],
+ "state": "done",
+ "leaseHolder": null,
+ "holderSession": null,
+ "leaseExpiresAt": null,
+ "fencingToken": 1,
+ "blockedOn": null,
+ "sourceAgent": "bpClam-iFepbum-G",
+ "sourceClient": "oauth",
+ "sourceSession": null,
+ "sourceSessionName": null,
+ "createdAt": 1796563335,
+ "updatedAt": 1796563336,
+ "completedAt": 1796563336,
+ "tasks": {
+  "done": 0,
+  "total": 0
+ },
+ "files": [],
+ "updates": [
+  {
+   "id": "tdu_01a24b84-fc31-7000-87a8-1c25afea66c8",
+   "kind": "complete",
+   "author": "bpClam-iFepbum-G",
+   "sessionName": null,
+   "token": 1,
+   "body": "completed from the Mac app",
+   "summary": "completed from the Mac app",
+   "createdAt": 1796563336
+  }
+ ],
+ "relations": {
+  "parent": null,
+  "children": [],
+  "depends_on": [],
+  "blocks": [],
+  "child_progress": {
+   "done": 0,
+   "total": 0
+  },
+  "children_truncated": false,
+  "blocks_truncated": false,
+  "note": "States may lag. Children organize independent work; dependencies gate claims. Manual blocked_on is separate. No automatic completion or reopening."
+ }
+}

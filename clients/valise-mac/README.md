@@ -36,13 +36,13 @@ when macOS refuses the login item, `install`. It never reads the CLI's
 ## The menu
 
 The menu opens on the last snapshot and reads `valise status --json` again
-each time it opens and every 60 s. That reads local files only; the app makes
-no network call of its own. It shows one line of state, a problem line when
+each time it opens and every 60 s. That reads local files only; the menu
+makes no network call of its own. It shows one line of state, a problem line when
 something is wrong, at most one action to take next, then the details:
 
 | State | Action |
 |---|---|
-| Not signed in | Sign in… (opens the consent page) |
+| Not signed in | Sign in… (one consent page for the engine and the window) |
 | Valise refused this Mac's sign-in | Sign in again… |
 | Starting to send sessions… | none; the app registers its watcher |
 | Not sending sessions | none; Send sessions is off |
@@ -57,7 +57,8 @@ A signed-in app sends: it registers `run.valise.app.watch` with
 expand `~` in a plist inside the bundle. The watcher's first pass sends every
 session on disk that has not been sent. The Send sessions toggle removes the
 agent, and the app remembers that it is off. Quitting the app leaves the
-watcher running. Sign out runs `valise logout`.
+watcher running. Sign out forgets the window's grant and runs `valise
+logout`.
 
 After a new build replaces the app, open it once: launchd refuses to start
 an engine whose ad-hoc signature differs from the build that registered the
@@ -69,6 +70,44 @@ Remove it with `valise uninstall`, or two watchers send.
 The first launch registers the app itself with `SMAppService.mainApp`, so
 its menu comes back after a restart. The Open at Login toggle turns that
 off, and the app does not turn it on again.
+
+## The window
+
+Open Valise, or opening the app again from Finder or Spotlight, opens the
+board window (ADR-0028); Open in Browser opens the console. While the
+window is open the app has a Dock icon and ⌘-Tab, and closing it puts the
+app back in the menu bar only.
+
+The window draws the console's board: your columns, cards in board order,
+Done for 14 days. Drag a card to a column and position; the circle
+completes or reopens it; a click opens it in the inspector on the right; New
+To-do at a column's foot files one with that column's tag. A move paints at
+once and writes in the background; a refused move puts the card back and
+says why above the board. ⌘R reloads; it also reloads when the window
+becomes key and every 60 s while it is open.
+
+It reads and writes `/mcp/app/` with its own grant, "Valise for Mac". Sign
+in… runs `valise login` with the app as its companion, so one consent page
+grants both; the app exchanges its code with a PKCE verifier only it holds
+and keeps the refresh token in the Keychain item `run.valise.mac` /
+`app-grant`. Connections shows the engine and the window as two rows.
+
+To run the window from a checkout against a local Worker without touching
+the Keychain or the `valise` link:
+
+```sh
+defaults write Valise sendingOff -bool true
+defaults write Valise checkedCommandLink -bool true
+defaults write Valise registeredOpenAtLogin -bool true
+VALISE_ENGINE=/Applications/Valise.app/Contents/Resources/valise \
+VALISE_HOME=/tmp/valise-dev-home \
+VALISE_APP_CREDENTIALS=/tmp/valise-app.json \
+VALISE_OPEN_WINDOW=1 swift run --package-path clients/valise-mac Valise
+```
+
+`VALISE_APP_CREDENTIALS` keeps the window's grant in that JSON file;
+`VALISE_OPEN_WINDOW=1` opens the board at launch. The `defaults` keys stop a
+bare binary from registering a watcher, a login item or the link.
 
 ## The `valise` command
 

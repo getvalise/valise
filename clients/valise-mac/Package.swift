@@ -14,6 +14,8 @@ let package = Package(
   targets: [
     .target(name: "ValiseCore"),
     .executableTarget(name: "Valise", dependencies: ["ValiseCore"]),
-    .testTarget(name: "ValiseCoreTests", dependencies: ["ValiseCore"]),
+    .testTarget(
+      name: "ValiseCoreTests", dependencies: ["ValiseCore"],
+      resources: [.copy("Fixtures")]),
   ]
 )

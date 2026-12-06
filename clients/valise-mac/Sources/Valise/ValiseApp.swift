@@ -4,6 +4,7 @@ import ValiseCore
 /// A menu-bar app with no Dock icon (`LSUIElement` in Info.plist). ADR-0027.
 @main
 struct ValiseApp: App {
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
   @StateObject private var model = AppModel()
 
   var body: some Scene {
@@ -55,7 +56,8 @@ struct MenuContent: View {
     if model.showsDetails {
       Button("Open log") { model.openLog() }
     }
-    Button("Open Valise") { model.openConsole() }
+    Button("Open Valise") { model.openWindow() }
+    Button("Open in Browser") { model.openConsole() }
     Toggle(
       "Open at Login",
       isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
@@ -66,5 +68,17 @@ struct MenuContent: View {
       Button("Sign out") { model.signOut() }.disabled(model.busy != nil)
     }
     Button("Quit Valise") { NSApp.terminate(nil) }.keyboardShortcut("q")
+  }
+}
+
+/// Opening Valise again from Finder, Spotlight or the Dock opens the board
+/// window, as a regular app's reopen does.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  @MainActor static weak var model: AppModel?
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    Self.model?.openWindow()
+    return false
   }
 }
