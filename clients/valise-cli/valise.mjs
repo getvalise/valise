@@ -40,25 +40,41 @@ import {
 import { watchSessions } from "./watch.mjs";
 
 /**
- * valise: the Valise command line.
- *
- *   valise                         where setup stands, and the next command
- *   valise login [--origin URL]    sign this machine in, once
- *   valise login --companion-name NAME --companion-scope SCOPES --companion-challenge S256
- *                                  the same consent also grants NAME (the Mac app); prints its code as JSON on stdout
- *   valise logout                  forget the sign-in
- *   valise install [--origin URL]  sign in if needed, send existing sessions, then watch for new ones at login (macOS)
- *   valise uninstall               stop watching
- *   valise import [--client claude-code|codex|opencode]   send every session once
- *   valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
- *                                  send the sessions in copies or exports that Valise does not hold yet
- *   valise watch [--log]           send sessions as they are written; what the login agent runs.
- *                                  --log appends output to the log file, for an agent that cannot name it
- *   valise status [--json]         the same facts as `valise`, tab-separated or as one JSON object, on stdout
- *   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
- *   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
- *   valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
+ * valise: the Valise command line. `USAGE` is what `valise help`, `--help`
+ * and `-h` print, whole or for one command.
  */
+const USAGE = `valise: the Valise command line.
+
+  valise                         where setup stands, and the next command
+  valise login [--origin URL]    sign this machine in, once
+  valise login --companion-name NAME --companion-scope SCOPES --companion-challenge S256
+                                 the same consent also grants NAME (the Mac app); prints its code as JSON on stdout
+  valise logout                  forget the sign-in
+  valise install [--origin URL]  sign in if needed, send existing sessions, then watch for new ones at login (macOS)
+  valise uninstall               stop watching
+  valise import [--client claude-code|codex|opencode]   send every session once
+  valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
+                                 send the sessions in copies or exports that Valise does not hold yet
+  valise watch [--log]           send sessions as they are written; what the login agent runs.
+                                 --log appends output to the log file, for an agent that cannot name it
+  valise status [--json]         the same facts as \`valise\`, tab-separated or as one JSON object, on stdout
+  valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
+  valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
+  valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner`;
+
+/** The usage lines for `name`, with their continuation lines; all of it when none match. */
+function usageFor(name) {
+  const lines = USAGE.split("\n");
+  const picked = [];
+  let taking = false;
+  for (const line of lines) {
+    if (/^ {2}valise\b/.test(line))
+      taking = line.startsWith(`  valise ${name}`);
+    else if (!/^ {3,}/.test(line)) taking = false;
+    if (taking) picked.push(line);
+  }
+  return picked.length ? picked.join("\n") : USAGE;
+}
 
 const NAMES = {
   "claude-code": "Claude Code",
@@ -145,6 +161,15 @@ async function importWithProgress({
 }
 
 async function main() {
+  // Help never runs the command it names: `valise login --help` once signed in.
+  if (command === "help" || command === "--help" || command === "-h") {
+    console.log(rest[0] ? usageFor(rest[0]) : USAGE);
+    return;
+  }
+  if (rest.includes("--help") || rest.includes("-h")) {
+    console.log(usageFor(command));
+    return;
+  }
   switch (command) {
     case undefined:
       await setupChecklist();
@@ -315,9 +340,7 @@ async function main() {
       break;
     }
     default:
-      console.error(
-        "usage: valise [login|logout|install|uninstall|import|watch|status|otel-headers|otel-env|hooks token]",
-      );
+      console.error(USAGE);
       process.exit(1);
   }
 }
