@@ -241,3 +241,9 @@ clients suite like the rest of the CLI.
   todo:tdo_74ae1861-e47b-497d-a19f-f3f116c638b6. ADR-0028 also replaces this
   record's `ASWebAuthenticationSession` with the engine's loopback sign-in,
   and gives the app a Dock icon while its window is open.
+- 2026-12-06, one consent issues both grants. The owner chose one approval
+  over two consent pages in a row. `valise login` carries the app as its
+  companion, the consent page shows both programs and their scopes, and one
+  Allow returns a code for each. Each program still exchanges and refreshes
+  only its own grant, and Connections still shows two rows per Mac.
+  ADR-0028, "One consent issues both grants".

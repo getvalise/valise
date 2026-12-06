@@ -1047,6 +1047,135 @@ describe("sign-in", () => {
   });
 });
 
+describe("two-program sign-in", () => {
+  const previous = process.env.VALISE_HOME;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.VALISE_HOME;
+    else process.env.VALISE_HOME = previous;
+  });
+  /**
+   * A Valise that registers clients, answers /authorize as if the person
+   * clicked Allow, and exchanges codes, recording what each step received.
+   */
+  async function fakeValise({ companionCode = "app-code" } = {}) {
+    const registered: { client_name: string; redirect_uris: string[] }[] = [];
+    const exchanged: Record<string, string>[] = [];
+    let authorized: URLSearchParams | null = null;
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (url.pathname === "/register") {
+        const client = JSON.parse(body);
+        registered.push(client);
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ client_id: `id-${client.client_name}` }));
+      } else if (url.pathname === "/authorize") {
+        authorized = url.searchParams;
+        const back = new URL(url.searchParams.get("redirect_uri") ?? "");
+        back.searchParams.set("code", "engine-code");
+        back.searchParams.set("state", url.searchParams.get("state") ?? "");
+        if (url.searchParams.has("companion_client_id") && companionCode)
+          back.searchParams.set("companion_code", companionCode);
+        res.writeHead(302, { location: back.href }).end();
+      } else if (url.pathname === "/token") {
+        exchanged.push(Object.fromEntries(new URLSearchParams(body)));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            access_token: "a",
+            refresh_token: "r",
+            expires_in: 3600,
+          }),
+        );
+      } else res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as { port: number };
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      registered,
+      exchanged,
+      authorized: () => authorized,
+      close: () => server.close(),
+    };
+  }
+  const companion = {
+    name: "Valise for Mac",
+    scope: "search:read todos:read todos:write",
+    challenge: "app-challenge",
+  };
+  const browse = (url: string) => {
+    void fetch(url).then((r) => r.text());
+  };
+
+  it("asks one consent for both programs, keeps its own grant and hands back the companion's code", async () => {
+    process.env.VALISE_HOME = mkdtempSync(path.join(tmpdir(), "valise-auth-"));
+    const { login } = await cli("auth.mjs");
+    const valise = await fakeValise();
+    const result = await login({
+      origin: valise.origin,
+      openBrowser: browse,
+      companion,
+    });
+    valise.close();
+
+    // Both clients sit on the one loopback redirect the codes come back to.
+    expect(valise.registered.map((c) => c.client_name)).toEqual([
+      "Valise CLI",
+      "Valise for Mac",
+    ]);
+    const redirect = valise.registered[0].redirect_uris[0];
+    expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(valise.registered[1].redirect_uris).toEqual([redirect]);
+
+    const asked = valise.authorized();
+    expect(asked?.get("client_id")).toBe("id-Valise CLI");
+    expect(asked?.get("companion_client_id")).toBe("id-Valise for Mac");
+    expect(asked?.get("companion_scope")).toBe(companion.scope);
+    expect(asked?.get("companion_code_challenge")).toBe("app-challenge");
+
+    // The engine exchanges its own code only; the app's needs the app's verifier.
+    expect(valise.exchanged).toHaveLength(1);
+    expect(valise.exchanged[0]).toMatchObject({
+      code: "engine-code",
+      client_id: "id-Valise CLI",
+    });
+    expect(result.companion).toEqual({
+      client_id: "id-Valise for Mac",
+      code: "app-code",
+      redirect_uri: redirect,
+      resource: `${valise.origin}/mcp`,
+      origin: valise.origin,
+    });
+    const saved = JSON.parse(readFileSync(result.file, "utf8"));
+    expect(saved.auth).toMatchObject({
+      client_id: "id-Valise CLI",
+      refresh_token: "r",
+    });
+  });
+
+  it("signs in alone without a companion, and fails when a companion's code does not come back", async () => {
+    process.env.VALISE_HOME = mkdtempSync(path.join(tmpdir(), "valise-auth-"));
+    const { login } = await cli("auth.mjs");
+    const alone = await fakeValise();
+    const result = await login({ origin: alone.origin, openBrowser: browse });
+    alone.close();
+    expect(alone.registered).toHaveLength(1);
+    expect(alone.authorized()?.has("companion_client_id")).toBe(false);
+    expect(result.companion).toBeNull();
+
+    const halfway = await fakeValise({ companionCode: "" });
+    await expect(
+      login({ origin: halfway.origin, openBrowser: browse, companion }),
+    ).rejects.toThrow("Consent did not return a code");
+    halfway.close();
+    expect(halfway.exchanged).toHaveLength(0);
+  });
+});
+
 describe("hooks token", () => {
   const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
   function hooksToken(scope: string) {

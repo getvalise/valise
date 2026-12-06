@@ -1,7 +1,7 @@
 # 0028. A JSON API for first-party apps, starting with the Mac app's board window
 
 Date: 2026-12-06
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -82,38 +82,53 @@ Column config stays in the console for now; the window shows the person's
 columns and links to Edit columns there. Bookmarks add routes over sources
 in a later slice, with `sources:read` and `sources:write`.
 
-### The app signs in the way the engine does: loopback and PKCE
+### One consent issues both grants: the engine's and the app's
 
-The app is a public client named "Valise for Mac", registered through
-`/register`. It signs in exactly as `valise login` does: a listener on
-`127.0.0.1` at a free port, PKCE with S256, `state`, `resource` set to the
-`/mcp` resource, and the consent page in the default browser. The redirect
-is loopback http with a port, which `supportedRedirectUri` already accepts,
-so the server changes nothing. The app keeps its refresh token in the
-Keychain and refreshes it in one place in the process, as ADR-0027 requires.
-Scopes: `search:read todos:read todos:write sources:read sources:write
-assets:read`.
+The app is a public client named "Valise for Mac", with its own grant, as
+ADR-0027 requires: its refresh token in the Keychain, refreshed in one place
+in the process, never touching the engine's. Scopes: `search:read
+todos:read todos:write sources:read sources:write assets:read`.
 
-This amends ADR-0027, which chose `ASWebAuthenticationSession`. The menu
-runs the engine's sign-in first, in the default browser. A Safari sheet
-straight after it would, for anyone whose default browser is not Safari,
-ask for a second passkey in a second browser. Loopback puts both consent
-pages in the browser the person just signed in with, where the second needs
-one click. It also needs no private-use redirect, which would mean setting
+The person approves both grants once. The menu's Sign in… runs the engine's
+sign-in with the app as its companion:
+
+1. The app makes a PKCE verifier and runs `valise login --companion-name
+   "Valise for Mac" --companion-scope "<scopes>" --companion-challenge
+   <S256 of the verifier>`.
+2. The engine registers its own client and the app's on one loopback
+   redirect, `http://127.0.0.1:<free port>/callback`, and opens one
+   `/authorize` in the default browser: its own request, plus
+   `companion_client_id`, `companion_scope` and `companion_code_challenge`.
+3. The consent page (`app/lib/auth.server.ts`) parses the companion as a
+   request of its own with `parseAuthRequest`, so its client, redirect and
+   PKCE meet the same checks, and opens a consent transaction for each. It
+   shows both programs, each with its own scope list, and one Allow.
+4. On Allow the server approves both transactions, refuses a pair that does
+   not share a redirect and `state`, completes both authorizations, writes
+   an `oauth_grant` auth event for each, and redirects with `code` and
+   `companion_code`.
+5. The engine exchanges its own code and writes `cli.json`, as `valise
+   login` always has. It prints the companion's `{client_id, code,
+   redirect_uri, resource, origin}` on stdout.
+6. The app exchanges that code with its own verifier, so the engine never
+   sees the app's tokens, and keeps the refresh token in the Keychain.
+
+Only a loopback redirect may carry a companion, and the companion's client
+must have registered a loopback redirect too; the provider matches loopback
+without the port (RFC 8252, section 7.3). Claude, ChatGPT and the Chrome
+extension authorize exactly as before. A companion code that nobody
+exchanges expires with its grant after 600 seconds.
+
+This amends ADR-0027, which chose `ASWebAuthenticationSession` and accepted
+a second consent page. A Safari sheet would have asked anyone whose default
+browser is not Safari for a passkey in a second browser, and returns
+through a private-use scheme, which would mean setting
 `allowPrivateUseRedirectUris` for every client: the library calls
 `clientRegistrationCallback`, and so `validateMcpClientRegistration`, only
 on `/register`, so a client-ID metadata document client never meets
-Valise's allowlist (`@cloudflare/workers-oauth-provider`, read on
-2026-12-06).
-
-### One sign-in for the person, two grants underneath
-
-ADR-0027 accepted two grants per Mac and two consent pages. A new person
-should not meet the second one by surprise when they first open the window.
-The menu's Sign in… runs both, back to back: the engine's `valise login`,
-then the app's own. The window never asks to sign in unless the app's
-grant is refused later. Two consent pages remain the visible cost; see Open
-questions.
+Valise's allowlist (`@cloudflare/workers-oauth-provider` 1.2.3, read on
+2026-12-06). The window never asks to sign in unless the app's grant is
+refused later; then Sign In… runs the same two-program sign-in.
 
 ### The app gains a Dock icon while its window is open
 
@@ -140,21 +155,11 @@ window; Open in Browser opens the console.
 - A second client of the board's server functions. A change to
   `readBoard`'s shape is a change to a JSON contract the app decodes; the
   route's tests pin it.
-- The OAuth server is unchanged: the app's redirect is loopback, as the
-  CLI's is.
-- Each sign-in leaves a browser tab saying it is done, as `valise login`
-  does.
+- The authorize endpoint takes three companion parameters on loopback
+  requests. The consent page and its tests cover one program and two.
+- One sign-in leaves one browser tab saying both programs are signed in.
 - The Mac app holds a refresh token in the Keychain beside the engine's in
-  `cli.json`, and Connections shows two rows per Mac.
+  `cli.json`, and Connections shows two rows per Mac. Revoking one leaves
+  the other working.
 - The window duplicates the console's board in SwiftUI. The console stays
   the reference; the window copies its contract, not its code.
-
-## Open questions
-
-- **One consent page instead of two.** Forced by: the owner finding the
-  second page in a row a stumble, or a second person setting up the app.
-  Candidates: a consent page that grants both programs at once, issuing two
-  grants from one approval; or the app's sheet minting the engine's grant
-  and writing it to `cli.json`, which keeps one refresher per grant. Kept
-  open by: the menu running both sign-ins back to back, so the person
-  starts one sign-in and clicks Allow twice.

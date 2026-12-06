@@ -29,14 +29,26 @@ export const CLI_SCOPES =
   "search:read transcripts:write transcripts:read telemetry:write hooks:exec";
 const CLIENT_NAME = "Valise CLI";
 
-export async function login({ origin, openBrowser = open } = {}) {
+/**
+ * Sign this machine in. With `companion`, the same consent also grants a
+ * second program on this computer, the Mac app (ADR-0028): it names its
+ * client, its scopes and the S256 challenge of a verifier only it holds. The
+ * companion's client is registered on the same loopback redirect, the
+ * consent page shows both, and one Allow returns both codes. The engine keeps
+ * its own grant and returns the companion's code, which only the companion's
+ * verifier can exchange, so each program refreshes only its own grant.
+ */
+export async function login({ origin, openBrowser = open, companion } = {}) {
   const config = readConfig();
   if (origin) config.origin = origin;
   const base = config.origin.replace(/\/+$/, "");
   const { server, port } = await listen();
   const redirectUri = `http://127.0.0.1:${port}/callback`;
   try {
-    const client = await registerClient(base, redirectUri);
+    const client = await registerClient(base, redirectUri, CLIENT_NAME);
+    const other = companion
+      ? await registerClient(base, redirectUri, companion.name)
+      : null;
     const verifier = base64url(randomBytes(32));
     const state = base64url(randomBytes(16));
     const authorize = new URL(`${base}/authorize`);
@@ -49,12 +61,25 @@ export async function login({ origin, openBrowser = open } = {}) {
       code_challenge: base64url(createHash("sha256").update(verifier).digest()),
       code_challenge_method: "S256",
       state,
+      ...(other
+        ? {
+            companion_client_id: other.client_id,
+            companion_scope: companion.scope,
+            companion_code_challenge: companion.challenge,
+          }
+        : {}),
     }).toString();
+    const programs = other
+      ? `the Valise CLI and ${companion.name}`
+      : "the Valise CLI";
     process.stderr.write(
-      `Open this page to allow the Valise CLI on ${config.device}:\n${authorize.href}\n`,
+      `Open this page to allow ${programs} on ${config.device}:\n${authorize.href}\n`,
     );
     openBrowser(authorize.href);
-    const code = await waitForCode(server, state);
+    const { code, companionCode } = await waitForCode(server, state, {
+      companion: Boolean(other),
+      done: `${other ? `Valise CLI and ${companion.name} are` : "Valise CLI is"} signed in. You can close this tab.`,
+    });
     const token = await exchange(base, {
       grant_type: "authorization_code",
       code,
@@ -72,7 +97,20 @@ export async function login({ origin, openBrowser = open } = {}) {
       scope: token.scope ?? CLI_SCOPES,
     };
     const file = writeConfig(config);
-    return { file, scope: config.auth.scope, device: config.device };
+    return {
+      file,
+      scope: config.auth.scope,
+      device: config.device,
+      companion: other
+        ? {
+            client_id: other.client_id,
+            code: companionCode,
+            redirect_uri: redirectUri,
+            resource: `${base}/mcp`,
+            origin: base,
+          }
+        : null,
+    };
   } finally {
     server.close();
   }
@@ -109,12 +147,12 @@ export async function accessToken(config = readConfig()) {
   return config.auth.access_token;
 }
 
-async function registerClient(base, redirectUri) {
+async function registerClient(base, redirectUri, name) {
   const response = await fetch(`${base}/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      client_name: CLIENT_NAME,
+      client_name: name,
       redirect_uris: [redirectUri],
       token_endpoint_auth_method: "none",
     }),
@@ -162,7 +200,7 @@ function listen() {
   });
 }
 
-function waitForCode(server, state) {
+function waitForCode(server, state, { companion, done }) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error("No authorization within 10 minutes.")),
@@ -176,7 +214,12 @@ function waitForCode(server, state) {
       }
       const error = url.searchParams.get("error");
       const code = url.searchParams.get("code");
-      if (url.searchParams.get("state") !== state || !code) {
+      const companionCode = url.searchParams.get("companion_code");
+      if (
+        url.searchParams.get("state") !== state ||
+        !code ||
+        (companion && !companionCode)
+      ) {
         res
           .writeHead(400, { "content-type": "text/plain" })
           .end(`Sign-in failed: ${error ?? "no code"}.`);
@@ -188,11 +231,9 @@ function waitForCode(server, state) {
         );
         return;
       }
-      res
-        .writeHead(200, { "content-type": "text/plain" })
-        .end("Valise CLI is signed in. You can close this tab.");
+      res.writeHead(200, { "content-type": "text/plain" }).end(done);
       clearTimeout(timer);
-      resolve(code);
+      resolve({ code, companionCode });
     });
   });
 }
