@@ -21,7 +21,7 @@ final class BoardWindowController: NSObject, NSWindowDelegate {
     if window == nil {
       let view = BoardView(model: model, signIn: signIn)
       let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
+        contentRect: NSRect(x: 0, y: 0, width: 1320, height: 760),
         styleMask: [.titled, .closable, .miniaturizable, .resizable],
         backing: .buffered, defer: false)
       window.title = "Valise"
@@ -152,15 +152,30 @@ struct BoardColumns: View {
         .font(.callout).foregroundStyle(.secondary)
         .padding(.horizontal, 12).padding(.top, 8)
       }
-      ScrollView(.horizontal) {
-        HStack(alignment: .top, spacing: 12) {
-          ForEach(Array(board.columns.enumerated()), id: \.offset) { index, column in
-            ColumnView(model: model, board: board, column: column, index: index)
+      GeometryReader { geometry in
+        let width = columnWidth(available: geometry.size.width)
+        ScrollView(.horizontal) {
+          HStack(alignment: .top, spacing: Self.gap) {
+            ForEach(Array(board.columns.enumerated()), id: \.offset) { index, column in
+              ColumnView(model: model, board: board, column: column, index: index)
+                .frame(width: width)
+            }
           }
+          .padding(Self.gap)
+          .frame(height: geometry.size.height, alignment: .top)
         }
-        .padding(12)
       }
     }
+  }
+
+  private static let gap: CGFloat = 12
+
+  /// Columns share the window between 300 and 440 points each; below 300 the
+  /// board scrolls sideways instead of squeezing the cards.
+  private func columnWidth(available: CGFloat) -> CGFloat {
+    let count = CGFloat(max(board.columns.count, 1))
+    let share = (available - Self.gap * (count + 1)) / count
+    return min(max(share, 300), 440)
   }
 }
 
@@ -195,9 +210,9 @@ struct ColumnView: View {
           footer(count: cards.count)
         }
       }
+      .scrollIndicators(.never)
     }
     .padding(8)
-    .frame(width: 272, alignment: .top)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(
       RoundedRectangle(cornerRadius: 8)

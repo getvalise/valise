@@ -148,6 +148,10 @@ copyFileSync(
   path.join(here, "Bundle", "run.valise.app.watch.plist"),
   path.join(contents, "Library/LaunchAgents/run.valise.app.watch.plist"),
 );
+copyFileSync(
+  path.join(here, "Bundle", "AppIcon.icns"),
+  path.join(contents, "Resources", "AppIcon.icns"),
+);
 copyFileSync(executable, path.join(contents, "MacOS", "Valise"));
 copyFileSync(engine, path.join(contents, "Resources", "valise"));
 chmodSync(path.join(contents, "MacOS", "Valise"), 0o755);
