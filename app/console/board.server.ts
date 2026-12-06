@@ -11,7 +11,8 @@ import {
 import type { ListFilters } from "~/concepts/list-filters";
 import type { ConsoleActor } from "~/console/context.server";
 
-type Store = ConsoleActor["store"];
+/** The console's store or a first-party app's (ADR-0028): both carry these. */
+type Store = Pick<ConsoleActor["store"], "board" | "todos">;
 
 /**
  * The board's columns and cards for these filters: the person's columns for

@@ -171,3 +171,13 @@ export function suggestQuickAdd(
 function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
+
+/**
+ * A to-do added at the foot of a board column carries that column's tag, as
+ * if it had been typed after the title. The catch-all column has none.
+ */
+export function withColumnTag(text: string, tag: string | null): string {
+  const value = (tag ?? "").trim();
+  if (!value || /\s/.test(value)) return text;
+  return value.includes(":") ? `${text} ${value}` : `${text} #${value}`;
+}

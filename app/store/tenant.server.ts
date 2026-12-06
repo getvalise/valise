@@ -135,18 +135,7 @@ export async function requireBrowserStore(
         dismiss: (dismissed: boolean) =>
           setOnboardingDismissed(controlDatabase(env), route.userId, dismissed),
       }),
-      // The board's columns and card order are a person's view of their
-      // to-dos; agents read the Today tag through readTodayTag.
-      board: Object.freeze({
-        config: (project: string | null) =>
-          readBoardConfig(data.DB, route.userId, project),
-        saveConfig: (project: string, columns: BoardColumn[] | null) =>
-          saveBoardConfig(data.DB, route.userId, project, columns),
-        cards: (filters: ListFilters, doneSince: number, limit: number) =>
-          listBoardTodos(data.DB, route.userId, filters, doneSince, limit),
-        place: (id: string, placement: Placement) =>
-          placeOnBoard(data.DB, route.userId, id, placement),
-      }),
+      board: boardStore(data.DB, route.userId),
       // Human assertion authority is not part of an MCP store.
       personMemoryLinks: Object.freeze({
         assert: (id: string, relation: MemoryRelation) =>
@@ -177,6 +166,49 @@ export async function requireBrowserStore(
       }),
     }),
   };
+}
+
+/**
+ * The board's columns and card order are a person's view of their to-dos, for
+ * the console and first-party apps (ADR-0028); agents read the Today tag
+ * through readTodayTag.
+ */
+function boardStore(db: D1Database, userId: string) {
+  return Object.freeze({
+    config: (project: string | null) => readBoardConfig(db, userId, project),
+    saveConfig: (project: string, columns: BoardColumn[] | null) =>
+      saveBoardConfig(db, userId, project, columns),
+    cards: (filters: ListFilters, doneSince: number, limit: number) =>
+      listBoardTodos(db, userId, filters, doneSince, limit),
+    place: (id: string, placement: Placement) =>
+      placeOnBoard(db, userId, id, placement),
+  });
+}
+
+/**
+ * The store for a first-party app's request under `/mcp/app/` (ADR-0028):
+ * the MCP store plus the board, which no MCP tool exposes. Null without a
+ * principal or an admitted account; scope checks stay with the route.
+ */
+export async function appTenantStore(env: StoreEnv, ctx: ExecutionContext) {
+  const principal = mcpPrincipal(ctx);
+  if (
+    principal === null ||
+    !(await accountAdmitted(controlDatabase(env), principal.userId))
+  )
+    return null;
+  const provenance = Object.freeze(
+    mcpProvenance(principal, { session: null, sessionName: null }),
+  );
+  const route = tenantStorage(env, principal);
+  const store = memoryStore(env, route, provenance);
+  return Object.freeze({
+    provenance,
+    store: Object.freeze({
+      ...store,
+      board: boardStore(dataEnvironment(env, route).DB, route.userId),
+    }),
+  });
 }
 
 /**
