@@ -59,6 +59,10 @@ session on disk that has not been sent. The Send sessions toggle removes the
 agent, and the app remembers that it is off. Quitting the app leaves the
 watcher running. Sign out runs `valise logout`.
 
+After a new build replaces the app, open it once: launchd refuses to start
+an engine whose ad-hoc signature differs from the build that registered the
+watcher, so the app registers it again on launch.
+
 The app leaves a `run.valise.watch` agent that `valise install` wrote alone.
 Remove it with `valise uninstall`, or two watchers send.
 
