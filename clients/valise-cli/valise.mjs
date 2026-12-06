@@ -44,6 +44,8 @@ import { watchSessions } from "./watch.mjs";
  *
  *   valise                         where setup stands, and the next command
  *   valise login [--origin URL]    sign this machine in, once
+ *   valise login --companion-name NAME --companion-scope SCOPES --companion-challenge S256
+ *                                  the same consent also grants NAME (the Mac app); prints its code as JSON on stdout
  *   valise logout                  forget the sign-in
  *   valise install [--origin URL]  sign in if needed, send existing sessions, then watch for new ones at login (macOS)
  *   valise uninstall               stop watching
@@ -73,6 +75,20 @@ const flag = (name) => {
   const value = rest[i + 1];
   return value === undefined || value.startsWith("--") ? true : value;
 };
+
+/** The Mac app's half of a two-program sign-in, or null when not asked. */
+function companionFlags() {
+  const name = flag("companion-name");
+  const scope = flag("companion-scope");
+  const challenge = flag("companion-challenge");
+  if (name === undefined && scope === undefined && challenge === undefined)
+    return null;
+  if (![name, scope, challenge].every((v) => typeof v === "string"))
+    throw new Error(
+      "--companion-name, --companion-scope and --companion-challenge go together, each with a value.",
+    );
+  return { name, scope, challenge };
+}
 
 async function signedIn() {
   const config = readConfig();
@@ -134,8 +150,13 @@ async function main() {
       await setupChecklist();
       break;
     case "login": {
-      const result = await login({ origin: flag("origin") });
+      const companion = companionFlags();
+      const result = await login({ origin: flag("origin"), companion });
       done(`Signed in as device "${result.device}"`, result.file);
+      if (result.companion) {
+        console.log(JSON.stringify(result.companion));
+        break;
+      }
       console.error(`\n  Next: ${bold("valise install")}\n`);
       break;
     }

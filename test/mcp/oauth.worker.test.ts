@@ -406,6 +406,134 @@ describe("OAuth provider", () => {
     expect(wrote.status, await wrote.text()).toBe(200);
   });
 
+  it("issues the engine's and the Mac app's grants from one approval, each with its own scopes", async () => {
+    const engine = await register("Valise CLI", [LOOPBACK_REDIRECT]);
+    const app = await register("Valise for Mac", [LOOPBACK_REDIRECT]);
+    const engineVerifier = "c".repeat(64);
+    const appVerifier = "m".repeat(64);
+    const consent = await SELF.fetch(
+      await twoProgramAuthorize(engine, app, engineVerifier, appVerifier),
+    );
+    expect(consent.status).toBe(200);
+    const page = await consent.text();
+    expect(page).toContain(
+      "Allow Valise CLI and Valise for Mac to open the case?",
+    );
+    const listed = [...page.matchAll(/<li><code>([^<]+)<\/code>/g)].map(
+      (m) => m[1],
+    );
+    expect(listed.slice(0, 5).sort()).toEqual(ENGINE_SCOPES.split(" ").sort());
+    expect(listed.slice(5).sort()).toEqual(APP_SCOPES.split(" ").sort());
+
+    const approved = await approve(page, consent.headers.getSetCookie());
+    expect(approved.status).toBe(302);
+    const redirected = new URL(approved.headers.get("location") ?? "");
+    expect(`${redirected.origin}${redirected.pathname}`).toBe(
+      LOOPBACK_REDIRECT,
+    );
+    expect(redirected.searchParams.get("state")).toBe("two-program-state");
+    const engineCode = redirected.searchParams.get("code") ?? "";
+    const appCode = redirected.searchParams.get("companion_code") ?? "";
+    expect(engineCode).toBeTruthy();
+    expect(appCode).toBeTruthy();
+
+    // A code exchanges only for the client and verifier it was issued to.
+    const crossed = await exchangeCode(appCode, engine, appVerifier);
+    expect(crossed.status).toBe(400);
+    const wrongVerifier = await exchangeCode(appCode, app, engineVerifier);
+    expect(wrongVerifier.status).toBe(400);
+
+    const engineToken = await (
+      await exchangeCode(engineCode, engine, engineVerifier)
+    ).json<{ access_token: string; scope: string }>();
+    const appToken = await (
+      await exchangeCode(appCode, app, appVerifier)
+    ).json<{
+      access_token: string;
+      scope: string;
+    }>();
+    expect(engineToken.scope.split(" ").sort()).toEqual(
+      ENGINE_SCOPES.split(" ").sort(),
+    );
+    expect(appToken.scope.split(" ").sort()).toEqual(
+      APP_SCOPES.split(" ").sort(),
+    );
+    const appReads = await mcp("list_ready", {}, appToken.access_token);
+    expect(appReads.status, await appReads.text()).toBe(200);
+    const engineReads = await mcp("list_ready", {}, engineToken.access_token);
+    expect(engineReads.status).toBe(403);
+
+    const grants = await env.DB.prepare(
+      "SELECT subject, detail FROM auth_events WHERE kind = 'oauth_grant' AND subject IN (?, ?) ORDER BY subject",
+    )
+      .bind(engine, app)
+      .all<{ subject: string; detail: string }>();
+    expect(grants.results).toHaveLength(2);
+    expect(
+      Object.fromEntries(
+        grants.results.map((g) => [g.subject, g.detail.split(" ").sort()]),
+      ),
+    ).toEqual({
+      [engine]: ENGINE_SCOPES.split(" ").sort(),
+      [app]: APP_SCOPES.split(" ").sort(),
+    });
+  });
+
+  it("refuses a companion grant unless both programs share one loopback redirect", async () => {
+    // A connector on the web cannot carry a second program's grant.
+    const web = await register("Web connector", [CLAUDE_REDIRECT]);
+    const app = await register("Valise for Mac", [LOOPBACK_REDIRECT]);
+    const onWeb = await SELF.fetch(
+      await twoProgramAuthorize(web, app, "w".repeat(64), "m".repeat(64), {
+        redirect: CLAUDE_REDIRECT,
+      }),
+      { redirect: "manual" },
+    );
+    expect(onWeb.status).toBe(400);
+    expect(await onWeb.text()).toContain("loopback");
+
+    // The companion must have registered a loopback redirect too. (Loopback
+    // matching ignores the port, RFC 8252 section 7.3.)
+    const engine = await register("Valise CLI", [LOOPBACK_REDIRECT]);
+    const elsewhere = await register("Web app", [CLAUDE_REDIRECT]);
+    const mismatched = await SELF.fetch(
+      await twoProgramAuthorize(
+        engine,
+        elsewhere,
+        "c".repeat(64),
+        "m".repeat(64),
+      ),
+      { redirect: "manual" },
+    );
+    expect(mismatched.status).toBe(400);
+    expect(await mismatched.text()).toContain("Invalid redirect URI");
+  });
+
+  it("refuses a companion handle from another authorization", async () => {
+    const engine = await register("Valise CLI", [LOOPBACK_REDIRECT]);
+    const app = await register("Valise for Mac", [LOOPBACK_REDIRECT]);
+    const first = await SELF.fetch(
+      await twoProgramAuthorize(engine, app, "c".repeat(64), "m".repeat(64)),
+    );
+    const second = await SELF.fetch(
+      await twoProgramAuthorize(engine, app, "c".repeat(64), "m".repeat(64), {
+        state: "another-state",
+      }),
+    );
+    const firstPage = await first.text();
+    const secondPage = await second.text();
+    const swapped = firstPage.replace(
+      /name="companion_handle" value="[^"]+"/,
+      /name="companion_handle" value="[^"]+"/.exec(secondPage)?.[0] ?? "",
+    );
+    const approved = await approve(swapped, [
+      ...first.headers.getSetCookie(),
+      ...second.headers.getSetCookie(),
+    ]);
+    expect(approved.status).toBe(400);
+    expect(await approved.text()).toContain("does not match");
+  });
+
   it("accepts a scoped long-lived token and rejects it after revocation", async () => {
     const tokenEnv = {
       DB: env.DB,
@@ -515,6 +643,90 @@ async function connectLoopback(
   }>();
   expect(token.scope.split(" ").sort()).toEqual([...granted].sort());
   return { clientId: client.client_id, access_token: token.access_token, page };
+}
+
+const CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+const ENGINE_SCOPES =
+  "search:read transcripts:write transcripts:read telemetry:write hooks:exec";
+const APP_SCOPES =
+  "search:read todos:read todos:write sources:read sources:write assets:read";
+
+async function register(name: string, redirects: string[]): Promise<string> {
+  const registered = await SELF.fetch("http://localhost/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_name: name,
+      redirect_uris: redirects,
+      token_endpoint_auth_method: "none",
+    }),
+  });
+  expect(registered.status).toBe(201);
+  return (await registered.json<{ client_id: string }>()).client_id;
+}
+
+/** `valise login` on a Mac: the engine's request carrying the app's. */
+async function twoProgramAuthorize(
+  engine: string,
+  app: string,
+  engineVerifier: string,
+  appVerifier: string,
+  { redirect = LOOPBACK_REDIRECT, state = "two-program-state" } = {},
+): Promise<URL> {
+  const authorize = new URL("http://localhost/authorize");
+  authorize.search = new URLSearchParams({
+    response_type: "code",
+    client_id: engine,
+    redirect_uri: redirect,
+    scope: ENGINE_SCOPES,
+    resource: "http://localhost/mcp",
+    code_challenge: await pkceChallenge(engineVerifier),
+    code_challenge_method: "S256",
+    state,
+    companion_client_id: app,
+    companion_scope: APP_SCOPES,
+    companion_code_challenge: await pkceChallenge(appVerifier),
+  }).toString();
+  return authorize;
+}
+
+/** Allow on a consent page, sending the cookies its GET set. */
+function approve(page: string, setCookies: string[]): Promise<Response> {
+  const form = new URLSearchParams({
+    handle: /name="handle" value="([^"]+)"/.exec(page)?.[1] ?? "",
+    decision: "approve",
+    password: "local-test-password-for-oauth",
+  });
+  const companion = /name="companion_handle" value="([^"]+)"/.exec(page)?.[1];
+  if (companion) form.set("companion_handle", companion);
+  return SELF.fetch("http://localhost/authorize", {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      cookie: setCookies.map((c) => c.split(";")[0]).join("; "),
+    },
+    body: form,
+    redirect: "manual",
+  });
+}
+
+function exchangeCode(
+  code: string,
+  clientId: string,
+  verifier: string,
+): Promise<Response> {
+  return SELF.fetch("http://localhost/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: LOOPBACK_REDIRECT,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: "http://localhost/mcp",
+    }),
+  });
 }
 
 const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";

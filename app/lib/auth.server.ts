@@ -1,7 +1,9 @@
 import {
   AuthorizationError,
+  type AuthRequest,
   type ConsentDescription,
   getOAuthApi,
+  type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
 import {
   chromeExtensionGrant,
@@ -53,6 +55,16 @@ export async function handleAuthorization(
       const details = await oauth.describeConsent(authorization);
       const consent = await oauth.beginConsent(authorization);
       consent.headers.set("content-type", "text/html; charset=utf-8");
+      const companion = await companionConsent(
+        oauth,
+        request,
+        authorization,
+        details,
+      );
+      if (companion !== null) {
+        for (const cookie of companion.cookies)
+          consent.headers.append("set-cookie", cookie);
+      }
       const url = new URL(request.url);
       const googleHref = googleEnabled(env)
         ? googleSignInPath(`${url.pathname}${url.search}`)
@@ -69,6 +81,7 @@ export async function handleAuthorization(
           consent.handle,
           await sessionUser(env, request),
           googleHref,
+          companion,
         ),
         {
           headers: consent.headers,
@@ -101,30 +114,59 @@ export async function handleAuthorization(
       request,
       String(form.get("handle") ?? ""),
     );
-    // The handle resolves to the request it was issued for, so this is the
-    // redirect the provider delivers the code to, checked against the client.
-    const { extensionId, scope } = grantFor(
-      approved.request.redirectUri,
-      approved.request.scope,
-    );
+    const companionHandle = form.get("companion_handle");
+    const companion = companionHandle
+      ? await oauth.approveConsent(request, String(companionHandle))
+      : null;
+    // Both transactions come from this browser's cookies; the pair must also
+    // be the one GET opened together: another client, the same redirect and
+    // the same state.
+    if (
+      companion !== null &&
+      (companion.request.clientId === approved.request.clientId ||
+        companion.request.redirectUri !== approved.request.redirectUri ||
+        companion.request.state !== approved.request.state)
+    ) {
+      throw new AuthorizationError("invalid_request", {
+        description: "The companion authorization does not match this one",
+      });
+    }
     const userId = existingUser?.userId ?? "local";
-    const { redirectTo } = await oauth.completeAuthorization({
-      request: approved.request,
-      userId,
-      metadata: {},
-      scope,
-      // The MCP handler admits this extension's Origin for this grant only.
-      props:
-        extensionId === null
-          ? { userId }
-          : { userId, chromeExtensionId: extensionId },
-    });
-    await recordAuthEvent(env, request, {
-      kind: "oauth_grant",
-      userId,
-      subject: approved.request.clientId,
-      detail: scope.join(" "),
-    });
+    const complete = async (authRequest: AuthRequest) => {
+      // The handle resolves to the request it was issued for, so this is the
+      // redirect the provider delivers the code to, checked against the client.
+      const { extensionId, scope } = grantFor(
+        authRequest.redirectUri,
+        authRequest.scope,
+      );
+      const { redirectTo } = await oauth.completeAuthorization({
+        request: authRequest,
+        userId,
+        metadata: {},
+        scope,
+        // The MCP handler admits this extension's Origin for this grant only.
+        props:
+          extensionId === null
+            ? { userId }
+            : { userId, chromeExtensionId: extensionId },
+      });
+      await recordAuthEvent(env, request, {
+        kind: "oauth_grant",
+        userId,
+        subject: authRequest.clientId,
+        detail: scope.join(" "),
+      });
+      return new URL(redirectTo);
+    };
+    const redirectTo = await complete(approved.request);
+    if (companion !== null) {
+      const companionCode = (
+        await complete(companion.request)
+      ).searchParams.get("code");
+      redirectTo.searchParams.set("companion_code", companionCode ?? "");
+      for (const cookie of companion.headers.getSetCookie())
+        approved.headers.append("set-cookie", cookie);
+    }
     if (existingUser === null && env.SESSION_SECRET) {
       approved.headers.append(
         "set-cookie",
@@ -135,7 +177,7 @@ export async function handleAuthorization(
         ),
       );
     }
-    approved.headers.set("location", redirectTo);
+    approved.headers.set("location", redirectTo.toString());
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (error) {
     if (error instanceof AuthorizationError && error.redirectTo) {
@@ -164,6 +206,63 @@ function grantFor(
   return extensionId === null
     ? { extensionId, scope: consentGrant(requested) }
     : { extensionId, scope: chromeExtensionGrant(requested) };
+}
+
+/**
+ * The second program of a two-program sign-in. `valise login` on a Mac asks
+ * for its own grant and, in the same request, one for the Mac app: the
+ * `companion_client_id`, `companion_scope` and `companion_code_challenge`
+ * parameters (ADR-0028). The companion is parsed by the provider as its own
+ * request, so its client, redirect and PKCE are checked the same way, and it
+ * gets its own consent transaction. Only a loopback redirect may carry one,
+ * and the companion must have registered a loopback redirect too (the
+ * provider matches loopback without the port, RFC 8252), so both codes go to
+ * one program on this computer.
+ */
+type Companion = {
+  details: ConsentDescription;
+  scope: McpScope[];
+  handle: string;
+  cookies: string[];
+};
+
+async function companionConsent(
+  oauth: OAuthHelpers,
+  request: Request,
+  primary: AuthRequest,
+  primaryDetails: ConsentDescription,
+): Promise<Companion | null> {
+  const url = new URL(request.url);
+  const clientId = url.searchParams.get("companion_client_id");
+  if (clientId === null) return null;
+  if (!primaryDetails.redirectIsLoopback || clientId === primary.clientId) {
+    throw new AuthorizationError("invalid_request", {
+      description:
+        "A companion grant needs another client and a loopback redirect",
+    });
+  }
+  const own = new URL(url);
+  own.searchParams.set("client_id", clientId);
+  own.searchParams.set("scope", url.searchParams.get("companion_scope") ?? "");
+  own.searchParams.set(
+    "code_challenge",
+    url.searchParams.get("companion_code_challenge") ?? "",
+  );
+  own.searchParams.set("code_challenge_method", "S256");
+  for (const name of [
+    "companion_client_id",
+    "companion_scope",
+    "companion_code_challenge",
+  ])
+    own.searchParams.delete(name);
+  const authorization = await oauth.parseAuthRequest(new Request(own));
+  const consent = await oauth.beginConsent(authorization);
+  return {
+    details: await oauth.describeConsent(authorization),
+    scope: grantFor(authorization.redirectUri, authorization.scope).scope,
+    handle: consent.handle,
+    cookies: consent.headers.getSetCookie(),
+  };
 }
 
 /**
@@ -201,15 +300,9 @@ function consentPage(
   handle: string,
   user: BrowserUser | null,
   googleHref: string | null,
+  companion: Companion | null = null,
 ): string {
-  const scopes = granted
-    .map(
-      (scope) =>
-        `<li><code>${escapeHtml(scope)}</code><span>${escapeHtml(
-          SCOPE_SENTENCES[scope],
-        )}</span></li>`,
-    )
-    .join("");
+  const scopes = scopeList(granted);
   const localWarning = details.redirectIsLoopback
     ? '<p class="warn">This sends access to an application running on your own computer. Any local process can claim this name.</p>'
     : "";
@@ -224,30 +317,46 @@ function consentPage(
   const coverage = WHOLE_CASE_SCOPES.every((scope) => granted.includes(scope))
     ? "<p>One approval covers the whole case. This client will not ask again:</p>"
     : "<p>This client asked for part of the case. It can do these things and nothing else:</p>";
+  const title =
+    companion === null
+      ? details.clientName
+      : `${details.clientName} and ${companion.details.clientName}`;
+  const heading =
+    extensionId !== null
+      ? `<h1>Allow the Chrome extension ${escapeHtml(details.clientName)} to save captures?</h1>
+  <p>Tokens go only to the Chrome extension <code>${extensionId}</code> in this browser. Check that id on <code>chrome://extensions</code>.</p>
+  <p>This connection can do these things and nothing else:</p>
+  <ul class="scope-list">${scopes}</ul>`
+      : companion === null
+        ? `<h1>Allow ${escapeHtml(details.clientName)} to open the case?</h1>
+  <p>Tokens go to <strong>${escapeHtml(details.redirectHost)}</strong>.</p>
+  ${localWarning}
+  ${coverage}
+  <ul class="scope-list">${scopes}</ul>`
+        : `<h1>Allow ${escapeHtml(title)} to open the case?</h1>
+  <p>One approval connects both programs. Tokens go to <strong>${escapeHtml(details.redirectHost)}</strong>.</p>
+  ${localWarning}
+  <h2>${escapeHtml(details.clientName)}</h2>
+  <p>Can do these things and nothing else:</p>
+  <ul class="scope-list">${scopes}</ul>
+  <h2>${escapeHtml(companion.details.clientName)}</h2>
+  <p>Can do these things and nothing else:</p>
+  <ul class="scope-list">${scopeList(companion.scope)}</ul>`;
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize ${escapeHtml(details.clientName)}</title>
+<title>Authorize ${escapeHtml(title)}</title>
 <link rel="stylesheet" href="/valise.css">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <main class="shell">
 <section class="card auth-card">
   <p class="eyebrow">Valise</p>
-  ${
-    extensionId === null
-      ? `<h1>Allow ${escapeHtml(details.clientName)} to open the case?</h1>
-  <p>Tokens go to <strong>${escapeHtml(details.redirectHost)}</strong>.</p>
-  ${localWarning}
-  ${coverage}`
-      : `<h1>Allow the Chrome extension ${escapeHtml(details.clientName)} to save captures?</h1>
-  <p>Tokens go only to the Chrome extension <code>${extensionId}</code> in this browser. Check that id on <code>chrome://extensions</code>.</p>
-  <p>This connection can do these things and nothing else:</p>`
-  }
-  <ul class="scope-list">${scopes}</ul>
+  ${heading}
   <form class="stack" method="post">
     <input type="hidden" name="handle" value="${escapeHtml(handle)}">
+    ${companion === null ? "" : `<input type="hidden" name="companion_handle" value="${escapeHtml(companion.handle)}">`}
     ${authentication}
     <div class="row">
       <button name="decision" value="approve">Allow</button>
@@ -255,10 +364,21 @@ function consentPage(
     </div>
   </form>
   ${google}
-  <p class="muted">Revoke this connection any time on the Connections page.</p>
+  <p class="muted">Revoke ${companion === null ? "this connection" : "either connection"} any time on the Connections page.</p>
 </section>
 </main>
 </html>`;
+}
+
+function scopeList(granted: readonly McpScope[]): string {
+  return granted
+    .map(
+      (scope) =>
+        `<li><code>${escapeHtml(scope)}</code><span>${escapeHtml(
+          SCOPE_SENTENCES[scope],
+        )}</span></li>`,
+    )
+    .join("");
 }
 
 async function sessionUser(

@@ -90,12 +90,14 @@ export function migrateArgs(env = process.env, cwd = process.cwd()) {
 
 /**
  * Without a terminal, Wrangler reprints its table after every migration: a
- * new store printed 8,000 lines. The output is shown only when it fails.
+ * new store printed 8,000 lines, more than spawnSync's 1 MB default buffer
+ * holds. The output is shown only when it fails.
  */
 export function migrate(env = process.env) {
   const result = spawnSync(process.execPath, migrateArgs(env), {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
     env: { ...env, CI: "1" },
   });
   if (result.error) throw result.error;
