@@ -1,0 +1,304 @@
+import { env, SELF } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { McpScope } from "~/auth/scopes";
+import { mintBearerToken } from "~/concepts/tokens";
+
+/**
+ * ADR-0028: the JSON API the Mac app's board window reads and writes, under
+ * `/mcp/app/`, through the Worker's own OAuth provider with console-minted
+ * bearer tokens standing in for the app's grant.
+ */
+
+// Each test draws its own project's board; storage is shared within a file.
+let PROJECT = "";
+beforeEach(() => {
+  PROJECT = `mac-${crypto.randomUUID().slice(0, 8)}`;
+});
+
+afterEach(async () => {
+  for (const table of [
+    "bearer_token_grants",
+    "bearer_token_scopes",
+    "bearer_tokens",
+  ])
+    await env.DB.prepare(`DELETE FROM ${table}`).run();
+});
+
+async function bearer(
+  scopes: McpScope[],
+  label = `app-${crypto.randomUUID()}`,
+): Promise<string> {
+  const minted = await mintBearerToken(
+    { DB: env.DB, TOKEN_PEPPER: "local-test-token-pepper" },
+    { userId: "local", label, scopes },
+  );
+  return minted.token;
+}
+
+async function call(
+  path: string,
+  token: string | null,
+  init: { method?: string; body?: unknown } = {},
+) {
+  const response = await SELF.fetch(
+    new Request(`http://localhost${path}`, {
+      method: init.method ?? "GET",
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        host: "localhost",
+        "content-type": "application/json",
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    }),
+  );
+  // A refused bearer is answered by the provider, not by the route.
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: (text.startsWith("{") ? JSON.parse(text) : {}) as Record<string, any>,
+  };
+}
+
+type Card = {
+  id: string;
+  title: string;
+  state: string;
+  tags: string[];
+  column: number;
+  rank: number;
+  tasks: { done: number; total: number };
+};
+
+async function board(token: string) {
+  const read = await call(`/mcp/app/board?project=${PROJECT}`, token);
+  expect(read.status, JSON.stringify(read.body)).toBe(200);
+  const columns = read.body.columns as { name: string; tag: string | null }[];
+  const cards = read.body.cards as Card[];
+  const inColumn = (name: string) => {
+    const index = columns.findIndex((column) => column.name === name);
+    return cards
+      .filter((card) => card.column === index)
+      .map((card) => card.title);
+  };
+  return { body: read.body, columns, cards, inColumn };
+}
+
+describe("first-party app API", () => {
+  it("refuses a missing bearer, a missing scope, and a wrong method", async () => {
+    expect((await call("/mcp/app/board", null)).status).toBe(401);
+
+    const searchOnly = await bearer(["search:read"]);
+    const noRead = await call("/mcp/app/board", searchOnly);
+    expect(noRead.status).toBe(403);
+    expect(noRead.body).toMatchObject({
+      error: "insufficient_scope",
+      scope: "todos:read",
+    });
+
+    const reader = await bearer(["todos:read"]);
+    expect((await call("/mcp/app/board", reader)).status).toBe(200);
+    const write = await call("/mcp/app/todos", reader, {
+      method: "POST",
+      body: { title: "Not allowed" },
+    });
+    expect(write.status).toBe(403);
+    expect(write.body.scope).toBe("todos:write");
+
+    const wrongVerb = await call("/mcp/app/board/move", reader);
+    expect(wrongVerb.status).toBe(405);
+    expect((await call("/mcp/app/nowhere", reader)).status).toBe(404);
+  });
+
+  it("files a to-do into a column and draws it there with its sub-task progress", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const filed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: {
+        title: "Write the window",
+        project: PROJECT,
+        column: "column:today",
+      },
+    });
+    expect(filed.status, JSON.stringify(filed.body)).toBe(201);
+    expect(filed.body.id).toMatch(/^todo:/);
+    await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Backlog item", project: PROJECT },
+    });
+
+    const drawn = await board(token);
+    expect(drawn.inColumn("Today")).toEqual(["Write the window"]);
+    expect(drawn.inColumn("Backlog")).toEqual(["Backlog item"]);
+    expect(drawn.body.projects).toEqual(
+      expect.arrayContaining([expect.objectContaining({ project: PROJECT })]),
+    );
+    const card = drawn.cards.find((c) => c.title === "Write the window");
+    expect(card?.tasks).toEqual({ done: 0, total: 0 });
+
+    const empty = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "  " },
+    });
+    expect(empty.status).toBe(400);
+    expect(empty.body.message).toEqual(expect.any(String));
+  });
+
+  it("moves a card between columns with one tag edit and a rank, and through Done by the coordinator", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const titles = ["First", "Second", "Third"];
+    const ids: string[] = [];
+    for (const title of titles) {
+      const filed = await call("/mcp/app/todos", token, {
+        method: "POST",
+        body: { title, project: PROJECT, column: "column:week" },
+      });
+      ids.push(filed.body.id);
+    }
+
+    // Third to the top of Today, then First below it (`before` is the card
+    // above, as shown).
+    const toToday = await call("/mcp/app/board/move", token, {
+      method: "POST",
+      body: {
+        id: ids[2],
+        column: "column:today",
+        position: "top",
+        project: PROJECT,
+      },
+    });
+    expect(toToday.status, JSON.stringify(toToday.body)).toBe(200);
+    const below = await call("/mcp/app/board/move", token, {
+      method: "POST",
+      body: {
+        id: ids[0],
+        column: "column:today",
+        position: "between",
+        before: ids[2],
+        order: [ids[2], ids[0]],
+        project: PROJECT,
+      },
+    });
+    expect(below.status, JSON.stringify(below.body)).toBe(200);
+
+    let drawn = await board(token);
+    expect(drawn.inColumn("Today")).toEqual(["Third", "First"]);
+    expect(drawn.inColumn("This week")).toEqual(["Second"]);
+    const third = drawn.cards.find((c) => c.title === "Third");
+    expect(third?.tags).toContain("column:today");
+    expect(third?.tags).not.toContain("column:week");
+
+    // Done completes through the coordinator; Backlog reopens it.
+    const done = await call("/mcp/app/board/move", token, {
+      method: "POST",
+      body: { id: ids[1], column: "done", project: PROJECT },
+    });
+    expect(done.status).toBe(200);
+    drawn = await board(token);
+    expect(drawn.inColumn("Done")).toEqual(["Second"]);
+    expect(drawn.cards.find((c) => c.title === "Second")?.state).toBe("done");
+
+    const reopened = await call("/mcp/app/board/move", token, {
+      method: "POST",
+      body: { id: ids[1], column: "", project: PROJECT },
+    });
+    expect(reopened.status).toBe(200);
+    drawn = await board(token);
+    expect(drawn.inColumn("Backlog")).toContain("Second");
+    expect(drawn.cards.find((c) => c.title === "Second")?.state).toBe(
+      "pending",
+    );
+
+    const gone = await call("/mcp/app/board/move", token, {
+      method: "POST",
+      body: {
+        id: "todo:tdo_missing",
+        column: "column:today",
+        project: PROJECT,
+      },
+    });
+    expect(gone.status).toBe(404);
+    expect(gone.body.message).toContain("deleted");
+    const noColumn = await call("/mcp/app/board/move", token, {
+      method: "POST",
+      body: { id: ids[0], column: "column:nowhere", project: PROJECT },
+    });
+    expect(noColumn.status).toBe(409);
+    expect(noColumn.body.message).toContain("Reload");
+  });
+
+  it("opens one to-do for the inspector and completes and reopens it", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const filed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Inspect me", project: PROJECT },
+    });
+    const id = filed.body.id as string;
+
+    const opened = await call(
+      `/mcp/app/todos/${encodeURIComponent(id)}`,
+      token,
+    );
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body).toMatchObject({
+      id,
+      title: "Inspect me",
+      files: [],
+      updates: [],
+      relations: expect.any(Object),
+    });
+
+    const completed = await call(`/mcp/app/todos/${id}/state`, token, {
+      method: "POST",
+      body: { state: "done" },
+    });
+    expect(completed.status, JSON.stringify(completed.body)).toBe(200);
+    const after = await call(`/mcp/app/todos/${id}`, token);
+    expect(after.body.state).toBe("done");
+    expect(after.body.updates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ body: expect.stringContaining("Mac app") }),
+      ]),
+    );
+
+    const reopened = await call(`/mcp/app/todos/${id}/state`, token, {
+      method: "POST",
+      body: { state: "pending" },
+    });
+    expect(reopened.status).toBe(200);
+    expect((await call(`/mcp/app/todos/${id}`, token)).body.state).toBe(
+      "pending",
+    );
+
+    const bad = await call(`/mcp/app/todos/${id}/state`, token, {
+      method: "POST",
+      body: { state: "canceled" },
+    });
+    expect(bad.status).toBe(400);
+    expect((await call("/mcp/app/todos/tdo_missing", token)).status).toBe(404);
+  });
+
+  it("records each call in mcp_calls as app/<route>", async () => {
+    // Scoped to this token's label: another file's late call row can land here.
+    const label = `app-${crypto.randomUUID()}`;
+    const token = await bearer(["todos:read"], label);
+    await call(`/mcp/app/board?project=${PROJECT}`, token);
+    await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Refused" },
+    });
+    await expect
+      .poll(async () =>
+        env.DB.prepare(
+          "SELECT method, required_scope AS scope FROM mcp_calls WHERE principal = ? ORDER BY at, method",
+        )
+          .bind(label)
+          .all(),
+      )
+      .toMatchObject({
+        results: expect.arrayContaining([
+          { method: "app/board", scope: "todos:read" },
+          { method: "app/todos", scope: "todos:write" },
+        ]),
+      });
+  });
+});

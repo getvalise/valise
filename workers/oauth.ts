@@ -8,6 +8,7 @@ import { chromeExtensionId } from "~/auth/chrome-extension";
 import { bearerTokenProps } from "~/auth/principal";
 import { MCP_SCOPES, type McpScope } from "~/auth/scopes";
 import { resolveBearerToken } from "~/concepts/tokens";
+import { APP_PREFIX, handleApp } from "./app-api";
 import {
   HOOKS_MANIFEST_PATH,
   HOOKS_RUNS_PATH,
@@ -40,6 +41,7 @@ export function isOAuthProviderPath(pathname: string, env: OAuthEnv): boolean {
     pathname === TRANSCRIPTS_PATH ||
     isHooksPath(pathname) ||
     pathname.startsWith(`${OTLP_PREFIX}/`) ||
+    pathname.startsWith(`${APP_PREFIX}/`) ||
     pathname === "/authorize" ||
     pathname === "/token" ||
     pathname === "/register" ||
@@ -81,6 +83,7 @@ export function oauthOptions(
       HOOKS_MANIFEST_PATH,
       HOOKS_RUNS_PATH,
       OTLP_PREFIX,
+      APP_PREFIX,
     ],
     apiHandler: {
       fetch(request: Request, env: OAuthEnv, ctx: ExecutionContext) {
@@ -90,6 +93,8 @@ export function oauthOptions(
         if (isHooksPath(pathname)) return handleHooks(request, env, ctx);
         if (pathname.startsWith(`${OTLP_PREFIX}/`))
           return handleOtlp(request, env, ctx);
+        if (pathname.startsWith(`${APP_PREFIX}/`))
+          return handleApp(request, env, ctx);
         return mcpHandler.fetch(request, env, ctx);
       },
     },

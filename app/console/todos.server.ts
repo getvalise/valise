@@ -3,7 +3,7 @@ import { editTarget } from "~/components/editable";
 import type { Attachment } from "~/concepts/attachments";
 import { filtersFromRequest, listHref } from "~/concepts/list-filters";
 import { infiniteWindow } from "~/concepts/pagination";
-import { parseQuickAdd } from "~/concepts/quick-add";
+import { parseQuickAdd, withColumnTag } from "~/concepts/quick-add";
 import { mentionedTodoIds } from "~/concepts/todo-mentions";
 import { emptyTodoRelations } from "~/concepts/todo-relations";
 import type { ConsoleTodo } from "~/concepts/todos";
@@ -260,7 +260,7 @@ export async function action({ context, request }: Route.ActionArgs) {
       body.trim().length > MAX_BODY
         ? { error: `Keep the description under ${MAX_BODY / 1024} KB.` }
         : parseQuickAdd(
-            columnText(text, form.get("column_tag")),
+            withColumnTag(text, String(form.get("column_tag") ?? "")),
             filters.project,
           );
     if ("error" in parsed) {
@@ -330,16 +330,6 @@ export async function action({ context, request }: Route.ActionArgs) {
     );
   }
   return afterSave(form, backTo(request));
-}
-
-/**
- * A to-do added at the foot of a board column carries that column's tag, as
- * if it had been typed after the title. The catch-all column has none.
- */
-function columnText(text: string, tag: ReturnType<FormData["get"]>): string {
-  const value = String(tag ?? "").trim();
-  if (!value || /\s/.test(value)) return text;
-  return value.includes(":") ? `${text} ${value}` : `${text} #${value}`;
 }
 
 function applyContentIntent(

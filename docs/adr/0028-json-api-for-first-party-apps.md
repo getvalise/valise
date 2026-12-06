@@ -67,11 +67,11 @@ exactly as the console's intent does.
 
 | Route | Scope | Does |
 |---|---|---|
-| `GET /mcp/app/board?project=&tag=&q=` | `todos:read` | The board for the console's filters: columns, cards in scope with their column, rank and counts (`readBoard`), and the projects the project picker offers. |
-| `POST /mcp/app/board/move` | `todos:write` | Move a card: `{id, column, before?, after?, position?, order?}`, where `column` is a tag, `""` for Backlog or `done`, and `order` is the target column's card ids as the app shows them, which the server re-ranks from when neighbours are too close to split (`moveOnBoard`). |
-| `POST /mcp/app/todos` | `todos:write` | File a to-do: `{title, project?, column?}`, the column's tag added as the console's quick-add does. |
-| `GET /mcp/app/todos/{id}` | `todos:read` | One to-do for the inspector: body, tags, relations, updates and comments, newest first. |
-| `POST /mcp/app/todos/{id}/state` | `todos:write` | Complete or reopen, through the coordinator. |
+| `GET /mcp/app/board?project=&tag=&q=` | `todos:read` | The board for the console's filters (`readBoard`): columns, and cards in scope in board order, each with `column` (its index in `columns`, by `columnIndexOf`), `rank`, `updates` and `files` counts and `tasks` (`taskProgress`); `left` and `olderDone`; and `projects` for the project picker. |
+| `POST /mcp/app/board/move` | `todos:write` | Move a card: `{id, column, project?, position?, before?, after?, order?}`, where `column` is a tag, `""` for Backlog or `done`; `position` is `top`, `bottom` or `between`; `before` is the card above and `after` the card below, as shown; and `order` is the target column's card ids after the move, which the server re-ranks from when neighbours are too close to split (`moveOnBoard`). `project` picks that project's columns. |
+| `POST /mcp/app/todos` | `todos:write` | File a to-do: `{title, project?, column?}`, the column's tag added as the console's quick-add does (`withColumnTag`, `parseQuickAdd`). Answers 201 `{id, title}`. |
+| `GET /mcp/app/todos/{id}` | `todos:read` | One to-do for the inspector: the to-do, `tasks`, `files`, `updates` (updates and comments) and `relations`. |
+| `POST /mcp/app/todos/{id}/state` | `todos:write` | Complete or reopen, `{state: "done" \| "pending"}`, through the coordinator. |
 
 Errors are `{error, message}` with the HTTP status: 401 for a bearer the
 provider refuses, 403 `insufficient_scope`, 404 for a to-do the caller does
