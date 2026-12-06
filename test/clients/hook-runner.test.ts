@@ -393,6 +393,24 @@ describe("credentials", () => {
     });
   });
 
+  test("with no valise on PATH, uses the engine inside Valise.app", async () => {
+    // ADR-0027: stock macOS has no ~/.local/bin on PATH, so a person with
+    // only the Mac app installed has its engine and nothing on PATH.
+    valise.state.entries = [handoff()];
+    const home = path.join(cache, "..");
+    const resources = path.join(home, "Applications/Valise.app/Contents/Resources");
+    mkdirSync(resources, { recursive: true });
+    symlinkSync(CLI, path.join(resources, "valise"));
+    const nodeOnly = path.join(home, "node-only");
+    mkdirSync(nodeOnly);
+    symlinkSync(process.execPath, path.join(nodeOnly, "node"));
+    await node(RUNNER, ["sync"], "", {
+      ...signedIn({}),
+      PATH: [nodeOnly, "/usr/bin", "/bin"].join(path.delimiter),
+    });
+    expect(manifest().entries).toHaveLength(1);
+  });
+
   test("a run reports under the CLI's device name", async () => {
     valise.state.entries = [handoff()];
     const cliEnv = signedIn({});

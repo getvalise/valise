@@ -75,9 +75,27 @@ final class AppModel: ObservableObject {
     status = await engine.status()
     startSendingIfDue()
     let shell = await Self.shellLookup()
+    let home = FileManager.default.homeDirectoryForCurrentUser
     command = CommandLink.inspect(
-      home: FileManager.default.homeDirectoryForCurrentUser, engine: engine.executable,
-      shellPath: shell.path, resolved: shell.valise)
+      home: home, engine: engine.executable, shellPath: shell.path, resolved: shell.valise)
+    if let command, Self.linksByItself(command) {
+      try? CommandLink.link(home: home, engine: engine.executable)
+      self.command = CommandLink.inspect(
+        home: home, engine: engine.executable, shellPath: shell.path, resolved: shell.valise)
+    }
+  }
+
+  /// The app links `valise` without being asked: once, on the first launch
+  /// that finds nothing there, so a link the person deletes stays deleted;
+  /// and whenever the link points at a copy of the app that moved or was
+  /// replaced, because that link is the app's own.
+  private static func linksByItself(_ command: CommandLink) -> Bool {
+    if case .otherApp = command { return true }
+    let key = "checkedCommandLink"
+    let first = !UserDefaults.standard.bool(forKey: key)
+    UserDefaults.standard.set(true, forKey: key)
+    if case .absent = command { return first }
+    return false
   }
 
   static func loginItem(_ status: SMAppService.Status) -> LoginItem {

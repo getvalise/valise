@@ -321,9 +321,27 @@ function onPath(command) {
   return null;
 }
 
-/** The Valise CLI to ask for a token, or null. `VALISE_CLI` names one. */
+/**
+ * The engine inside Valise.app (ADR-0027). Stock macOS does not put
+ * `~/.local/bin`, where the app links `valise`, on PATH, so someone who
+ * installed only the app would otherwise have no CLI here.
+ */
+function appEngine() {
+  for (const apps of [path.join(homedir(), "Applications"), "/Applications"]) {
+    const candidate = path.join(apps, "Valise.app/Contents/Resources/valise");
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * The Valise CLI to ask for a token, or null. `VALISE_CLI` names one; then
+ * `valise` on PATH, then the Mac app's engine.
+ */
 function cliPath() {
-  return process.env.VALISE_CLI || onPath("valise");
+  return process.env.VALISE_CLI || onPath("valise") || appEngine();
 }
 
 /** Whether a sync has any credential to try, checked without spawning. */

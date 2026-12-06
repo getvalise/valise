@@ -178,9 +178,9 @@ clients suite like the rest of the CLI.
   the watcher, `hooks token` and `otel-headers` predates this record
   (todo:tdo_60098384-298b-4201-b329-b28a5c87a177).
 - Until Developer ID signing, the app runs only where it was built.
-- Not yet verified: whether `SMAppService` accepts an ad-hoc signed app. If it
-  does not, slice 1 falls back to `valise install`'s own LaunchAgent, pointed
-  at the packaged binary.
+- `SMAppService` accepts an ad-hoc signed app: on the owner's Mac on
+  2026-12-06, `launchctl list` showed `run.valise.app.watch` running the
+  bundled engine, registered by the app, with no `run.valise.watch` beside it.
 
 ## Amendments
 
@@ -213,3 +213,14 @@ clients suite like the rest of the CLI.
   because a watcher from an older CLI never records the refusal. The first
   launch registers the app with `SMAppService.mainApp`, once, with an Open at
   Login toggle, so the menu comes back after a restart.
+- 2026-12-06, the first run is the one to design for. The owner is the only
+  person using Valise, so the app is built for someone who installs it on a
+  Mac that never had the CLI: no path from `valise install` to the app is
+  kept or added. That person has no `~/.local/bin` on PATH, which stock
+  macOS does not set. The plugin's hook runner therefore falls back to the
+  engine at `Valise.app/Contents/Resources/valise` in `~/Applications` or
+  `/Applications` after `$VALISE_CLI` and PATH, and the app links
+  `~/.local/bin/valise` by itself on its first launch, once, so a link the
+  person deletes stays deleted. A link to a moved copy of the app is
+  repointed on every refresh, since it is the app's own.
+  `otelHeadersHelper` still needs `valise` on PATH.

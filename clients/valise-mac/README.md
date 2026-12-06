@@ -68,12 +68,19 @@ off, and the app does not turn it on again.
 
 ## The `valise` command
 
-The Claude Code plugin's hook runner and Claude Code's `otelHeadersHelper`
-call `valise` by name. Link the `valise` command puts a symbolic link at
-`~/.local/bin/valise` to the app's engine. The app never replaces a file
-there that is not a link to an app's engine. The menu says when
-`~/.local/bin` is not on your login shell's PATH, or when the shell finds
-another `valise` first, such as one from `npm run cli:install`.
+The first launch links `~/.local/bin/valise` to the app's engine, so
+`valise` works in a terminal. If the link is deleted, the app leaves it
+deleted; Link the `valise` command, under Option-click, puts it back. A link
+to a copy of the app that has since moved is repointed by itself. The app
+never replaces a file there that is not a link to an app's engine.
+Option-click also says when `~/.local/bin` is not on your login shell's
+PATH, which on a stock Mac it is not, or when the shell finds another
+`valise` first, such as one from `npm run cli:install`.
+
+The Claude Code plugin's hook runner does not need PATH: it falls back to
+`Valise.app/Contents/Resources/valise` in `~/Applications` or
+`/Applications`. Claude Code's `otelHeadersHelper` runs `valise
+otel-headers` through the shell, so it needs `valise` on PATH.
 
 ## Tests
 

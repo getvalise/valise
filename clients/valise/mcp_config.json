@@ -3,7 +3,7 @@
     "valise": {
       "serverUrl": "https://app.valise.run/mcp",
       "headers": {
-        "X-Valise-Plugin": "valise/0.13.0"
+        "X-Valise-Plugin": "valise/0.13.1"
       }
     }
   }
