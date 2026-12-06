@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
   /// `Contents/Library/LaunchAgents/`. A label of its own, so it never
   /// collides with the `run.valise.watch` that `valise install` writes.
   static let agentPlist = "run.valise.app.watch.plist"
+  /// Set when the person turns Send sessions off; until then a signed-in
+  /// app sends.
+  static let sendingOffKey = "sendingOff"
 
   @Published private(set) var status: Result<EngineStatus, EngineFailure>?
   @Published private(set) var loginItem: LoginItem = .notRegistered
@@ -19,14 +22,26 @@ final class AppModel: ObservableObject {
   @Published private(set) var busy: String?
   /// The outcome of the last action, until the next one.
   @Published private(set) var outcome: String?
+  /// The app itself opens at login, as `SMAppService.mainApp` reports it.
+  @Published private(set) var opensAtLogin = false
+  @Published private(set) var sendingOff = UserDefaults.standard.bool(forKey: sendingOffKey)
+  /// Option held as the menu opened: show the details and Open log, like
+  /// the system's own menu-bar items.
+  @Published private(set) var showsDetails = false
+  /// The engine's refusal line from the last action, until a sign-in works.
+  @Published private(set) var refusedSignIn: String?
 
   let engine: Engine?
   private let agent = SMAppService.agent(plistName: AppModel.agentPlist)
+  /// The watcher is registered by itself at most once per launch, so a
+  /// refusal from macOS shows instead of repeating every refresh.
+  private var startedByItself = false
   private var timer: Timer?
   private var menuObserver: NSObjectProtocol?
 
   init(engine: Engine? = Engine.bundled()) {
     self.engine = engine
+    Self.openAtLoginOnFirstLaunch()
     Task { await refresh() }
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       Task { await self?.refresh() }
@@ -36,34 +51,78 @@ final class AppModel: ObservableObject {
     menuObserver = NotificationCenter.default.addObserver(
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      Task { await self?.refresh() }
+      let option = NSEvent.modifierFlags.contains(.option)
+      Task { @MainActor in
+        self?.showsDetails = option
+        await self?.refresh()
+      }
     }
   }
 
   var menu: MenuModel {
-    MenuModel.from(status: status, loginItem: loginItem)
+    MenuModel.from(
+      status: status, loginItem: loginItem, sendingOff: sendingOff,
+      refusedByAction: refusedSignIn)
   }
 
   func refresh() async {
     loginItem = Self.loginItem(agent.status)
+    opensAtLogin = SMAppService.mainApp.status == .enabled
     guard let engine else {
       status = .failure(EngineFailure("The app holds no engine at Contents/Resources/valise."))
       return
     }
     status = await engine.status()
+    startSendingIfDue()
     let shell = await Self.shellLookup()
+    let home = FileManager.default.homeDirectoryForCurrentUser
     command = CommandLink.inspect(
-      home: FileManager.default.homeDirectoryForCurrentUser, engine: engine.executable,
-      shellPath: shell.path, resolved: shell.valise)
+      home: home, engine: engine.executable, shellPath: shell.path, resolved: shell.valise)
+    if let command, Self.linksByItself(command) {
+      try? CommandLink.link(home: home, engine: engine.executable)
+      self.command = CommandLink.inspect(
+        home: home, engine: engine.executable, shellPath: shell.path, resolved: shell.valise)
+    }
+  }
+
+  /// The app links `valise` without being asked: once, on the first launch
+  /// that finds nothing there, so a link the person deletes stays deleted;
+  /// and whenever the link points at a copy of the app that moved or was
+  /// replaced, because that link is the app's own.
+  private static func linksByItself(_ command: CommandLink) -> Bool {
+    if case .otherApp = command { return true }
+    let key = "checkedCommandLink"
+    let first = !UserDefaults.standard.bool(forKey: key)
+    UserDefaults.standard.set(true, forKey: key)
+    if case .absent = command { return first }
+    return false
   }
 
   static func loginItem(_ status: SMAppService.Status) -> LoginItem {
     switch status {
     case .enabled: .enabled
     case .requiresApproval: .requiresApproval
-    case .notFound: .notFound
     default: .notRegistered
     }
+  }
+
+  /// Signed in and not turned off: register the watcher. Its first pass
+  /// sends every session on disk that has not been sent.
+  private func startSendingIfDue() {
+    guard !startedByItself, !sendingOff, loginItem == .notRegistered,
+      (try? status?.get())?.signedIn == true
+    else { return }
+    startedByItself = true
+    register()
+  }
+
+  private func register() {
+    do {
+      try agent.register()
+    } catch {
+      outcome = "macOS refused the watcher: \(error.localizedDescription)"
+    }
+    loginItem = Self.loginItem(agent.status)
   }
 
   // MARK: Actions
@@ -71,48 +130,55 @@ final class AppModel: ObservableObject {
   func perform(_ action: PrimaryAction) {
     switch action {
     case .signIn, .signInAgain: signIn()
-    case .startSending, .restartSending: startSending()
+    case .restartSending: restartSending()
     case .openLoginItems: SMAppService.openSystemSettingsLoginItems()
     }
   }
 
   func signIn() {
-    act("Waiting for you to allow Valise in the browser…") { engine in
+    act("Waiting for you to allow Valise in the browser…") { [self] engine in
       let run = try await engine.run(["login"])
-      return run.exitCode == 0 ? "Signed in." : run.lastLine
-    }
-  }
-
-  /// Send what is on disk, retire a hand-written agent, then start the
-  /// app's own. If macOS refuses the login item, `valise install` writes the
-  /// CLI's agent instead, which runs this same engine.
-  func startSending() {
-    let handWritten = (try? status?.get())?.agent.installed ?? false
-    act("Sending existing sessions…") { [self] engine in
-      let sent = try await engine.run(["import"])
-      guard sent.exitCode == 0 else { return sent.lastLine }
-      if handWritten { _ = try await engine.run(["uninstall"]) }
-      do {
-        if agent.status == .enabled { try await unregisterAgent() }
-        try agent.register()
-        return sent.lastLine
-      } catch {
-        let installed = try await engine.run(["install"])
-        return installed.exitCode == 0
-          ? "macOS refused the login item (\(error.localizedDescription)); the CLI's agent runs instead."
-          : installed.lastLine
+      guard run.exitCode == 0 else { return run.lastLine }
+      refusedSignIn = nil
+      // A running watcher checks its sign-in every 15 min and keeps showing
+      // the old refusal until then; a restart checks at once and sends what
+      // waited.
+      if agent.status == .enabled {
+        try await unregisterAgent()
+        register()
       }
+      return "Signed in."
     }
   }
 
-  func stopSending() {
-    let handWritten = (try? status?.get())?.agent.installed ?? false
-    act("Stopping…") { [self] engine in
+  func signOut() {
+    act("Signing out…") { engine in
+      let run = try await engine.run(["logout"])
+      return run.exitCode == 0 ? "Signed out." : run.lastLine
+    }
+  }
+
+  /// The menu's Send sessions toggle. Off stays off across launches.
+  func setSending(_ on: Bool) {
+    sendingOff = !on
+    UserDefaults.standard.set(!on, forKey: Self.sendingOffKey)
+    act(on ? "Starting…" : "Stopping…") { [self] _ in
+      if on {
+        register()
+        return nil
+      }
       if agent.status == .enabled || agent.status == .requiresApproval {
         try await unregisterAgent()
       }
-      if handWritten { _ = try await engine.run(["uninstall"]) }
       return "Stopped. Sessions already sent stay in Valise."
+    }
+  }
+
+  private func restartSending() {
+    act("Restarting…") { [self] _ in
+      if agent.status == .enabled { try await unregisterAgent() }
+      register()
+      return nil
     }
   }
 
@@ -141,6 +207,30 @@ final class AppModel: ObservableObject {
       outcome = (error as? EngineFailure)?.message ?? error.localizedDescription
     }
     Task { await refresh() }
+  }
+
+  /// The menu's Open at Login toggle.
+  func setOpensAtLogin(_ on: Bool) {
+    do {
+      if on {
+        try SMAppService.mainApp.register()
+      } else {
+        try SMAppService.mainApp.unregister()
+      }
+    } catch {
+      outcome = "macOS refused: \(error.localizedDescription)"
+    }
+    opensAtLogin = SMAppService.mainApp.status == .enabled
+  }
+
+  /// A menu-bar app that does not come back after a restart looks like it
+  /// stopped, so the first launch registers the app as a login item. Once:
+  /// turning it off in the menu or in System Settings sticks.
+  private static func openAtLoginOnFirstLaunch() {
+    let key = "registeredOpenAtLogin"
+    guard !UserDefaults.standard.bool(forKey: key) else { return }
+    UserDefaults.standard.set(true, forKey: key)
+    try? SMAppService.mainApp.register()
   }
 
   func openLog() {
@@ -174,7 +264,14 @@ final class AppModel: ObservableObject {
     outcome = nil
     Task {
       do {
-        outcome = try await work(engine)
+        let line = try await work(engine)
+        // The engine's SignInNeeded line (clients/valise-cli/auth.mjs): the
+        // menu turns it into its Sign in again state rather than a bare line.
+        if let line, line.hasPrefix("Valise no longer accepts this machine's sign-in") {
+          refusedSignIn = line
+        } else {
+          outcome = line
+        }
       } catch {
         outcome = error.localizedDescription
       }

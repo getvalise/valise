@@ -31,24 +31,40 @@ struct MenuContent: View {
     }
     if let outcome = model.outcome { Text(outcome) }
 
-    Divider()
-    ForEach(menu.details, id: \.self) { Text($0) }
-    if let command = model.command {
-      Text(command.detail)
-      if command.canLink {
-        Button("Link the `valise` command") { model.linkCommand() }
+    // Option-click adds what a person debugging needs; a plain click shows
+    // state and actions only.
+    if model.showsDetails {
+      Divider()
+      ForEach(menu.details, id: \.self) { Text($0) }
+      if let command = model.command {
+        Text(command.detail)
+        if command.canLink {
+          Button("Link the `valise` command") { model.linkCommand() }
+        }
       }
     }
 
     Divider()
-    if menu.canStop {
-      Button("Stop sending") { model.stopSending() }.disabled(model.busy != nil)
+    if menu.signedIn {
+      Toggle(
+        "Send sessions",
+        isOn: Binding(get: { !model.sendingOff }, set: { model.setSending($0) })
+      ).disabled(model.busy != nil)
     }
     Button("Import an export…") { model.importExport() }.disabled(model.busy != nil)
-    Button("Open log") { model.openLog() }
+    if model.showsDetails {
+      Button("Open log") { model.openLog() }
+    }
     Button("Open Valise") { model.openConsole() }
+    Toggle(
+      "Open at Login",
+      isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
 
     Divider()
+    // Signed out, Sign in… is the menu's primary action at the top.
+    if menu.signedIn {
+      Button("Sign out") { model.signOut() }.disabled(model.busy != nil)
+    }
     Button("Quit Valise") { NSApp.terminate(nil) }.keyboardShortcut("q")
   }
 }

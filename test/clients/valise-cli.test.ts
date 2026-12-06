@@ -687,6 +687,26 @@ function fakeValise() {
 const ID = "0b8f9a52-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
 
 describe("sender", () => {
+  it("skips a session file removed after it was listed, without a failure", async () => {
+    const { createSender } = await cli("import.mjs");
+    const dir = mkdtempSync(path.join(tmpdir(), "valise-gone-"));
+    const logged: string[] = [];
+    const sender = createSender({
+      config: { device: "laptop" },
+      api: fakeValise().api,
+      stateFile: path.join(dir, "sent.json"),
+      repo: () => null,
+      log: (line: string) => logged.push(line),
+    });
+    const outcome = await sender.send({
+      client: "claude-code",
+      file: path.join(dir, "projects", "-w-proj", `${ID}.jsonl`),
+      sessionId: ID,
+    });
+    expect(outcome).toBe("unchanged");
+    expect(logged).toEqual([]);
+  });
+
   it("sends every session, skips an unchanged file without asking, and resends only what grew", async () => {
     const { createSender, runImport } = await cli("import.mjs");
     const dir = mkdtempSync(path.join(tmpdir(), "valise-send-"));
@@ -1543,6 +1563,42 @@ describe("status for the Mac app", () => {
       expect(beat().sign_in_error).toContain("invalid_grant");
       watcher.signIn(null);
       expect(beat().sign_in_error).toBeNull();
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("clears the last error once a full pass sends without one", async () => {
+    const { watchSessions } = await cli("watch.mjs");
+    const dir = mkdtempSync(path.join(tmpdir(), "valise-last-error-"));
+    const heartbeat = path.join(dir, "watch.json");
+    claudeSession(path.join(dir, "projects"), ID, 1);
+    // Refused until a sign-in, then sent.
+    let refused = true;
+    const watcher = watchSessions({
+      sender: {
+        send: async () => (refused ? "failed" : "sent"),
+        save: () => {},
+        count: () => 0,
+      },
+      roots: {
+        claude: path.join(dir, "projects"),
+        codex: path.join(dir, "none"),
+        opencode: path.join(dir, "none.db"),
+      },
+      heartbeat,
+      sweepMs: 20,
+      log: () => {},
+    });
+    const beat = () => JSON.parse(readFileSync(heartbeat, "utf8"));
+    try {
+      await watcher.ready;
+      expect(beat().last_error).toBe("a session failed to send");
+      refused = false;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      await watcher.flush();
+      expect(beat().last_error).toBeNull();
+      expect(beat().last_sent_at).not.toBeNull();
     } finally {
       watcher.close();
     }

@@ -76,15 +76,7 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.primaryTitle == "Sign in…")
   #expect(menu.details == ["app.valise.run as “dumbook.home”"])
   #expect(!menu.attention)
-  #expect(!menu.canStop)
-}
-
-@Test func aWatcherWithoutASignInIsFlagged() {
-  let menu = MenuModel.from(
-    status: status(statusJSON(signedIn: false)), loginItem: .enabled, now: now)
-  #expect(menu.primary == .signIn)
-  #expect(menu.attention)
-  #expect(menu.canStop)
+  #expect(!menu.signedIn)
 }
 
 @Test func aRefusedSignInAsksToSignInAgain() {
@@ -104,18 +96,27 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.headline == "Sending waits for your approval")
   #expect(menu.primary == .openLoginItems)
   #expect(menu.attention)
-  #expect(menu.canStop)
 }
 
-@Test func signedInWithNoWatcherOffersToStart() {
+@Test func signedInWithNoWatcherStartsByItself() {
   let menu = MenuModel.from(
     status: status(statusJSON(running: false)), loginItem: .notRegistered, now: now)
-  #expect(menu.headline == "Not sending sessions")
-  #expect(menu.primary == .startSending)
+  #expect(menu.headline == "Starting to send sessions…")
+  #expect(menu.primary == nil)
   #expect(!menu.attention)
-  #expect(!menu.canStop)
+  #expect(menu.signedIn)
   #expect(menu.details.contains("317 sessions sent"))
 }
+
+@Test func sendingTurnedOffSaysSoAndAsksNothing() {
+  let menu = MenuModel.from(
+    status: status(statusJSON(running: false)), loginItem: .notRegistered, sendingOff: true,
+    now: now)
+  #expect(menu.headline == "Not sending sessions")
+  #expect(menu.primary == nil)
+  #expect(!menu.attention)
+}
+
 
 @Test func aRegisteredWatcherThatIsNotRunningOffersARestart() {
   let menu = MenuModel.from(
@@ -130,17 +131,7 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
   #expect(menu.headline == "Sending sessions · last sent 4 min ago")
   #expect(menu.primary == nil)
   #expect(!menu.attention)
-  #expect(menu.canStop)
   #expect(menu.details.contains("Watcher pid 22232"))
-}
-
-@Test func theCLIsOwnAgentCountsAsSendingAndIsNamed() {
-  let menu = MenuModel.from(
-    status: status(statusJSON(agentInstalled: true, lastSentAt: nil)), loginItem: .notRegistered,
-    now: now)
-  #expect(menu.headline == "Sending sessions · nothing new yet")
-  #expect(menu.canStop)
-  #expect(menu.details.contains("Started by run.valise.watch, from `valise install`"))
 }
 
 @Test func aRecordedErrorIsADetailNotAnAlarm() {
@@ -164,4 +155,13 @@ let now = ISO8601DateFormatter().date(from: "2026-12-04T09:24:00Z")!
     stderr:
       "Sending 1/3\rSending 3/3\n\u{1B}[32m✓\u{1B}[0m Sent existing sessions  3 found: 3 sent\n\n")
   #expect(run.lastLine == "✓ Sent existing sessions  3 found: 3 sent")
+}
+
+@Test func anActionThatMetARefusedSignInAsksToSignInAgain() {
+  let menu = MenuModel.from(
+    status: status(statusJSON(agentInstalled: true)), loginItem: .notRegistered,
+    refusedByAction: "Valise no longer accepts this machine's sign-in (invalid_grant)", now: now)
+  #expect(menu.headline == "Valise refused this Mac's sign-in")
+  #expect(menu.primary == .signInAgain)
+  #expect(menu.attention)
 }

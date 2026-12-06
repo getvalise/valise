@@ -157,6 +157,9 @@ export function createSender({
     // one yields, so the session goes through the resume handshake again.
     const known = state[key]?.v === DISTILL_VERSION ? state[key] : undefined;
     const mtimeMs = session.file ? safeStat(session.file)?.mtimeMs : null;
+    // Gone since it was listed or since the watch event fired: Claude Code
+    // removed it. Nothing to send, and nothing failed.
+    if (session.file && mtimeMs === undefined) return "unchanged";
     if (mtimeMs && known?.mtimeMs === mtimeMs) return "unchanged";
     let distilled;
     try {

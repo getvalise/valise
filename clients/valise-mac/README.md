@@ -4,6 +4,8 @@ The Valise Mac app: a menu-bar app that carries the Valise CLI inside it as
 its engine. ADR-0027 is the decision behind it. Apache-2.0.
 
 macOS 14 or later. Builds with the Command Line Tools; Xcode is not needed.
+`mac:build` needs a Node built with single-executable support: the
+nodejs.org binary or a version manager's has it, Homebrew's does not.
 
 ```sh
 npm run mac:build     # clients/valise-mac/dist/Valise.app, ad-hoc signed
@@ -42,31 +44,43 @@ something is wrong, at most one action to take next, then the details:
 |---|---|
 | Not signed in | Sign in… (opens the consent page) |
 | Valise refused this Mac's sign-in | Sign in again… |
-| Not sending sessions | Start sending sessions |
+| Starting to send sessions… | none; the app registers its watcher |
+| Not sending sessions | none; Send sessions is off |
 | Sending waits for your approval | Open Login Items… |
 | Watcher not running | Restart sending |
 | Sending sessions · last sent 4 min ago | none |
 | Valise's engine did not run | reinstall the app |
 
-Start sending sends every session already on disk with `valise import`,
-removes a `run.valise.watch` agent that `valise install` wrote, so two
-watchers never run, and registers `run.valise.app.watch` with
-`SMAppService`. That agent runs `Contents/Resources/valise watch --log`,
-which appends to `~/Library/Logs/valise/watch.log`; launchd cannot expand
-`~` in a plist inside the bundle. If macOS refuses the login item, the app
-runs `valise install` instead, which writes the CLI's own agent pointing at
-the same engine.
+A signed-in app sends: it registers `run.valise.app.watch` with
+`SMAppService` by itself. That agent runs `Contents/Resources/valise watch
+--log`, which appends to `~/Library/Logs/valise/watch.log`; launchd cannot
+expand `~` in a plist inside the bundle. The watcher's first pass sends every
+session on disk that has not been sent. The Send sessions toggle removes the
+agent, and the app remembers that it is off. Quitting the app leaves the
+watcher running. Sign out runs `valise logout`.
 
-Quitting the app leaves the watcher running. Stop sending removes it.
+The app leaves a `run.valise.watch` agent that `valise install` wrote alone.
+Remove it with `valise uninstall`, or two watchers send.
+
+The first launch registers the app itself with `SMAppService.mainApp`, so
+its menu comes back after a restart. The Open at Login toggle turns that
+off, and the app does not turn it on again.
 
 ## The `valise` command
 
-The Claude Code plugin's hook runner and Claude Code's `otelHeadersHelper`
-call `valise` by name. Link the `valise` command puts a symbolic link at
-`~/.local/bin/valise` to the app's engine. The app never replaces a file
-there that is not a link to an app's engine. The menu says when
-`~/.local/bin` is not on your login shell's PATH, or when the shell finds
-another `valise` first, such as one from `npm run cli:install`.
+The first launch links `~/.local/bin/valise` to the app's engine, so
+`valise` works in a terminal. If the link is deleted, the app leaves it
+deleted; Link the `valise` command, under Option-click, puts it back. A link
+to a copy of the app that has since moved is repointed by itself. The app
+never replaces a file there that is not a link to an app's engine.
+Option-click also says when `~/.local/bin` is not on your login shell's
+PATH, which on a stock Mac it is not, or when the shell finds another
+`valise` first, such as one from `npm run cli:install`.
+
+The Claude Code plugin's hook runner does not need PATH: it falls back to
+`Valise.app/Contents/Resources/valise` in `~/Applications` or
+`/Applications`. Claude Code's `otelHeadersHelper` runs `valise
+otel-headers` through the shell, so it needs `valise` on PATH.
 
 ## Tests
 

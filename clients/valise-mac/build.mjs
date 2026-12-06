@@ -52,11 +52,15 @@ function swiftTestFlags() {
   }).trim();
   if (!developer.endsWith("CommandLineTools")) return [];
   const frameworks = path.join(developer, "Library/Developer/Frameworks");
+  // Swift 6.3's Testing framework loads `lib_TestingInterop.dylib` by rpath
+  // from here; 6.2 has no such library, and an extra rpath costs nothing.
+  const interop = path.join(developer, "Library/Developer/usr/lib");
   return [
     ["-Xswiftc", `-F${frameworks}`],
     ["-Xswiftc", "-Xfrontend", "-Xswiftc", "-disable-cross-import-overlays"],
     ["-Xlinker", `-F${frameworks}`],
     ["-Xlinker", "-rpath", "-Xlinker", frameworks],
+    ["-Xlinker", "-rpath", "-Xlinker", interop],
   ].flat();
 }
 
@@ -66,6 +70,15 @@ if (process.argv.includes("--test")) {
 }
 
 async function buildEngine() {
+  // Homebrew builds Node with single-executable support off, and the SEA
+  // step then fails with a bare stack trace.
+  if (process.config.variables.single_executable_application === false) {
+    console.error(
+      `${process.execPath} was built without single-executable support (Homebrew's Node is). ` +
+        "Run this with Node from nodejs.org or a version manager, e.g. PATH=<that node's bin>:$PATH npm run mac:build.",
+    );
+    process.exit(1);
+  }
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   const { build } = await import("esbuild");
