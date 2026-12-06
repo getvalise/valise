@@ -163,3 +163,16 @@ window; Open in Browser opens the console.
   the other working.
 - The window duplicates the console's board in SwiftUI. The console stays
   the reference; the window copies its contract, not its code.
+
+## Amendments
+
+- 2026-12-06, the window is a window the app owns. An `NSWindow` with a
+  SwiftUI view, not a SwiftUI `Window` scene, so it never opens by itself at
+  launch, the window's controller switches the activation policy, and
+  opening the app again from Finder or Spotlight opens it too. The toolbar
+  is a row inside the window: project picker, search, Edit Columns… and Open
+  in Browser. Walkthrough on the owner's Mac against a local Worker with 151
+  cards across four projects: the default view drew every column with its
+  count, and the signed-out window showed its one line and Sign In…. The
+  drag, the inspector and the refused-move line are left to the owner's
+  walk on production; nothing here drives AppKit's drag and drop.

@@ -32,6 +32,12 @@ final class AppModel: ObservableObject {
   @Published private(set) var refusedSignIn: String?
 
   let engine: Engine?
+  /// The window's own grant and API (ADR-0028), and the board it draws.
+  let api = AppAPI(store: defaultCredentialStore())
+  lazy var board = BoardModel(api: api)
+  private lazy var boardWindow = BoardWindowController(model: board) { [weak self] in
+    self?.signIn()
+  }
   private let agent = SMAppService.agent(plistName: AppModel.agentPlist)
   /// The watcher is registered by itself at most once per launch, so a
   /// refusal from macOS shows instead of repeating every refresh.
@@ -41,7 +47,12 @@ final class AppModel: ObservableObject {
 
   init(engine: Engine? = Engine.bundled()) {
     self.engine = engine
+    AppDelegate.model = self
     Self.openAtLoginOnFirstLaunch()
+    // `VALISE_OPEN_WINDOW=1` opens the board at launch, for `swift run`.
+    if ProcessInfo.processInfo.environment["VALISE_OPEN_WINDOW"] == "1" {
+      Task { @MainActor in self.openWindow() }
+    }
     Task { await refresh() }
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       Task { await self?.refresh() }
@@ -163,11 +174,22 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// One consent for both programs (ADR-0028): the engine signs itself in
+  /// and carries the app as its companion, then prints the app's code, which
+  /// only this verifier exchanges.
   func signIn() {
     act("Waiting for you to allow Valise in the browser…") { [self] engine in
-      let run = try await engine.run(["login"])
+      let pkce = PKCE()
+      let run = try await engine.run([
+        "login", "--companion-name", appClientName, "--companion-scope", appScopes,
+        "--companion-challenge", pkce.challenge,
+      ])
       guard run.exitCode == 0 else { return run.lastLine }
       refusedSignIn = nil
+      if let grant = CompanionGrant.parse(run.stdout) {
+        try await api.finishSignIn(grant, verifier: pkce.verifier)
+        board.signedIn()
+      }
       // A running watcher checks its sign-in every 15 min and keeps showing
       // the old refusal until then; a restart checks at once and sends what
       // waited.
@@ -180,7 +202,9 @@ final class AppModel: ObservableObject {
   }
 
   func signOut() {
-    act("Signing out…") { engine in
+    act("Signing out…") { [self] engine in
+      await api.signOut()
+      board.signedIn()
       let run = try await engine.run(["logout"])
       return run.exitCode == 0 ? "Signed out." : run.lastLine
     }
@@ -264,6 +288,11 @@ final class AppModel: ObservableObject {
   func openLog() {
     guard let log = try? status?.get().log else { return }
     NSWorkspace.shared.open(URL(fileURLWithPath: log))
+  }
+
+  /// The menu's Open Valise: the board window.
+  func openWindow() {
+    boardWindow.show()
   }
 
   func openConsole() {

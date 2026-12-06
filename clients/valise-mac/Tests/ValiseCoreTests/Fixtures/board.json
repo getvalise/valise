@@ -1,0 +1,415 @@
+{
+  "columns": [
+    {
+      "name": "Backlog",
+      "tag": null
+    },
+    {
+      "name": "Today",
+      "tag": "column:today",
+      "today": true
+    },
+    {
+      "name": "This week",
+      "tag": "column:week"
+    },
+    {
+      "name": "Sometime",
+      "tag": "column:sometime"
+    },
+    {
+      "name": "In progress",
+      "tag": "column:in-progress"
+    },
+    {
+      "name": "Done",
+      "tag": "column:done",
+      "done": true
+    }
+  ],
+  "source": "builtin",
+  "unreadable": false,
+  "cards": [
+    {
+      "id": "todo:tdo_seed_rank_calibration",
+      "title": "Calibrate cross-concept BM25 weights",
+      "body": "Cross-concept BM25 weights are taste, not calibration. Once\nreal DuckDB-flavoured content lands, read a few rankings and decide whether\nskills need a query-time boost over to-dos.\n\n- [x] Seed a corpus with the same term in all three concepts\n- [ ] Read ten rankings and write down which one is wrong\n- [ ] Try a per-concept boost and re-read the same ten\n\n**Done when** a weight change ships with the rankings that justify it, or the\nidea is written off in an ADR.",
+      "project": "valise",
+      "tags": ["search", "duckdb"],
+      "refs": [
+        {
+          "kind": "repo",
+          "value": "getvalise/valise"
+        },
+        {
+          "kind": "file",
+          "value": "app/search/query.ts"
+        },
+        {
+          "kind": "doc",
+          "value": "docs/adr/0001-data-model.md"
+        }
+      ],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "dev-seed",
+      "sourceClient": "dev",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563311,
+      "updatedAt": 1796563311,
+      "completedAt": null,
+      "rank": 1796563311,
+      "updates": 0,
+      "files": 0,
+      "column": 0,
+      "tasks": {
+        "done": 1,
+        "total": 3
+      }
+    },
+    {
+      "id": "todo:tdo_238b56c9-1e70-479c-ab5b-a6b7e916bf62",
+      "title": "Plan the board window drag and drop",
+      "body": "",
+      "project": "valise",
+      "tags": [],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 0,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_04795a16-a69e-4b01-b5e6-b92f12b0363d",
+      "title": "Refactor transcript importer for Codex",
+      "body": "",
+      "project": "valise",
+      "tags": ["column:today"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 1,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_06fff013-253d-4ef9-b85b-c9f9a8567609",
+      "title": "Plan the board window drag and drop",
+      "body": "",
+      "project": "valise",
+      "tags": ["column:today"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 1,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_0b49a147-e90f-4527-a898-241d5d6cb8be",
+      "title": "Benchmark the dbt-duckdb cookbook recipe",
+      "body": "",
+      "project": "homelab",
+      "tags": ["column:week"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 2,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_19f19398-08de-48c9-9ffb-cf9cacf45faf",
+      "title": "Document Prefect flow retries",
+      "body": "",
+      "project": "motherduck-docs",
+      "tags": ["column:week"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 2,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_472ed110-a684-483f-a28f-b9a8553ebdd5",
+      "title": "Fix DuckDB 1.5 release notes",
+      "body": "",
+      "project": "cookbook",
+      "tags": ["column:sometime"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 3,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_4d5cac31-c6a2-48c3-a9e0-37888e411896",
+      "title": "Benchmark Dive dark theme",
+      "body": "",
+      "project": "cookbook",
+      "tags": ["column:sometime"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 3,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_02a2f400-7290-44c8-869a-de9da9990ca7",
+      "title": "Document a long title that runs past two lines so the card has to truncate it cleanly at the end",
+      "body": "",
+      "project": "motherduck-docs",
+      "tags": ["column:in-progress"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 4,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_2a6b6cbe-14e0-482a-a6cd-6cd2acd176d3",
+      "title": "Write Dive dark theme",
+      "body": "",
+      "project": "homelab",
+      "tags": ["column:in-progress"],
+      "refs": [],
+      "state": "pending",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 0,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563335,
+      "completedAt": null,
+      "rank": 1796563335,
+      "updates": 0,
+      "files": 0,
+      "column": 4,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_06b7f737-6697-488d-be39-7d137fbb92a3",
+      "title": "Fix MotherDuck share docs",
+      "body": "",
+      "project": "valise",
+      "tags": ["column:week"],
+      "refs": [],
+      "state": "done",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 1,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563336,
+      "completedAt": 1796563336,
+      "rank": 1796563335,
+      "updates": 1,
+      "files": 0,
+      "column": 5,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    },
+    {
+      "id": "todo:tdo_41e5dd95-b696-48ce-9bd2-b9a59f18093d",
+      "title": "Document OAuth consent copy",
+      "body": "",
+      "project": "valise",
+      "tags": [],
+      "refs": [],
+      "state": "done",
+      "leaseHolder": null,
+      "holderSession": null,
+      "leaseExpiresAt": null,
+      "fencingToken": 1,
+      "blockedOn": null,
+      "sourceAgent": "bpClam-iFepbum-G",
+      "sourceClient": "oauth",
+      "sourceSession": null,
+      "sourceSessionName": null,
+      "createdAt": 1796563335,
+      "updatedAt": 1796563336,
+      "completedAt": 1796563336,
+      "rank": 1796563335,
+      "updates": 1,
+      "files": 0,
+      "column": 5,
+      "tasks": {
+        "done": 0,
+        "total": 0
+      }
+    }
+  ],
+  "left": 0,
+  "olderDone": 0,
+  "projects": [
+    {
+      "project": "cookbook",
+      "count": 31
+    },
+    {
+      "project": "homelab",
+      "count": 35
+    },
+    {
+      "project": "motherduck-docs",
+      "count": 34
+    },
+    {
+      "project": "valise",
+      "count": 33
+    }
+  ]
+}
