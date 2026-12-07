@@ -11,7 +11,7 @@ import { readConfig, writeConfig } from "./config.mjs";
  * hooks:exec` and the consent page grants exactly that (ADR-0022), so the
  * refresh token on this machine can send and read transcripts, send
  * OpenTelemetry (ADR-0024), fetch the owner's approved hooks (ADR-0023), and
- * nothing else.
+ * nothing else. `valise login --write` also names `WRITE_SCOPES`.
  */
 
 /**
@@ -27,6 +27,13 @@ export class SignInNeeded extends Error {
 
 export const CLI_SCOPES =
   "search:read transcripts:write transcripts:read telemetry:write hooks:exec";
+/**
+ * What `valise login --write` adds, for `valise todo|memory|bookmark|upload`
+ * on a machine with a browser (ADR-0022, amendment of 2026-12-07). The plain
+ * sign-in still asks for none of it.
+ */
+export const WRITE_SCOPES =
+  "todos:read todos:write memories:read memories:write sources:read sources:write assets:read assets:write";
 const CLIENT_NAME = "Valise CLI";
 
 /**
@@ -38,7 +45,13 @@ const CLIENT_NAME = "Valise CLI";
  * its own grant and returns the companion's code, which only the companion's
  * verifier can exchange, so each program refreshes only its own grant.
  */
-export async function login({ origin, openBrowser = open, companion } = {}) {
+export async function login({
+  origin,
+  openBrowser = open,
+  companion,
+  write = false,
+} = {}) {
+  const scopes = write ? `${CLI_SCOPES} ${WRITE_SCOPES}` : CLI_SCOPES;
   const config = readConfig();
   if (origin) config.origin = origin;
   const base = config.origin.replace(/\/+$/, "");
@@ -56,7 +69,7 @@ export async function login({ origin, openBrowser = open, companion } = {}) {
       response_type: "code",
       client_id: client.client_id,
       redirect_uri: redirectUri,
-      scope: CLI_SCOPES,
+      scope: scopes,
       resource: `${base}/mcp`,
       code_challenge: base64url(createHash("sha256").update(verifier).digest()),
       code_challenge_method: "S256",
@@ -94,7 +107,7 @@ export async function login({ origin, openBrowser = open, companion } = {}) {
       access_token: token.access_token,
       refresh_token: token.refresh_token,
       expires_at: Date.now() + (token.expires_in ?? 3600) * 1000,
-      scope: token.scope ?? CLI_SCOPES,
+      scope: token.scope ?? scopes,
     };
     const file = writeConfig(config);
     return {

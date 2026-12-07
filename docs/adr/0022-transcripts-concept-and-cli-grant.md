@@ -368,6 +368,26 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   `transcripts_unmoved` index; the owner runs it once every log has its
   first copy in the backups bucket. Recovery lists the table as `RETIRED`, so
   a snapshot taken before 0084 still verifies and restores everything else.
+- 2026-12-07, the CLI writes to-dos, memories, bookmarks and files. The
+  owner asked for an upload path from a machine with no browser, a Claude
+  Code cloud session above all, where `valise login` cannot finish because
+  its loopback redirect needs a browser on the same machine. `valise todo
+  add`, `memory add`, `bookmark add`, `upload FILE...` and `call TOOL JSON`
+  (`clients/valise-cli/writes.mjs`) send one `/mcp` `tools/call` each to
+  `create_todo`, `save_memory`, `save_source` and `upload_asset`, then PUT
+  each file to the URL `upload_asset` returns. No new route and no new
+  tool: the server's checks, projection writes and call log apply as for
+  any agent (ADR-0001, ADR-0003, ADR-0006). The credential is
+  `VALISE_TOKEN`, with `VALISE_ORIGIN`, when set: the console-minted
+  bearer ADR-0023 already gives a cloud VM, with the write scopes ticked.
+  Otherwise it is the CLI's own grant, and decision 3 holds: `valise
+  login` still asks for the transcript scopes alone. `valise login
+  --write` adds `todos:read todos:write memories:read memories:write
+  sources:read sources:write assets:read assets:write`, named, so consent
+  grants exactly those (`consentGrant`). A paste-the-code sign-in, or the
+  device authorization grant, was not built: a cloud VM is discarded, so a
+  sign-in made in one session is lost with it, and a token in the
+  environment is not.
 
 ## Console interaction contract
 

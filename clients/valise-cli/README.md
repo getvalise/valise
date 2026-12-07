@@ -2,7 +2,9 @@
 
 The Valise command line. It sends the conversations this machine holds from
 Claude Code, Codex and OpenCode to Valise: every existing session once, then
-each new one as its client writes it. ADR-0022 is the decision behind it.
+each new one as its client writes it. It also files to-dos, memories,
+bookmarks and files from a shell, including on a machine with no browser.
+ADR-0022 is the decision behind it.
 
 Dependency-free Node 22 or later. Apache-2.0.
 
@@ -155,3 +157,41 @@ the owner's decision is to leave them off, because a transcript and the
 signals share Claude Code's `session.id` (ADR-0024). Traces need
 `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` and `OTEL_TRACES_EXPORTER=otlp`, so
 MCP calls carry the trace into Valise.
+
+## Writing from a shell, or a machine without a browser
+
+```sh
+valise todo add "Import the notes" --project notes --tag cloud --body-file plan.md
+valise memory add --body-file decision.md --tag d1 --type decision   # title: the first # heading
+valise bookmark add https://example.com/post --notes "Why it matters." --project reading
+valise upload notes/*.md --project notes --tag notes                  # one Library asset per file
+valise call list_ready '{"project":"notes"}'                          # any tool, JSON arguments
+```
+
+Each command sends one `/mcp` `tools/call`, so Valise applies the same checks
+as for an agent. `save_memory` refuses status snapshots and restatements; the
+refusal is printed as the server wrote it. Each result goes to stdout as one
+JSON line per item, and a human line to stderr. `upload` PUTs each file to the
+URL `upload_asset` returns and never prints that URL, which is a credential
+for one file. A file that fails is reported and the rest still go; the exit
+code is then 1. `--body-file -` and `--notes-file -` read stdin; `--tag`
+repeats.
+
+The credential:
+
+- `VALISE_TOKEN` set: that bearer, sent to `VALISE_ORIGIN` or the configured
+  origin. Mint it on the console's Connections page and tick the scopes the
+  commands need: `todos:write` (with `todos:read` for `call list_ready`),
+  `memories:write`, `sources:write`, `assets:write`. This is the sign-in for a
+  cloud VM or CI, where `valise login` cannot open a browser;
+  `docs/operations/cloud-vm.md`.
+- Otherwise the CLI's own sign-in, after `valise login --write`. A plain
+  `valise login` holds only the transcript scopes, and these commands answer
+  403 with the scope they lack.
+
+On a machine without the CLI, install it from a clone (Node 22 or later):
+
+```sh
+git clone --depth 1 https://github.com/getvalise/valise /tmp/valise
+npm install -g --install-links /tmp/valise/clients/valise-cli
+```
