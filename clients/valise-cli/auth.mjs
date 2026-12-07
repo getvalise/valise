@@ -20,7 +20,9 @@ import { readConfig, writeConfig } from "./config.mjs";
  */
 export class SignInNeeded extends Error {
   constructor(reason) {
-    super(`${reason}; run \`valise login\`.`);
+    super(
+      `${reason}; run \`valise login\`, or \`valise login --token -\` where no browser can open.`,
+    );
     this.reason = reason;
   }
 }
@@ -129,6 +131,52 @@ export async function login({
   }
 }
 
+/**
+ * Sign this machine in with a bearer minted on the console's Connections
+ * page, with no browser here: the person mints it on any device, and it
+ * reaches this machine on stdin (ADR-0022, amendment of 2026-12-07). It is
+ * checked once against `/mcp` and kept in cli.json like the OAuth grant. It
+ * has no refresh token and no expiry; revoking it on Connections ends it. Its
+ * scopes are what was ticked there, and the server enforces them per call:
+ * nothing reports them to the CLI, so `scope` stays null.
+ */
+export async function loginWithToken({ origin, token, fetcher = fetch } = {}) {
+  const value = String(token ?? "").trim();
+  if (!/^vls_[A-Za-z0-9_-]{43}$/.test(value))
+    throw new Error(
+      "That is not a Valise token. Mint one on the console's Connections page; it starts with vls_.",
+    );
+  const config = readConfig();
+  if (origin) config.origin = origin;
+  const base = config.origin.replace(/\/+$/, "");
+  const response = await fetcher(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${value}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-11-25",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }).catch((error) => {
+    throw new Error(
+      `Cannot reach ${base} (${error.cause?.code ?? error.message}). Check the connection and try again.`,
+    );
+  });
+  if (response.status === 401)
+    throw new Error(
+      `${base} refused this token (401): it is revoked, mistyped, or from another Valise.`,
+    );
+  // 403 is a valid token without the scope tools/list wants; it is kept.
+  if (!response.ok && response.status !== 403)
+    throw new Error(
+      `${base}/mcp answered ${response.status}; the token was not saved. Try again.`,
+    );
+  config.auth = { kind: "token", access_token: value, scope: null };
+  const file = writeConfig(config);
+  return { file, device: config.device, origin: base };
+}
+
 export function logout() {
   const config = readConfig();
   config.auth = null;
@@ -138,6 +186,7 @@ export function logout() {
 /** A live access token, refreshed when within a minute of expiry. */
 export async function accessToken(config = readConfig()) {
   const auth = config.auth;
+  if (auth?.kind === "token" && auth.access_token) return auth.access_token;
   if (!auth?.refresh_token) throw new SignInNeeded("Not signed in");
   if (auth.access_token && auth.expires_at - Date.now() > 60_000) {
     return auth.access_token;

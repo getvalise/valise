@@ -388,6 +388,22 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   device authorization grant, was not built: a cloud VM is discarded, so a
   sign-in made in one session is lost with it, and a token in the
   environment is not.
+- 2026-12-07, a minted token as the CLI's sign-in. The owner asked that no
+  machine need a browser for the CLI, and approved `valise login --token -`
+  the same day. It reads a console-minted bearer from stdin, checks it with
+  one `tools/list` on `/mcp`, where only a 401 refuses it, and stores
+  `auth: {kind: "token", access_token, scope: null}` in cli.json.
+  `accessToken` returns it without a refresh, so the watcher, `import`,
+  `otel-headers`, `hooks token` and the write commands use it unchanged. The
+  server does not report a bearer's scopes, so `scope` is null, `hooks
+  token` skips its `hooks:exec` check for this kind, and the server's 403
+  names what is missing. `status --json` gains `sign_in`: `oauth`, `token`
+  or null. On a laptop this is preferred to `VALISE_TOKEN` in the
+  environment: the plugin's transcript-upload hook treats that variable as
+  the sign of a cloud VM (ADR-0023) and would send sessions `valise watch`
+  already sends. Decision 3 still holds for `valise login` itself: the
+  token holds what the person ticked on Connections, which is the same
+  consent at a different page.
 
 ## Console interaction contract
 
