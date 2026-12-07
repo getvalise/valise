@@ -28,7 +28,8 @@ final class BoardWindowController: NSObject, NSWindowDelegate {
       window.contentView = NSHostingView(rootView: view)
       window.isReleasedWhenClosed = false
       window.setFrameAutosaveName("ValiseBoard")
-      window.minSize = NSSize(width: 640, height: 420)
+      // Room for one board column beside the inspector.
+      window.minSize = NSSize(width: InspectorView.width + 340, height: 420)
       window.delegate = self
       if !window.setFrameUsingName("ValiseBoard") { window.center() }
       self.window = window
@@ -130,7 +131,7 @@ struct BoardView: View {
           if model.selected != nil {
             Divider()
             InspectorView(model: model)
-              .frame(width: 340)
+              .frame(width: InspectorView.width)
           }
         }
       }
@@ -316,91 +317,5 @@ struct CardView: View {
       .foregroundStyle(.secondary)
       .lineLimit(1)
     }
-  }
-}
-
-struct InspectorView: View {
-  @ObservedObject var model: BoardModel
-
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack {
-          Spacer()
-          Button {
-            model.selected = nil
-          } label: {
-            Image(systemName: "xmark")
-          }
-          .buttonStyle(.borderless)
-          .keyboardShortcut(.cancelAction)
-        }
-        if let todo = model.detail {
-          Text(todo.title).font(.title3).bold().textSelection(.enabled)
-          HStack {
-            Text(todo.state.capitalized)
-            if let project = todo.project { Text("· \(project)") }
-            if let holder = todo.leaseHolder { Text("· \(holder)") }
-          }
-          .font(.callout).foregroundStyle(.secondary)
-          if !todo.body.isEmpty {
-            Text(markdown(todo.body)).textSelection(.enabled)
-          }
-          if !todo.tags.isEmpty {
-            Text(todo.tags.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
-          }
-          relations(todo.relations)
-          if !todo.updates.isEmpty {
-            Text("Updates").font(.headline)
-            ForEach(todo.updates) { update in
-              VStack(alignment: .leading, spacing: 2) {
-                Text("\(update.kind) · \(update.author) · \(date(update.createdAt))")
-                  .font(.caption).foregroundStyle(.secondary)
-                if !update.body.isEmpty {
-                  Text(markdown(update.body)).textSelection(.enabled)
-                }
-              }
-            }
-          }
-          Button("Open in Browser") {
-            let id = todo.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? todo.id
-            model.openInBrowser("/todos?open=\(id)")
-          }
-        } else {
-          Color.clear.frame(height: 40)
-        }
-      }
-      .padding(14)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  @ViewBuilder private func relations(_ relations: TodoRelations) -> some View {
-    let rows: [(String, [RelatedTodo])] = [
-      ("Parent", relations.parent.map { [$0] } ?? []),
-      ("Sub-tasks", relations.children),
-      ("Depends on", relations.dependsOn),
-      ("Blocks", relations.blocks),
-    ].filter { !$0.1.isEmpty }
-    ForEach(rows, id: \.0) { name, todos in
-      VStack(alignment: .leading, spacing: 2) {
-        Text(name).font(.caption).foregroundStyle(.secondary)
-        ForEach(todos) { todo in
-          Button(todo.title) { model.selected = todo.id }.buttonStyle(.link)
-        }
-      }
-    }
-  }
-
-  private func markdown(_ text: String) -> AttributedString {
-    (try? AttributedString(
-      markdown: text,
-      options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-      ?? AttributedString(text)
-  }
-
-  private func date(_ seconds: Int) -> String {
-    Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(
-      date: .abbreviated, time: .shortened)
   }
 }

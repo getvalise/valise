@@ -1,9 +1,11 @@
 import { mcpPrincipal } from "~/auth/principal";
 import type { McpScope } from "~/auth/scopes";
+import { byline, clientName } from "~/concepts/agent-names";
 import { columnIndexOf } from "~/concepts/board";
 import { filtersFromRequest } from "~/concepts/list-filters";
 import { parseQuickAdd, withColumnTag } from "~/concepts/quick-add";
 import { taskProgress } from "~/concepts/task-list";
+import { mentionedTodoIds } from "~/concepts/todo-mentions";
 import { emptyTodoRelations } from "~/concepts/todo-relations";
 import { moveOnBoard, readBoard } from "~/console/board.server";
 import { type ObservedCall, observeCall } from "~/mcp/observe";
@@ -61,6 +63,9 @@ export async function handleApp(
   request: Request,
   env: AppEnv,
   ctx: ExecutionContext,
+  /** Registered names of OAuth clients by id; `workers/oauth.ts` reads them. */
+  clientNames: (ids: string[]) => Promise<Map<string, string>> = async () =>
+    new Map(),
 ): Promise<Response> {
   const startedAt = Date.now();
   const url = new URL(request.url);
@@ -207,13 +212,45 @@ export async function handleApp(
         store.todos.updates([matched.id]),
         store.todos.relations([matched.id]),
       ]);
+      const thread = updates.get(matched.id) ?? [];
+      // Titles for the `todo:tdo_…` the body, pointers and thread name, so
+      // the window draws each as the to-do it names; an id absent here stays
+      // plain text.
+      const [mentions, names] = await Promise.all([
+        store.todos.mentions(
+          mentionedTodoIds([
+            todo.body,
+            ...todo.refs.map((ref) => ref.value),
+            ...thread.map((update) => update.body),
+          ]),
+        ),
+        // A dynamically registered client's agent is an opaque id; its
+        // registered name reads better. A registration URL names itself.
+        clientNames([
+          ...new Set(
+            [todo.sourceAgent, todo.leaseHolder, ...thread.map((u) => u.author)]
+              .filter((agent): agent is string => Boolean(agent))
+              .filter((agent) => !/^https?:\/\//.test(agent)),
+          ),
+        ]),
+      ]);
+      const named = (agent: string | null) =>
+        agent === null ? null : (names.get(agent) ?? agent);
       return respond(
         answer(200, {
           ...todo,
           tasks: taskProgress(todo.body),
           files: files.get(matched.id) ?? [],
-          updates: updates.get(matched.id) ?? [],
+          // Authors as the console names them: `Claude Code`, not its
+          // registration URL.
+          updates: thread.map((update) => ({
+            ...update,
+            byline: byline(named(update.author), update.sessionName),
+          })),
           relations: relations.get(matched.id) ?? emptyTodoRelations(),
+          mentions,
+          openedBy: byline(named(todo.sourceAgent), todo.sourceSessionName),
+          holder: todo.leaseHolder ? clientName(named(todo.leaseHolder)) : null,
         }),
       );
     }

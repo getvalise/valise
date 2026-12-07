@@ -94,7 +94,9 @@ export function oauthOptions(
         if (pathname.startsWith(`${OTLP_PREFIX}/`))
           return handleOtlp(request, env, ctx);
         if (pathname.startsWith(`${APP_PREFIX}/`))
-          return handleApp(request, env, ctx);
+          return handleApp(request, env, ctx, (ids) =>
+            registeredClientNames(env, ids),
+          );
         return mcpHandler.fetch(request, env, ctx);
       },
     },
@@ -150,6 +152,25 @@ export function createOAuthProvider(
 const managementFallback: ExportedHandler<OAuthEnv> = {
   fetch: async () => new Response("Not found", { status: 404 }),
 };
+
+/**
+ * The names dynamically registered clients gave themselves, such as "Valise
+ * for Mac", keyed by client id. An id with no registration is absent.
+ */
+async function registeredClientNames(
+  env: OAuthEnv,
+  ids: string[],
+): Promise<Map<string, string>> {
+  const api = oauthManagementApi(env);
+  const names = new Map<string, string>();
+  await Promise.all(
+    ids.map(async (id) => {
+      const client = await api.lookupClient(id).catch(() => null);
+      if (client?.clientName) names.set(id, client.clientName);
+    }),
+  );
+  return names;
+}
 
 export function oauthManagementApi(env: OAuthEnv) {
   return getOAuthApi(oauthOptions(env, managementFallback), env);

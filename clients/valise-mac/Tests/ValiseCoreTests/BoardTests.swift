@@ -33,8 +33,18 @@ func fixture(_ name: String) throws -> Data {
 @Test func decodesTheInspectorRoute() throws {
   let todo = try JSONDecoder().decode(TodoDetail.self, from: fixture("todo"))
   #expect(todo.id.hasPrefix("todo:"))
-  #expect(todo.tasks == TaskProgress(done: 0, total: 0))
-  #expect(todo.relations.children.isEmpty)
+  #expect(todo.tasks == TaskProgress(done: 1, total: 3))
+  #expect(todo.openedBy == "Valise for Mac")
+  #expect(todo.updates.allSatisfy { $0.byline == "Valise for Mac" })
+  let refs = todo.refs ?? []
+  #expect(refs.map(\.kind) == ["repo", "file", "doc", "issue", "url", "worktree", "todo"])
+  #expect(refs[0].url?.absoluteString == "https://github.com/getvalise/valise")
+  #expect(refs[1].url == nil)
+  #expect(refs[3].url?.absoluteString == "https://github.com/getvalise/valise/pull/83")
+  #expect(todo.mentions?[refs[6].value]?.state == "pending")
+  #expect(todo.files?.map(\.name) == ["inspector.png"])
+  #expect(todo.files?.first?.size == 482_113)
+  #expect(Set(todo.updates.map(\.did)) == ["claimed it", "posted progress", "commented"])
 }
 
 func sample() -> Board {

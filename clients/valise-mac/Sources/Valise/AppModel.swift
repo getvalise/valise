@@ -50,8 +50,13 @@ final class AppModel: ObservableObject {
     AppDelegate.model = self
     Self.openAtLoginOnFirstLaunch()
     // `VALISE_OPEN_WINDOW=1` opens the board at launch, for `swift run`.
-    if ProcessInfo.processInfo.environment["VALISE_OPEN_WINDOW"] == "1" {
-      Task { @MainActor in self.openWindow() }
+    // `VALISE_OPEN_TODO=todo:tdo_…` also opens that to-do in the inspector.
+    let environment = ProcessInfo.processInfo.environment
+    if environment["VALISE_OPEN_WINDOW"] == "1" {
+      Task { @MainActor in
+        self.openWindow()
+        if let id = environment["VALISE_OPEN_TODO"] { self.board.selected = id }
+      }
     }
     Task { await refresh() }
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
