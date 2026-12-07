@@ -3,10 +3,7 @@
   "title": "Short to-do with every pointer kind",
   "body": "Blocked by todo:tdo_0367af77-1004-444f-9b1d-9f7ea475e752.\n\n- [ ] first step\n- [x] second step",
   "project": "valise",
-  "tags": [
-    "area:mac",
-    "needs:owner"
-  ],
+  "tags": ["area:mac", "needs:owner"],
   "refs": [
     {
       "kind": "repo",
