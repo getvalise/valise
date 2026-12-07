@@ -60,7 +60,7 @@ import {
 import { listBoardTodos } from "~/concepts/todos";
 import { resolveBearerToken } from "~/concepts/tokens";
 import { accountAdmitted } from "~/concepts/users";
-import { readVocabulary } from "~/concepts/vocabulary";
+import { readTodoVocabulary, readVocabulary } from "~/concepts/vocabulary";
 import type { Concept } from "~/db/schema";
 import type { TodoCoordinator } from "~/do/todo-coordinator";
 import { requireUser, type SessionEnv } from "~/lib/auth.server";
@@ -182,6 +182,8 @@ function boardStore(db: D1Database, userId: string) {
       listBoardTodos(db, userId, filters, doneSince, limit),
     place: (id: string, placement: Placement) =>
       placeOnBoard(db, userId, id, placement),
+    /** To-dos' own tags and projects, for the Mac app's fields. */
+    vocabulary: () => readTodoVocabulary(db, userId),
   });
 }
 

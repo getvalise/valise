@@ -1,13 +1,20 @@
+import { z } from "zod";
 import { mcpPrincipal } from "~/auth/principal";
 import type { McpScope } from "~/auth/scopes";
 import { byline, clientName } from "~/concepts/agent-names";
 import { columnIndexOf } from "~/concepts/board";
 import { filtersFromRequest } from "~/concepts/list-filters";
 import { parseQuickAdd, withColumnTag } from "~/concepts/quick-add";
-import { taskProgress } from "~/concepts/task-list";
+import { listTaskItems, taskProgress } from "~/concepts/task-list";
 import { mentionedTodoIds } from "~/concepts/todo-mentions";
 import { emptyTodoRelations } from "~/concepts/todo-relations";
 import { moveOnBoard, readBoard } from "~/console/board.server";
+import {
+  parseTaskToggle,
+  parseTodoComment,
+  parseTodoFieldEdit,
+  parseTodoState,
+} from "~/console/forms.server";
 import { type ObservedCall, observeCall } from "~/mcp/observe";
 import { appTenantStore } from "~/store/tenant.server";
 
@@ -22,7 +29,14 @@ import { appTenantStore } from "~/store/tenant.server";
  *   POST /mcp/app/board/move               {id, column, position?, before?, after?, order?}
  *   POST /mcp/app/todos                    {title, project?, column?}
  *   GET  /mcp/app/todos/{id}               one to-do for the inspector
- *   POST /mcp/app/todos/{id}/state         {state: "done" | "pending"}
+ *   POST /mcp/app/todos/{id}/state         {state: pending|blocked|done|canceled, note?}
+ *   POST /mcp/app/todos/{id}/edit          {field: title|body|project|refs, value?, refs?}
+ *   POST /mcp/app/todos/{id}/tags          {add?: [tag], remove?: [tag]}
+ *   POST /mcp/app/todos/{id}/comment       {body}
+ *   POST /mcp/app/todos/{id}/task          {line, was}
+ *   GET  /mcp/app/vocabulary               the to-dos' tags and projects
+ *
+ * Every write on one to-do answers with that to-do as `GET` reads it.
  *
  * Errors are `{error, message}` with the status: 401 for a bearer the
  * provider refuses, 403 `insufficient_scope`, 404 for a to-do the caller
@@ -36,12 +50,22 @@ const MAX_BODY_BYTES = 64 * 1024;
 
 type AppEnv = Parameters<typeof appTenantStore>[0];
 
+/** The writes on one to-do, each `POST /mcp/app/todos/{id}/<action>`. */
+const TODO_ACTIONS = ["state", "edit", "tags", "comment", "task"] as const;
+type TodoAction = (typeof TODO_ACTIONS)[number];
+
 type Route =
   | { name: "board"; verb: "GET"; scope: McpScope }
   | { name: "board/move"; verb: "POST"; scope: McpScope }
+  | { name: "vocabulary"; verb: "GET"; scope: McpScope }
   | { name: "todos"; verb: "POST"; scope: McpScope }
   | { name: "todos/get"; verb: "GET"; scope: McpScope; id: string }
-  | { name: "todos/state"; verb: "POST"; scope: McpScope; id: string };
+  | {
+      name: `todos/${TodoAction}`;
+      verb: "POST";
+      scope: McpScope;
+      id: string;
+    };
 
 function route(pathname: string): Route | null {
   const rest = pathname.slice(APP_PREFIX.length);
@@ -49,14 +73,19 @@ function route(pathname: string): Route | null {
     return { name: "board", verb: "GET", scope: "todos:read" };
   if (rest === "/board/move")
     return { name: "board/move", verb: "POST", scope: "todos:write" };
+  if (rest === "/vocabulary")
+    return { name: "vocabulary", verb: "GET", scope: "todos:read" };
   if (rest === "/todos")
     return { name: "todos", verb: "POST", scope: "todos:write" };
-  const one = /^\/todos\/([^/]+)(\/state)?$/.exec(rest);
+  const one = /^\/todos\/([^/]+)(?:\/([a-z]+))?$/.exec(rest);
   if (!one) return null;
   const id = decodeURIComponent(one[1]).replace(/^todo:/, "");
-  return one[2]
-    ? { name: "todos/state", verb: "POST", scope: "todos:write", id }
-    : { name: "todos/get", verb: "GET", scope: "todos:read", id };
+  if (one[2] === undefined)
+    return { name: "todos/get", verb: "GET", scope: "todos:read", id };
+  const action = TODO_ACTIONS.find((name) => name === one[2]);
+  return action
+    ? { name: `todos/${action}`, verb: "POST", scope: "todos:write", id }
+    : null;
 }
 
 export async function handleApp(
@@ -204,80 +233,220 @@ export async function handleApp(
     }
     case "todos/get": {
       call.args = { id: `todo:${matched.id}` };
-      const todo = await store.todos.get(matched.id);
-      if (todo === null)
-        return respond(fail(404, "not_found", "That to-do no longer exists."));
-      const [files, updates, relations] = await Promise.all([
-        store.todos.attachments([matched.id]),
-        store.todos.updates([matched.id]),
-        store.todos.relations([matched.id]),
-      ]);
-      const thread = updates.get(matched.id) ?? [];
-      // Titles for the `todo:tdo_…` the body, pointers and thread name, so
-      // the window draws each as the to-do it names; an id absent here stays
-      // plain text.
-      const [mentions, names] = await Promise.all([
-        store.todos.mentions(
-          mentionedTodoIds([
-            todo.body,
-            ...todo.refs.map((ref) => ref.value),
-            ...thread.map((update) => update.body),
-          ]),
-        ),
-        // A dynamically registered client's agent is an opaque id; its
-        // registered name reads better. A registration URL names itself.
-        clientNames([
-          ...new Set(
-            [todo.sourceAgent, todo.leaseHolder, ...thread.map((u) => u.author)]
-              .filter((agent): agent is string => Boolean(agent))
-              .filter((agent) => !/^https?:\/\//.test(agent)),
-          ),
-        ]),
-      ]);
-      const named = (agent: string | null) =>
-        agent === null ? null : (names.get(agent) ?? agent);
+      const todo = await readDetail(store, matched.id, clientNames);
       return respond(
-        answer(200, {
-          ...todo,
-          tasks: taskProgress(todo.body),
-          files: files.get(matched.id) ?? [],
-          // Authors as the console names them: `Claude Code`, not its
-          // registration URL.
-          updates: thread.map((update) => ({
-            ...update,
-            byline: byline(named(update.author), update.sessionName),
-          })),
-          relations: relations.get(matched.id) ?? emptyTodoRelations(),
-          mentions,
-          openedBy: byline(named(todo.sourceAgent), todo.sourceSessionName),
-          holder: todo.leaseHolder ? clientName(named(todo.leaseHolder)) : null,
-        }),
+        todo === null
+          ? fail(404, "not_found", "That to-do no longer exists.")
+          : answer(200, todo),
       );
+    }
+    case "vocabulary": {
+      return respond(answer(200, await store.board.vocabulary()));
     }
     case "todos/state": {
-      const state = body.state;
-      call.args = { id: `todo:${matched.id}`, state };
-      if (state !== "done" && state !== "pending")
-        return respond(
-          fail(400, "invalid_request", 'State is "done" or "pending".'),
-        );
-      const todo = await store.todos.get(matched.id);
-      if (todo === null)
-        return respond(fail(404, "not_found", "That to-do no longer exists."));
+      call.args = { id: `todo:${matched.id}`, state: body.state };
+      const change = await parsed(() =>
+        parseTodoState(
+          form({
+            id: `todo:${matched.id}`,
+            state: text(body.state),
+            note: text(body.note),
+          }),
+        ),
+      );
+      if ("error" in change) return respond(change.error);
+      if ((await store.todos.get(matched.id)) === null)
+        return respond(notFound());
       const moved = await store.todos.overrideState(
-        `todo:${matched.id}`,
-        state,
-        state === "done"
-          ? "completed from the Mac app"
-          : "reopened from the Mac app",
+        change.value.id,
+        change.value.state,
+        change.value.note || STATE_NOTES[change.value.state],
       );
-      return respond(
-        moved.ok
-          ? answer(200, { id: `todo:${matched.id}`, state })
-          : fail(409, "refused", moved.reason),
+      if (!moved.ok) return respond(fail(409, "refused", moved.reason));
+      return respond(await detailAnswer(store, matched.id, clientNames));
+    }
+    case "todos/edit": {
+      call.args = { id: `todo:${matched.id}`, field: body.field };
+      const values = form({
+        id: `todo:${matched.id}`,
+        field: text(body.field),
+        value: text(body.value),
+      });
+      if (Array.isArray(body.refs))
+        for (const ref of body.refs) {
+          const pair = (ref ?? {}) as Record<string, unknown>;
+          values.append("ref-kind", text(pair.kind));
+          values.append("ref-value", text(pair.value));
+        }
+      const edit = await parsed(() => parseTodoFieldEdit(values));
+      if ("error" in edit) return respond(edit.error);
+      const changed = await store.todos.patch(
+        matched.id,
+        edit.value.patch,
+        edit.value.addTags,
       );
+      if (changed === null) return respond(notFound());
+      return respond(await detailAnswer(store, matched.id, clientNames));
+    }
+    case "todos/tags": {
+      // Adds and removals, never the whole set: the delta is computed from
+      // the row in the write, so an agent's concurrent tag edit survives.
+      const edit = TAG_EDIT.safeParse({ add: body.add, remove: body.remove });
+      call.args = { id: `todo:${matched.id}` };
+      if (!edit.success)
+        return respond(
+          fail(400, "invalid_request", "Send add and remove as tag lists."),
+        );
+      const changed = await store.todos.editTags(matched.id, {
+        add_tags: edit.data.add,
+        remove_tags: edit.data.remove,
+      });
+      if ("error" in changed)
+        return respond(fail(400, "invalid_request", changed.error));
+      return respond(await detailAnswer(store, matched.id, clientNames));
+    }
+    case "todos/comment": {
+      call.args = { id: `todo:${matched.id}` };
+      const comment = await parsed(() =>
+        parseTodoComment(
+          form({ id: `todo:${matched.id}`, body: text(body.body) }),
+        ),
+      );
+      if ("error" in comment) return respond(comment.error);
+      const posted = await store.todos.comment(matched.id, comment.value.body);
+      if (posted === null) return respond(notFound());
+      return respond(await detailAnswer(store, matched.id, clientNames));
+    }
+    case "todos/task": {
+      call.args = { id: `todo:${matched.id}`, line: body.line };
+      const toggle = await parsed(() =>
+        parseTaskToggle(
+          form({
+            id: `todo:${matched.id}`,
+            task: `${Number(body.line)}:${body.was === true ? 1 : 0}`,
+          }),
+        ),
+      );
+      if ("error" in toggle) return respond(toggle.error);
+      const changed = await store.todos.toggleTask(
+        matched.id,
+        toggle.value.line,
+        toggle.value.was,
+      );
+      if (changed === null)
+        return respond(
+          fail(409, "refused", "That checkbox has moved. Reload the to-do."),
+        );
+      return respond(await detailAnswer(store, matched.id, clientNames));
     }
   }
+}
+
+const STATE_NOTES = {
+  pending: "reopened from the Mac app",
+  blocked: "blocked from the Mac app",
+  done: "completed from the Mac app",
+  canceled: "canceled from the Mac app",
+} as const;
+
+const TAG_EDIT = z.object({
+  add: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
+  remove: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
+});
+
+function form(fields: Record<string, string>): FormData {
+  const values = new FormData();
+  for (const [name, value] of Object.entries(fields)) values.set(name, value);
+  return values;
+}
+
+/** A console parser's result, or its 400 as this API's JSON error. */
+async function parsed<T>(
+  parse: () => T,
+): Promise<{ value: T } | { error: Response }> {
+  try {
+    return { value: parse() };
+  } catch (error) {
+    if (!(error instanceof Response)) throw error;
+    const message = (await error.text()) || "That value isn't valid.";
+    return { error: fail(error.status, "invalid_request", message) };
+  }
+}
+
+function notFound(): Response {
+  return fail(404, "not_found", "That to-do no longer exists.");
+}
+
+type AppStore = NonNullable<
+  Awaited<ReturnType<typeof appTenantStore>>
+>["store"];
+
+async function detailAnswer(
+  store: AppStore,
+  id: string,
+  clientNames: (ids: string[]) => Promise<Map<string, string>>,
+): Promise<Response> {
+  const todo = await readDetail(store, id, clientNames);
+  return todo === null ? notFound() : answer(200, todo);
+}
+
+/** One to-do as the inspector reads it, or null when it is gone. */
+async function readDetail(
+  store: AppStore,
+  id: string,
+  clientNames: (ids: string[]) => Promise<Map<string, string>>,
+) {
+  const todo = await store.todos.get(id);
+  if (todo === null) return null;
+  const [files, updates, relations] = await Promise.all([
+    store.todos.attachments([id]),
+    store.todos.updates([id]),
+    store.todos.relations([id]),
+  ]);
+  const thread = updates.get(id) ?? [];
+  // Titles for the `todo:tdo_…` the body, pointers and thread name, so the
+  // window draws each as the to-do it names; an id absent here stays plain
+  // text.
+  const [mentions, names] = await Promise.all([
+    store.todos.mentions(
+      mentionedTodoIds([
+        todo.body,
+        ...todo.refs.map((ref) => ref.value),
+        ...thread.map((update) => update.body),
+      ]),
+    ),
+    // A dynamically registered client's agent is an opaque id; its
+    // registered name reads better. A registration URL names itself.
+    clientNames([
+      ...new Set(
+        [todo.sourceAgent, todo.leaseHolder, ...thread.map((u) => u.author)]
+          .filter((agent): agent is string => Boolean(agent))
+          .filter((agent) => !/^https?:\/\//.test(agent)),
+      ),
+    ]),
+  ]);
+  const named = (agent: string | null) =>
+    agent === null ? null : (names.get(agent) ?? agent);
+  return {
+    ...todo,
+    tasks: taskProgress(todo.body),
+    // Each checkbox's source line, the address `todos/{id}/task` takes.
+    taskItems: listTaskItems(todo.body).map(({ line, checked }) => ({
+      line,
+      checked,
+    })),
+    files: files.get(id) ?? [],
+    // Authors as the console names them: `Claude Code`, not its
+    // registration URL.
+    updates: thread.map((update) => ({
+      ...update,
+      byline: byline(named(update.author), update.sessionName),
+    })),
+    relations: relations.get(id) ?? emptyTodoRelations(),
+    mentions,
+    openedBy: byline(named(todo.sourceAgent), todo.sourceSessionName),
+    holder: todo.leaseHolder ? clientName(named(todo.leaseHolder)) : null,
+  };
 }
 
 async function jsonBody(
