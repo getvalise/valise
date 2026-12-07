@@ -26,9 +26,34 @@ final class BoardModel: ObservableObject {
   }
   @Published var query = ""
   @Published var selected: String? {
-    didSet { if selected != oldValue { loadDetail() } }
+    didSet {
+      guard selected != oldValue else { return }
+      // Leaving a to-do saves what its fields held (P2).
+      commitTitle()
+      if let oldValue, let draft = bodyDrafts[oldValue] { saveBody(oldValue, draft) }
+      loadDetail()
+    }
   }
   @Published private(set) var detail: TodoDetail?
+  /// The title being edited, with the to-do it belongs to, so a draft
+  /// never lands on the next to-do.
+  @Published var titleDraft: Draft?
+  /// Bodies being edited, by to-do id. A reload never touches them; leaving
+  /// the to-do saves its draft (P2: one field, one commit).
+  @Published var bodyDrafts: [String: String] = [:]
+  /// A field in the inspector holds the keyboard, so Escape cancels it
+  /// rather than closing the pane.
+  @Published var fieldActive = false
+  /// Bumped when a field in the inspector closes, so the board takes the
+  /// keyboard back and the arrows, Return and Escape work again.
+  @Published private(set) var boardFocus = 0
+
+  /// A field closed: the keyboard goes back to the board.
+  func fieldClosed() {
+    fieldActive = false
+    boardFocus += 1
+  }
+  @Published private(set) var vocabulary = Vocabulary()
 
   let api: AppAPI
   private var timer: Timer?
@@ -41,6 +66,7 @@ final class BoardModel: ObservableObject {
   /// The window opened or became key.
   func appeared() {
     reload()
+    Task { if let words = try? await api.vocabulary() { vocabulary = words } }
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.reload() }
@@ -147,7 +173,7 @@ final class BoardModel: ObservableObject {
     }
   }
 
-  private func loadDetail() {
+  func loadDetail() {
     guard let id = selected else {
       detail = nil
       return
@@ -165,10 +191,138 @@ final class BoardModel: ObservableObject {
     }
   }
 
+  /// An arrow key on the board moves the selection; the inspector follows.
+  func moveSelection(_ direction: BoardDirection) {
+    guard let board, let next = board.card(from: selected, going: direction) else { return }
+    selected = next
+  }
+
+  // MARK: Edits in the inspector
+
+  /// One write on the open to-do. `paint` shows the change at once (P4: it
+  /// moves because you moved it); the server's answer replaces it, and a
+  /// refusal puts the last answer back and says why above the board.
+  func write(
+    _ id: String, _ what: String, paint: ((inout TodoDetail) -> Void)? = nil,
+    _ send: @escaping (AppAPI) async throws -> TodoDetail
+  ) {
+    let before = detail
+    if let paint, var painted = detail, painted.id == id {
+      paint(&painted)
+      detail = painted
+    }
+    Task {
+      do {
+        let answer = try await send(api)
+        if selected == id { detail = answer }
+      } catch let error as APIError {
+        if selected == id, let before { detail = before }
+        banner = "Couldn't \(what): \(error.line)"
+        if error == .signInNeeded { phase = .signedOut }
+        if case .refused(409, _) = error, selected == id { loadDetail() }
+      } catch {
+        if selected == id, let before { detail = before }
+        banner = "Couldn't \(what)."
+      }
+      reload()
+    }
+  }
+
+  /// Edit the open to-do's title: a click on it, or Return on the board once
+  /// the to-do it shows is the selected one.
+  func editTitle() {
+    guard let detail, detail.id == selected else { return }
+    titleDraft = Draft(id: detail.id, text: detail.title)
+  }
+
+  func commitTitle() {
+    guard let draft = titleDraft else { return }
+    titleDraft = nil
+    setTitle(draft.id, draft.text)
+  }
+
+  func setTitle(_ id: String, _ title: String) {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, detail?.id != id || trimmed != detail?.title else { return }
+    write(id, "rename it", paint: { $0.title = trimmed }) {
+      try await $0.edit(id, field: "title", value: trimmed)
+    }
+  }
+
+  func saveBody(_ id: String, _ text: String) {
+    bodyDrafts[id] = nil
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if detail?.id == id, trimmed == detail?.body { return }
+    write(id, "save the description", paint: { $0.body = trimmed }) {
+      try await $0.edit(id, field: "body", value: trimmed)
+    }
+  }
+
+  func setProject(_ id: String, _ project: String?) {
+    write(id, "change the project", paint: { $0.project = project }) {
+      try await $0.edit(id, field: "project", value: project)
+    }
+  }
+
+  func setState(_ id: String, _ state: TodoStateChoice, note: String? = nil) {
+    write(
+      id, "set it to \(state.rawValue)",
+      paint: {
+        $0.state = state.rawValue
+        $0.blockedOn = state == .blocked ? note : nil
+      }
+    ) { try await $0.setState(id, state, note: note) }
+  }
+
+  func addTags(_ id: String, _ text: String) {
+    let tags = parseTagInput(text)
+    guard !tags.isEmpty else { return }
+    write(
+      id, "add \(tags.joined(separator: ", "))",
+      paint: { detail in
+        let have = Set(detail.tags.map { $0.lowercased() })
+        detail.tags += tags.filter { !have.contains($0.lowercased()) }
+      }
+    ) { try await $0.editTags(id, add: tags) }
+  }
+
+  func removeTag(_ id: String, _ tag: String) {
+    write(id, "remove \(tag)", paint: { $0.tags.removeAll { $0 == tag } }) {
+      try await $0.editTags(id, remove: [tag])
+    }
+  }
+
+  func setRefs(_ id: String, _ refs: [TodoRef]) {
+    write(id, "change the pointers", paint: { $0.refs = refs }) {
+      try await $0.setRefs(id, refs)
+    }
+  }
+
+  func comment(_ id: String, _ body: String) {
+    let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    write(id, "post the comment") { try await $0.comment(id, trimmed) }
+  }
+
+  func toggleTask(_ id: String, _ item: TaskItem) {
+    write(id, "tick the box") { try await $0.toggleTask(id, item) }
+  }
+
   func openInBrowser(_ path: String) {
     Task {
       let origin = await api.origin ?? "https://app.valise.run"
       if let url = URL(string: origin + path) { NSWorkspace.shared.open(url) }
     }
   }
+}
+
+/// A field's text while it is edited, and the to-do it belongs to.
+struct Draft: Equatable {
+  var id: String
+  var text: String
+}
+
+/// A text field or text view has the keyboard, so the board's keys are its.
+@MainActor func textHasKeyboard() -> Bool {
+  NSApp.keyWindow?.firstResponder is NSText
 }

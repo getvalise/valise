@@ -141,6 +141,8 @@ public struct TodoDetail: Decodable, Sendable, Equatable {
   public var openedBy: String?
   /// The claim holder's name, when claimed.
   public var holder: String?
+  /// The body's `- [ ]` lines, for clicking a task box.
+  public var taskItems: [TaskItem]?
 }
 
 /// Where the work is: a kind such as `repo`, `file`, `url`, `issue` or

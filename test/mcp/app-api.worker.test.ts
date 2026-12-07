@@ -274,7 +274,7 @@ describe("first-party app API", () => {
 
     const bad = await call(`/mcp/app/todos/${id}/state`, token, {
       method: "POST",
-      body: { state: "canceled" },
+      body: { state: "failed" },
     });
     expect(bad.status).toBe(400);
     expect((await call("/mcp/app/todos/tdo_missing", token)).status).toBe(404);
@@ -319,6 +319,189 @@ describe("first-party app API", () => {
     });
     expect(opened.body.openedBy).toEqual(expect.any(String));
     expect(opened.body.holder).toBeNull();
+  });
+
+  it("edits one field per call and answers with the to-do", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const filed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Edit me", project: PROJECT },
+    });
+    const id = filed.body.id as string;
+    const edit = (body: Record<string, unknown>) =>
+      call(`/mcp/app/todos/${encodeURIComponent(id)}/edit`, token, {
+        method: "POST",
+        body,
+      });
+
+    // The title takes the composer's grammar: `#tag` joins the tags.
+    const titled = await edit({ field: "title", value: "Edited #mac" });
+    expect(titled.status, JSON.stringify(titled.body)).toBe(200);
+    expect(titled.body).toMatchObject({ title: "Edited", tags: ["mac"] });
+
+    const bodied = await edit({ field: "body", value: "- [ ] one\n- [x] two" });
+    expect(bodied.body.taskItems).toEqual([
+      { line: 1, checked: false },
+      { line: 2, checked: true },
+    ]);
+
+    const moved = await edit({ field: "project", value: `${PROJECT}-b` });
+    expect(moved.body.project).toBe(`${PROJECT}-b`);
+
+    const pointed = await edit({
+      field: "refs",
+      refs: [{ kind: "repo", value: "getvalise/valise" }],
+    });
+    expect(pointed.body.refs).toEqual([
+      { kind: "repo", value: "getvalise/valise" },
+    ]);
+
+    const bad = await edit({ field: "state", value: "done" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("invalid_request");
+    expect(
+      (
+        await call("/mcp/app/todos/tdo_missing/edit", token, {
+          method: "POST",
+          body: { field: "title", value: "Nothing" },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("adds and removes tags without replacing the set", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const filed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Tag me #kept", project: PROJECT },
+    });
+    const path = `/mcp/app/todos/${encodeURIComponent(filed.body.id)}/tags`;
+    const added = await call(path, token, {
+      method: "POST",
+      body: { add: ["one", "two"] },
+    });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expect(added.body.tags).toEqual(["kept", "one", "two"]);
+    // A removal sent by a pane that never saw "two" leaves it in place.
+    const removed = await call(path, token, {
+      method: "POST",
+      body: { remove: ["one"] },
+    });
+    expect(removed.body.tags).toEqual(["kept", "two"]);
+    const both = await call(path, token, {
+      method: "POST",
+      body: { add: ["x"], remove: ["x"] },
+    });
+    expect(both.status).toBe(400);
+    const notList = await call(path, token, {
+      method: "POST",
+      body: { add: "one" },
+    });
+    expect(notList.status).toBe(400);
+  });
+
+  it("blocks with a reason, cancels and reopens through the coordinator", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const filed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "State me", project: PROJECT },
+    });
+    const path = `/mcp/app/todos/${encodeURIComponent(filed.body.id)}/state`;
+    const blocked = await call(path, token, {
+      method: "POST",
+      body: { state: "blocked", note: "Waiting on the owner" },
+    });
+    expect(blocked.status, JSON.stringify(blocked.body)).toBe(200);
+    expect(blocked.body).toMatchObject({
+      state: "blocked",
+      blockedOn: "Waiting on the owner",
+    });
+    const canceled = await call(path, token, {
+      method: "POST",
+      body: { state: "canceled" },
+    });
+    expect(canceled.body.state).toBe("canceled");
+    const reopened = await call(path, token, {
+      method: "POST",
+      body: { state: "pending" },
+    });
+    expect(reopened.body.state).toBe("pending");
+    expect(
+      (await call(path, token, { method: "POST", body: { state: "failed" } }))
+        .status,
+    ).toBe(400);
+  });
+
+  it("comments and ticks a sub-task by its source line", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const filed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Talk about me", project: PROJECT },
+    });
+    const id = encodeURIComponent(filed.body.id);
+    const commented = await call(`/mcp/app/todos/${id}/comment`, token, {
+      method: "POST",
+      body: { body: "Looks **right** to me." },
+    });
+    expect(commented.status, JSON.stringify(commented.body)).toBe(200);
+    expect(commented.body.updates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "comment",
+          body: "Looks **right** to me.",
+        }),
+      ]),
+    );
+    const empty = await call(`/mcp/app/todos/${id}/comment`, token, {
+      method: "POST",
+      body: { body: "  " },
+    });
+    expect(empty.status).toBe(400);
+
+    await call(`/mcp/app/todos/${id}/edit`, token, {
+      method: "POST",
+      body: {
+        field: "body",
+        value: "Intro\n\n```\n- [ ] not a task\n```\n- [ ] real",
+      },
+    });
+    const ticked = await call(`/mcp/app/todos/${id}/task`, token, {
+      method: "POST",
+      body: { line: 6, was: false },
+    });
+    expect(ticked.status, JSON.stringify(ticked.body)).toBe(200);
+    expect(ticked.body.taskItems).toEqual([{ line: 6, checked: true }]);
+    const stale = await call(`/mcp/app/todos/${id}/task`, token, {
+      method: "POST",
+      body: { line: 6, was: false },
+    });
+    expect(stale.status).toBe(409);
+  });
+
+  it("offers the to-dos' own tags and projects, and refuses writes without todos:write", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Vocabulary #vocab-word", project: PROJECT },
+    });
+    const vocabulary = await call("/mcp/app/vocabulary", token);
+    expect(vocabulary.status).toBe(200);
+    expect(vocabulary.body.tags).toContain("vocab-word");
+    expect(vocabulary.body.projects).toContain(PROJECT);
+
+    const reader = await bearer(["todos:read"]);
+    for (const action of ["edit", "tags", "comment", "task", "state"])
+      expect(
+        (
+          await call(`/mcp/app/todos/tdo_any/${action}`, reader, {
+            method: "POST",
+            body: {},
+          })
+        ).status,
+      ).toBe(403);
+    expect((await call("/mcp/app/todos/tdo_any/nonsense", token)).status).toBe(
+      404,
+    );
   });
 
   it("records each call in mcp_calls as app/<route>", async () => {

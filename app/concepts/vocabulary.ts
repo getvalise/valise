@@ -33,3 +33,34 @@ export async function readVocabulary(
     tags: tags.results.map((row) => row.value),
   };
 }
+
+/**
+ * The tags and projects written on to-dos alone, most used first: what the
+ * Mac app's tag field and project picker offer (P9). Its grant reads to-dos,
+ * not skills or memories, so their words stay out.
+ */
+export async function readTodoVocabulary(
+  db: D1Database,
+  userId: string,
+): Promise<Vocabulary> {
+  const [projects, tags] = await db.batch<{ value: string }>([
+    db
+      .prepare(
+        `SELECT project AS value FROM todos
+          WHERE user_id = ?1 AND project IS NOT NULL AND project <> ''
+          GROUP BY project ORDER BY COUNT(*) DESC, project`,
+      )
+      .bind(userId),
+    db
+      .prepare(
+        `SELECT tag.value AS value FROM todos, json_each(todos.tags_json) AS tag
+          WHERE todos.user_id = ?1 AND tag.value <> ''
+          GROUP BY tag.value ORDER BY COUNT(*) DESC, tag.value`,
+      )
+      .bind(userId),
+  ]);
+  return {
+    projects: projects.results.map((row) => row.value),
+    tags: tags.results.map((row) => row.value),
+  };
+}
