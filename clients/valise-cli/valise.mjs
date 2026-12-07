@@ -3,12 +3,19 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  readFileSync,
   realpathSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "node:util";
-import { accessToken, login, logout, SignInNeeded } from "./auth.mjs";
+import {
+  accessToken,
+  login,
+  loginWithToken,
+  logout,
+  SignInNeeded,
+} from "./auth.mjs";
 import { configPath, readConfig } from "./config.mjs";
 import {
   ARCHIVE_CLIENTS,
@@ -50,6 +57,9 @@ const USAGE = `valise: the Valise command line.
   valise login [--origin URL] [--write]
                                  sign this machine in, once. --write also asks for the scopes
                                  the todo, memory, bookmark and upload commands need
+  valise login --token - [--origin URL]
+                                 sign in without a browser: reads a token minted on the console's
+                                 Connections page from stdin. It holds the scopes ticked there
   valise login --companion-name NAME --companion-scope SCOPES --companion-challenge S256
                                  the same consent also grants NAME (the Mac app); prints its code as JSON on stdout
   valise logout                  forget the sign-in
@@ -193,6 +203,26 @@ async function main() {
       await setupChecklist();
       break;
     case "login": {
+      const token = flag("token");
+      if (token !== undefined) {
+        // stdin only: a token in argv lands in shell history and `ps`.
+        if (token !== "-")
+          throw new Error(
+            "--token reads the token from stdin: pipe it in and pass --token -.",
+          );
+        if (process.stdin.isTTY)
+          console.error("Paste the token, then press Enter and Ctrl-D:");
+        const result = await loginWithToken({
+          origin: flag("origin"),
+          token: readFileSync(0, "utf8"),
+        });
+        done(
+          `Signed in with a token as device "${result.device}"`,
+          result.file,
+        );
+        console.error(`\n  Next: ${bold("valise install")}\n`);
+        break;
+      }
       const companion = companionFlags();
       const result = await login({
         origin: flag("origin"),
@@ -300,7 +330,14 @@ async function main() {
           ["origin", s.config.origin],
           ["device", s.config.device],
           ["config", configPath()],
-          ["signed in", s.config.auth ? "yes" : "no"],
+          [
+            "signed in",
+            s.config.auth
+              ? s.config.auth.kind === "token"
+                ? "yes, with a token"
+                : "yes"
+              : "no",
+          ],
           ["sessions sent", s.sent],
           ["login agent", s.installed ? LABEL : "not installed"],
           ["watcher", s.running ? `running, pid ${s.beat.pid}` : "not running"],
@@ -345,7 +382,9 @@ async function main() {
       // program (ADR-0023, "Credentials on each kind of machine").
       const config = readConfig();
       const token = await accessToken(config);
+      // A minted token's scopes are not known here; the manifest's 403 says.
       if (
+        config.auth?.kind !== "token" &&
         !String(config.auth?.scope ?? "")
           .split(" ")
           .includes("hooks:exec")
@@ -414,6 +453,7 @@ function statusJson(s) {
     device: s.config.device,
     config: configPath(),
     signed_in: Boolean(s.config.auth),
+    sign_in: s.config.auth ? (s.config.auth.kind ?? "oauth") : null,
     scope: s.config.auth?.scope ?? null,
     sessions_sent: s.sent,
     agent: {

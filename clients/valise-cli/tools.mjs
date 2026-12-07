@@ -12,9 +12,10 @@ import { readConfig } from "./config.mjs";
  * The credential is `VALISE_TOKEN` when it is set: a bearer minted on the
  * console's Connections page with the scopes ticked there. That is how a
  * machine with no browser signs in, a cloud VM above all (ADR-0023,
- * "Credentials on each kind of machine"). Without it, the CLI's own OAuth
- * grant is used, which holds the write scopes only after `valise login
- * --write` (ADR-0022, amendment of 2026-12-07).
+ * "Credentials on each kind of machine"). Without it, the CLI's own sign-in:
+ * a minted token saved by `valise login --token -`, or the OAuth grant, which
+ * holds the write scopes only after `valise login --write` (ADR-0022,
+ * amendments of 2026-12-07).
  */
 
 const PROTOCOL = "2025-11-25";
@@ -30,7 +31,8 @@ export function credentials(env = process.env) {
   }
   return {
     origin,
-    source: "valise login",
+    source:
+      config.auth?.kind === "token" ? "This machine's token" : "valise login",
     token: () => accessToken(readConfig()),
   };
 }
@@ -78,7 +80,7 @@ export async function callTool(name, args, { creds = credentials() } = {}) {
     throw new ToolRefused(
       creds.source === "VALISE_TOKEN"
         ? "Valise refused VALISE_TOKEN (401). Mint a new token on the console's Connections page."
-        : "Valise refused this machine's sign-in (401); run `valise login --write`.",
+        : "Valise refused this machine's sign-in (401). Mint a token on Connections and run `valise login --token -`, or run `valise login --write` where a browser can open.",
     );
   if (response.status === 403) {
     const scope = /scope="([^"]+)"/.exec(
@@ -88,7 +90,7 @@ export async function callTool(name, args, { creds = credentials() } = {}) {
       `${creds.source} lacks the scope ${scope ?? `${name} needs`} (403). ${
         creds.source === "VALISE_TOKEN"
           ? "Mint a token on Connections with that scope ticked."
-          : "Run `valise login --write`, or set VALISE_TOKEN to a token that holds it."
+          : "Mint a token on Connections with that scope ticked and run `valise login --token -`, or run `valise login --write` where a browser can open."
       }`,
     );
   }

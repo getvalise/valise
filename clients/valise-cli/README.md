@@ -30,6 +30,29 @@ owner's approved hooks, and nothing else. A sign-in made before
 `telemetry:write` existed is refused at `/mcp/otlp` with 403; `valise login`
 again. Revoke it on Connections; the CLI then asks you to sign in again.
 
+### Without a browser on this machine
+
+```sh
+valise login --token -        # paste the token, then Enter and Ctrl-D
+pbpaste | valise login --token -
+```
+
+Mint a token on the console's Connections page, from any device, and tick
+what this machine should do: `transcripts:write` and `transcripts:read` for
+the watcher and `import`, `hooks:exec` for the plugin's hook runner,
+`telemetry:write` for OpenTelemetry, and the write scopes for `todo`,
+`memory`, `bookmark` and `upload`. The CLI checks the token once against
+`/mcp` (a 401 saves nothing) and keeps it in `cli.json` in place of the
+OAuth grant. It reads the token from stdin only, because a token in the
+command line lands in shell history and `ps`. It does not expire and is not
+refreshed; revoking it on Connections ends it. Nothing tells the CLI which
+scopes the token holds, so `valise hooks token` hands it over without the
+`hooks:exec` check, and a missing scope shows as the server's 403.
+
+Prefer this to `VALISE_TOKEN` on a machine that keeps its files. The
+plugin's transcript-upload hook treats `VALISE_TOKEN` as the sign of a cloud
+VM and sends sessions itself, which `valise watch` already does here.
+
 `valise hooks token` prints a live access token as JSON (`origin`, `device`,
 `access_token`, `expires_at`), refreshing it first when it is within a
 minute of expiry. The Claude Code plugin's hook runner calls it, so OAuth

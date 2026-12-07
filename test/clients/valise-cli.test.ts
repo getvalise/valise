@@ -1712,7 +1712,9 @@ describe("Codex subagents and long imports", () => {
       seen.push(req.headers.authorization ?? "");
       res.writeHead(404).end();
     });
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
     const { port } = server.address() as { port: number };
     let n = 0;
     const api = transcriptsApi(
@@ -1935,12 +1937,16 @@ describe("writes from a headless machine", () => {
     args: string[],
     {
       answer = () => ({ id: "todo:tdo_1" }),
+      listAnswer = { tools: [] } as unknown,
       env = {},
       stdin,
+      home = mkdtempSync(path.join(tmpdir(), "valise-writes-")),
     }: {
       answer?: (name: string, args: Record<string, unknown>) => unknown;
+      listAnswer?: unknown;
       env?: Record<string, string | undefined>;
       stdin?: string;
+      home?: string;
     } = {},
   ) {
     const hits: Hit[] = [];
@@ -1961,7 +1967,10 @@ describe("writes from a headless machine", () => {
           return;
         }
         const rpc = JSON.parse(body);
-        const result = answer(rpc.params.name, rpc.params.arguments);
+        const result =
+          rpc.method === "tools/call"
+            ? answer(rpc.params.name, rpc.params.arguments)
+            : listAnswer;
         if (typeof result === "number") {
           res.writeHead(result).end();
           return;
@@ -1991,9 +2000,9 @@ describe("writes from a headless machine", () => {
     );
     const { port } = server.address() as { port: number };
     const origin = `http://127.0.0.1:${port}`;
-    const home = mkdtempSync(path.join(tmpdir(), "valise-writes-"));
     const { spawn } = await import("node:child_process");
-    const child = spawn(process.execPath, [VALISE, ...args], {
+    const argv = args.map((arg) => (arg === "{origin}" ? origin : arg));
+    const child = spawn(process.execPath, [VALISE, ...argv], {
       cwd: home,
       env: {
         ...process.env,
@@ -2018,7 +2027,9 @@ describe("writes from a headless machine", () => {
     server.close();
     const calls = hits
       .filter((h) => h.method === "POST")
-      .map((h) => JSON.parse(h.body).params);
+      .map((h) => JSON.parse(h.body))
+      .filter((rpc) => rpc.method === "tools/call")
+      .map((rpc) => rpc.params);
     return { code, stdout, stderr, hits, calls, home, origin };
   }
 
@@ -2206,6 +2217,99 @@ describe("writes from a headless machine", () => {
     expect(result.code).toBe(1);
     expect(result.hits).toEqual([]);
     expect(result.stderr).toContain("valise login");
+  });
+
+  const MINTED = `vls_${"a".repeat(43)}`;
+
+  it("signs in with a token from stdin, then writes with it and no VALISE_TOKEN", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-token-"));
+    // The fake's origin is known once it listens; `run` passes it as
+    // VALISE_ORIGIN, and login takes it from --origin, so name it there.
+    const login = await run(["login", "--token", "-", "--origin", "{origin}"], {
+      stdin: `${MINTED}\n`,
+      env: { VALISE_TOKEN: undefined },
+      home,
+    });
+    expect(login.code, login.stderr).toBe(0);
+    expect(login.hits).toHaveLength(1);
+    expect(JSON.parse(login.hits[0].body).method).toBe("tools/list");
+    expect(login.hits[0].headers.authorization).toBe(`Bearer ${MINTED}`);
+    const file = path.join(home, "cli.json");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    expect(saved.origin).toBe(login.origin);
+    expect(saved.auth).toEqual({
+      kind: "token",
+      access_token: MINTED,
+      scope: null,
+    });
+
+    const todo = await run(
+      ["todo", "add", "From", "the", "token", "--project", "p"],
+      { env: { VALISE_TOKEN: undefined }, home },
+    );
+    expect(todo.code, todo.stderr).toBe(0);
+    expect(todo.hits[0].headers.authorization).toBe(`Bearer ${MINTED}`);
+    expect(todo.calls[0].arguments.title).toBe("From the token");
+  });
+
+  it("serves the saved token to the hook runner and reports it in status", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-token-"));
+    writeFileSync(
+      path.join(home, "cli.json"),
+      JSON.stringify({
+        origin: "https://valise.example",
+        device: "box",
+        auth: { kind: "token", access_token: MINTED, scope: null },
+      }),
+    );
+    const env = { ...process.env, VALISE_HOME: home, VALISE_TOKEN: "" };
+    const token = JSON.parse(
+      execFileSync(process.execPath, [VALISE, "hooks", "token"], {
+        env,
+        encoding: "utf8",
+      }),
+    );
+    expect(token).toMatchObject({
+      origin: "https://valise.example",
+      device: "box",
+      access_token: MINTED,
+    });
+    const status = JSON.parse(
+      execFileSync(process.execPath, [VALISE, "status", "--json"], {
+        env,
+        encoding: "utf8",
+      }),
+    );
+    expect(status).toMatchObject({ signed_in: true, sign_in: "token" });
+  });
+
+  it("refuses a token on the command line, a malformed one, and one Valise refuses, saving nothing", async () => {
+    const argv = await run(["login", "--token", MINTED]);
+    expect(argv.code).toBe(1);
+    expect(argv.hits).toEqual([]);
+    expect(argv.stderr).toContain("stdin");
+
+    const malformed = await run(
+      ["login", "--token", "-", "--origin", "{origin}"],
+      {
+        stdin: "not-a-token",
+      },
+    );
+    expect(malformed.code).toBe(1);
+    expect(malformed.hits).toEqual([]);
+    expect(malformed.stderr).toContain("vls_");
+
+    const refused = await run(
+      ["login", "--token", "-", "--origin", "{origin}"],
+      {
+        stdin: MINTED,
+        listAnswer: 401,
+      },
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("refused this token (401)");
+    expect(() => readFileSync(path.join(refused.home, "cli.json"))).toThrow();
   });
 
   it("asks for the write scopes only with login --write", async () => {
