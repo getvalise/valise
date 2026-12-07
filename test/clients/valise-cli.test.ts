@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -1914,5 +1915,309 @@ describe("status for the Mac app", () => {
     });
     expect(result.errors).toEqual([]);
     expect(result.outputFiles[0].text).toContain("run.valise.watch");
+  });
+});
+
+describe("writes from a headless machine", () => {
+  const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
+  type Hit = {
+    method: string;
+    url: string;
+    headers: http.IncomingHttpHeaders;
+    body: string;
+  };
+
+  /**
+   * Runs the CLI with VALISE_TOKEN against a fake Valise. `answer` gets each
+   * tools/call and returns the tool's structured result, or a status.
+   */
+  async function run(
+    args: string[],
+    {
+      answer = () => ({ id: "todo:tdo_1" }),
+      env = {},
+      stdin,
+    }: {
+      answer?: (name: string, args: Record<string, unknown>) => unknown;
+      env?: Record<string, string | undefined>;
+      stdin?: string;
+    } = {},
+  ) {
+    const hits: Hit[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        hits.push({
+          method: req.method ?? "",
+          url: req.url ?? "",
+          headers: req.headers,
+          body,
+        });
+        if (req.method === "PUT") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "asset:x", state: "ready" }));
+          return;
+        }
+        const rpc = JSON.parse(body);
+        const result = answer(rpc.params.name, rpc.params.arguments);
+        if (typeof result === "number") {
+          res.writeHead(result).end();
+          return;
+        }
+        // Answer as one server-sent event, the way /mcp does.
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result:
+              result instanceof Error
+                ? {
+                    isError: true,
+                    content: [{ type: "text", text: result.message }],
+                  }
+                : {
+                    structuredContent: result,
+                    content: [{ type: "text", text: JSON.stringify(result) }],
+                  },
+          })}\n\n`,
+        );
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as { port: number };
+    const origin = `http://127.0.0.1:${port}`;
+    const home = mkdtempSync(path.join(tmpdir(), "valise-writes-"));
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, [VALISE, ...args], {
+      cwd: home,
+      env: {
+        ...process.env,
+        VALISE_HOME: home,
+        VALISE_TOKEN: "minted",
+        VALISE_ORIGIN: origin,
+        ...env,
+      },
+    });
+    child.stdin.end(stdin ?? "");
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c) => {
+      stdout += c;
+    });
+    child.stderr.on("data", (c) => {
+      stderr += c;
+    });
+    const code = await new Promise<number | null>((resolve) =>
+      child.on("close", resolve),
+    );
+    server.close();
+    const calls = hits
+      .filter((h) => h.method === "POST")
+      .map((h) => JSON.parse(h.body).params);
+    return { code, stdout, stderr, hits, calls, home, origin };
+  }
+
+  it("files a to-do with VALISE_TOKEN, no sign-in on this machine", async () => {
+    const result = await run([
+      "todo",
+      "add",
+      "Import",
+      "the",
+      "notes",
+      "--project",
+      "valise",
+      "--tag",
+      "notes",
+      "--tag",
+      "cloud",
+      "--body",
+      "From a cloud VM.",
+    ]);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.hits[0].url).toBe("/mcp");
+    expect(result.hits[0].headers.authorization).toBe("Bearer minted");
+    expect(result.calls).toEqual([
+      {
+        name: "create_todo",
+        arguments: {
+          title: "Import the notes",
+          project: "valise",
+          body: "From a cloud VM.",
+          tags: ["notes", "cloud"],
+        },
+        _meta: {
+          "io.modelcontextprotocol/clientInfo": {
+            name: "valise-cli",
+            version: "0.1.0",
+          },
+        },
+      },
+    ]);
+    expect(JSON.parse(result.stdout)).toEqual({ id: "todo:tdo_1" });
+  });
+
+  it("saves a memory from a file, titled by its first heading", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-note-"));
+    const note = path.join(home, "note.md");
+    writeFileSync(note, "# D1 caps a statement at 100 KB\n\nSeen in prod.\n");
+    const result = await run(
+      ["memory", "add", "--body-file", note, "--tag", "d1", "--type", "fact"],
+      { answer: () => ({ id: "memory:mem_1" }) },
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.calls[0].name).toBe("save_memory");
+    expect(result.calls[0].arguments).toEqual({
+      title: "D1 caps a statement at 100 KB",
+      body: "# D1 caps a statement at 100 KB\n\nSeen in prod.\n",
+      type: "fact",
+      tags: ["d1"],
+    });
+  });
+
+  it("reads a body from stdin with -, and refuses a memory without a tag before calling", async () => {
+    const piped = await run(
+      ["todo", "add", "Piped", "--project", "p", "--body-file", "-"],
+      { stdin: "from stdin" },
+    );
+    expect(piped.code, piped.stderr).toBe(0);
+    expect(piped.calls[0].arguments.body).toBe("from stdin");
+
+    const untagged = await run(["memory", "add", "A claim", "--body", "b"]);
+    expect(untagged.code).toBe(1);
+    expect(untagged.hits).toEqual([]);
+    expect(untagged.stderr).toContain("--tag");
+  });
+
+  it("saves a bookmark as a source of kind bookmark", async () => {
+    const result = await run(
+      [
+        "bookmark",
+        "add",
+        "https://example.com/post",
+        "--notes",
+        "Why it matters.",
+        "--project",
+        "reading",
+      ],
+      { answer: () => ({ id: "source:src_1" }) },
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.calls[0]).toMatchObject({
+      name: "save_source",
+      arguments: {
+        kind: "bookmark",
+        url: "https://example.com/post",
+        notes: "Why it matters.",
+        project: "reading",
+      },
+    });
+  });
+
+  it("uploads each file with its size and SHA-256, then PUTs the bytes to the returned URL", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "valise-files-"));
+    const a = path.join(dir, "a.md");
+    const b = path.join(dir, "b.pdf");
+    writeFileSync(a, "# A\n");
+    writeFileSync(b, "%PDF-1.4");
+    let n = 0;
+    const result = await run(["upload", a, b, "--project", "notes"], {
+      answer: (_name, args) => {
+        n += 1;
+        return {
+          id: `asset:ast_${n}`,
+          state: "pending",
+          upload: {
+            method: "PUT",
+            // Relative, so the fake need not know its own port.
+            url: `/uploads/${n}?token=secret`,
+            headers: { "content-type": String(args.content_type) },
+          },
+        };
+      },
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.calls.map((c) => c.arguments)).toEqual([
+      {
+        file_name: "a.md",
+        size: 4,
+        sha256: createHash("sha256").update("# A\n").digest("hex"),
+        content_type: "text/markdown",
+        project: "notes",
+      },
+      expect.objectContaining({
+        file_name: "b.pdf",
+        content_type: "application/pdf",
+      }),
+    ]);
+    const puts = result.hits.filter((h) => h.method === "PUT");
+    expect(puts.map((p) => [p.url, p.headers["content-type"], p.body])).toEqual(
+      [
+        ["/uploads/1?token=secret", "text/markdown", "# A\n"],
+        ["/uploads/2?token=secret", "application/pdf", "%PDF-1.4"],
+      ],
+    );
+    // The upload URL is a credential: it never reaches the output.
+    expect(result.stdout + result.stderr).not.toContain("secret");
+    expect(
+      result.stdout
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l).id),
+    ).toEqual(["asset:ast_1", "asset:ast_2"]);
+  });
+
+  it("calls any tool with a JSON object, and says which scope a 403 lacks", async () => {
+    const ok = await run(["call", "list_ready", '{"project":"valise"}'], {
+      answer: () => ({ todos: [] }),
+    });
+    expect(ok.code, ok.stderr).toBe(0);
+    expect(ok.calls[0]).toMatchObject({
+      name: "list_ready",
+      arguments: { project: "valise" },
+    });
+    expect(JSON.parse(ok.stdout)).toEqual({ todos: [] });
+
+    const forbidden = await run(["call", "save_memory", "{}"], {
+      answer: () => 403,
+    });
+    expect(forbidden.code).toBe(1);
+    expect(forbidden.stderr).toContain("VALISE_TOKEN lacks the scope");
+    expect(forbidden.stderr).toContain("Connections");
+  });
+
+  it("shows a tool's refusal in its own words", async () => {
+    const result = await run(
+      ["memory", "add", "Status: done", "--body", "b", "--tag", "x"],
+      { answer: () => new Error("A status snapshot belongs in a to-do.") },
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("A status snapshot belongs in a to-do.");
+  });
+
+  it("without VALISE_TOKEN and without a sign-in, asks for valise login", async () => {
+    const result = await run(["todo", "add", "x", "--project", "p"], {
+      env: { VALISE_TOKEN: undefined },
+    });
+    expect(result.code).toBe(1);
+    expect(result.hits).toEqual([]);
+    expect(result.stderr).toContain("valise login");
+  });
+
+  it("asks for the write scopes only with login --write", async () => {
+    const { CLI_SCOPES, WRITE_SCOPES } = await cli("auth.mjs");
+    expect(CLI_SCOPES.split(" ")).not.toContain("todos:write");
+    expect(WRITE_SCOPES.split(" ")).toEqual(
+      expect.arrayContaining([
+        "todos:write",
+        "memories:write",
+        "sources:write",
+        "assets:write",
+      ]),
+    );
   });
 });

@@ -38,6 +38,7 @@ import {
   todo,
 } from "./ui.mjs";
 import { watchSessions } from "./watch.mjs";
+import { runWriteCommand, WRITE_COMMANDS } from "./writes.mjs";
 
 /**
  * valise: the Valise command line. `USAGE` is what `valise help`, `--help`
@@ -46,7 +47,9 @@ import { watchSessions } from "./watch.mjs";
 const USAGE = `valise: the Valise command line.
 
   valise                         where setup stands, and the next command
-  valise login [--origin URL]    sign this machine in, once
+  valise login [--origin URL] [--write]
+                                 sign this machine in, once. --write also asks for the scopes
+                                 the todo, memory, bookmark and upload commands need
   valise login --companion-name NAME --companion-scope SCOPES --companion-challenge S256
                                  the same consent also grants NAME (the Mac app); prints its code as JSON on stdout
   valise logout                  forget the sign-in
@@ -60,7 +63,22 @@ const USAGE = `valise: the Valise command line.
   valise status [--json]         the same facts as \`valise\`, tab-separated or as one JSON object, on stdout
   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
-  valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner`;
+  valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
+
+  These write through Valise's tools and print each result as JSON on stdout. They use
+  VALISE_TOKEN (and VALISE_ORIGIN) when set, a token minted on Connections, which is how a
+  machine without a browser signs in; otherwise the sign-in from \`valise login --write\`.
+  --tag repeats. --body-file and --notes-file take - for stdin.
+
+  valise todo add TITLE --project P [--body TEXT | --body-file FILE] [--tag T]
+                                 file a to-do
+  valise memory add [TITLE] (--body TEXT | --body-file FILE) --tag T [--type insight] [--project P]
+                                 save one claim; TITLE defaults to the file's first # heading
+  valise bookmark add URL [--title T] [--notes TEXT | --notes-file FILE] [--project P] [--tag T]
+                                 save a bookmark
+  valise upload FILE... [--project P] [--tag T] [--title T] [--description D]
+                                 store files in the Library, one asset each
+  valise call TOOL [JSON | -]    call any Valise tool with a JSON object of arguments`;
 
 /** The usage lines for `name`, with their continuation lines; all of it when none match. */
 function usageFor(name) {
@@ -176,7 +194,11 @@ async function main() {
       break;
     case "login": {
       const companion = companionFlags();
-      const result = await login({ origin: flag("origin"), companion });
+      const result = await login({
+        origin: flag("origin"),
+        companion,
+        write: Boolean(flag("write")),
+      });
       done(`Signed in as device "${result.device}"`, result.file);
       if (result.companion) {
         console.log(JSON.stringify(result.companion));
@@ -340,6 +362,10 @@ async function main() {
       break;
     }
     default:
+      if (WRITE_COMMANDS.includes(command)) {
+        await runWriteCommand(command, rest);
+        break;
+      }
       console.error(USAGE);
       process.exit(1);
   }

@@ -108,6 +108,37 @@ If none of these appear, step 1 did not load the plugin's hooks. Nothing
 else here can work without them. Record what `/plugin` showed, and keep this
 document marked unverified.
 
+## 5. Write to-dos, memories, bookmarks and files from the session
+
+The session's agent can file into Valise through the plugin's MCP tools. For
+files, and for anything scripted, the Valise CLI does it from the shell with
+the same `VALISE_TOKEN`. It needs no `valise login`, which cannot finish on a
+VM because its sign-in page has to redirect to a browser on the same machine.
+
+1. Tick the write scopes on the token, or mint a second one: `todos:write`
+   (and `todos:read`), `memories:write`, `sources:write`, `assets:write`.
+2. Install the CLI. In the environment's setup script, or once per session:
+
+   ```sh
+   git clone --depth 1 https://github.com/getvalise/valise /tmp/valise
+   npm install -g --install-links /tmp/valise/clients/valise-cli
+   ```
+
+   This needs Node 22 or later and `github.com` reachable.
+3. Write:
+
+   ```sh
+   valise upload notes/*.md --project notes --tag notes
+   valise todo add "Review the imported notes" --project notes
+   valise memory add --body-file decision.md --tag notes --type decision
+   valise bookmark add https://example.com/post --notes "Why it matters."
+   ```
+
+**Check:** `valise upload` prints one JSON line per file with an
+`asset:ast_…` id and `"state":"ready"`, and the files are in the console's
+Library. A 403 names the scope the token lacks. Checked against local dev on
+2026-12-07, not yet on a cloud VM.
+
 ## Not covered
 
 - **Sessions with several repositories, and project cloud threads.** The
