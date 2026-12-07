@@ -42,6 +42,9 @@ func fixture(_ name: String) throws -> Data {
   #expect(refs[1].url == nil)
   #expect(refs[3].url?.absoluteString == "https://github.com/getvalise/valise/pull/83")
   #expect(todo.mentions?[refs[6].value]?.state == "pending")
+  #expect(todo.files?.map(\.name) == ["inspector.png"])
+  #expect(todo.files?.first?.size == 482_113)
+  #expect(Set(todo.updates.map(\.did)) == ["claimed it", "posted progress", "commented"])
 }
 
 func sample() -> Board {

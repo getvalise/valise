@@ -187,6 +187,22 @@ public struct TodoUpdate: Decodable, Sendable, Equatable, Identifiable {
   public var createdAt: Int
   /// The author as the console names them: `work-todos-60 · Claude Code`.
   public var byline: String?
+
+  /// What the entry says its author did, in the console thread's words
+  /// (`app/features/todos/progress-thread.tsx`); an unknown kind as written.
+  public var did: String {
+    switch kind {
+    case "claim": "claimed it"
+    case "progress": "posted progress"
+    case "comment": "commented"
+    case "blocked": "blocked it"
+    case "release": "released it"
+    case "complete": "completed it"
+    case "failed": "marked it failed"
+    case "canceled": "canceled it"
+    default: kind
+    }
+  }
 }
 
 public struct RelatedTodo: Decodable, Sendable, Equatable, Identifiable {

@@ -51,7 +51,15 @@
     "done": 1,
     "total": 3
   },
-  "files": [],
+  "files": [
+    {
+      "objectId": "obj_01a24c6e-feb6-7000-8b7c-aa59ed6bbd5d",
+      "name": "inspector.png",
+      "contentType": "image/png",
+      "size": 482113,
+      "createdAt": 1796634900
+    }
+  ],
   "updates": [
     {
       "id": "tdc_01a24fc6-315c-7000-999a-2c64d4a7fb49",

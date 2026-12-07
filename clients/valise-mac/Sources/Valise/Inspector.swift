@@ -21,6 +21,8 @@ struct InspectorView: View {
             .textSelection(.enabled)
         }
       }
+      // A followed link opens the next to-do at its top, not scrolled down.
+      .id(model.detail?.id)
     }
     // A mentioned to-do opens here; every other link goes to the browser.
     .environment(
@@ -131,7 +133,7 @@ struct InspectorView: View {
               VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                   Text(update.byline ?? update.author).fontWeight(.medium)
-                  Text(update.kind).foregroundStyle(.secondary)
+                  Text(update.did).foregroundStyle(.secondary)
                   Spacer()
                   Text(date(update.createdAt)).foregroundStyle(.secondary)
                 }
