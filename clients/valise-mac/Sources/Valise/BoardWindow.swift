@@ -142,8 +142,38 @@ struct BoardView: View {
 struct BoardColumns: View {
   @ObservedObject var model: BoardModel
   let board: Board
+  /// The board holds the keyboard while no field does: arrows move the
+  /// selection, Return edits the title, Escape closes the inspector. A text
+  /// field that has focus keeps its own arrows.
+  @FocusState private var focused: Bool
 
   var body: some View {
+    columns
+      .focusable()
+      .focusEffectDisabled()
+      .focused($focused)
+      .onMoveCommand { direction in
+        switch direction {
+        case .up: model.moveSelection(.up)
+        case .down: model.moveSelection(.down)
+        case .left: model.moveSelection(.left)
+        case .right: model.moveSelection(.right)
+        @unknown default: break
+        }
+      }
+      .onKeyPress(.return) {
+        guard model.selected != nil else { return .ignored }
+        model.editingTitle = true
+        return .handled
+      }
+      .onExitCommand { model.selected = nil }
+      .onAppear { focused = true }
+      // A click on a card or on the board takes the keyboard back from a
+      // field in the inspector, which saves what that field held.
+      .onChange(of: model.selected) { focused = true }
+  }
+
+  private var columns: some View {
     VStack(alignment: .leading, spacing: 0) {
       if board.left > 0 {
         HStack {
@@ -164,6 +194,12 @@ struct BoardColumns: View {
           }
           .padding(Self.gap)
           .frame(height: geometry.size.height, alignment: .top)
+          // A click between columns or below the cards closes the inspector.
+          .background(
+            Color.clear.contentShape(Rectangle()).onTapGesture {
+              model.selected = nil
+              focused = true
+            })
         }
       }
     }
@@ -197,10 +233,12 @@ struct ColumnView: View {
         Text("\(cards.count)").foregroundStyle(.secondary)
         Spacer()
       }
+      ScrollViewReader { proxy in
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: 6) {
           ForEach(Array(cards.enumerated()), id: \.element.id) { position, card in
             CardView(model: model, board: board, card: card)
+              .id(card.id)
               .draggable(card.id)
               .dropDestination(for: String.self) { ids, _ in
                 guard let id = ids.first, id != card.id else { return false }
@@ -212,7 +250,16 @@ struct ColumnView: View {
         }
       }
       .scrollIndicators(.never)
+      // An arrow key that selects a card out of sight scrolls to it.
+      .onChange(of: model.selected) { _, id in
+        guard let id, cards.contains(where: { $0.id == id }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+      }
+      }
     }
+    .contentShape(Rectangle())
+    // A click on a column's empty space closes the inspector too.
+    .onTapGesture { model.selected = nil }
     .padding(8)
     .frame(maxHeight: .infinity, alignment: .top)
     .background(

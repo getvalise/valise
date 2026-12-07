@@ -259,7 +259,7 @@ public actor AppAPI {
 
   struct Ignored: Decodable {}
 
-  private func call<T: Decodable>(
+  func call<T: Decodable>(
     _ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
     retried: Bool = false
   ) async throws -> T {

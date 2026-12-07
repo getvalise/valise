@@ -1,0 +1,82 @@
+{
+  "id": "todo:tdo_859f0ab6-eae7-490e-bdf9-407d5a674137",
+  "title": "Short to-do with every pointer kind",
+  "body": "Blocked by todo:tdo_0367af77-1004-444f-9b1d-9f7ea475e752.\n\n- [ ] first step\n- [x] second step",
+  "project": "valise",
+  "tags": [
+    "area:mac",
+    "needs:owner"
+  ],
+  "refs": [
+    {
+      "kind": "repo",
+      "value": "getvalise/valise"
+    },
+    {
+      "kind": "issue",
+      "value": "https://github.com/getvalise/valise/pull/83"
+    }
+  ],
+  "state": "pending",
+  "leaseHolder": null,
+  "holderSession": null,
+  "leaseExpiresAt": null,
+  "fencingToken": 0,
+  "blockedOn": null,
+  "sourceAgent": "DZS99d64tzk8aXSX",
+  "sourceClient": "oauth",
+  "sourceSession": null,
+  "sourceSessionName": null,
+  "createdAt": 1796640922,
+  "updatedAt": 1796640922,
+  "completedAt": null,
+  "tasks": {
+    "done": 1,
+    "total": 2
+  },
+  "taskItems": [
+    {
+      "line": 3,
+      "checked": false
+    },
+    {
+      "line": 4,
+      "checked": true
+    }
+  ],
+  "files": [],
+  "updates": [],
+  "relations": {
+    "parent": {
+      "id": "todo:tdo_0367af77-1004-444f-9b1d-9f7ea475e752",
+      "title": "Mac window: a reading pane twice as wide, with rendered markdown, to-do mentions, tags, pointers and facts",
+      "state": "claimed",
+      "project": "valise"
+    },
+    "children": [],
+    "depends_on": [
+      {
+        "id": "todo:tdo_de235d37-abf4-4d85-a7cf-b3902932f92d",
+        "title": "Decide whether the pane is resizable",
+        "state": "pending",
+        "project": "valise"
+      }
+    ],
+    "blocks": [],
+    "child_progress": {
+      "done": 0,
+      "total": 0
+    },
+    "children_truncated": false,
+    "blocks_truncated": false,
+    "note": "States may lag. Children organize independent work; dependencies gate claims. Manual blocked_on is separate. No automatic completion or reopening."
+  },
+  "mentions": {
+    "todo:tdo_0367af77-1004-444f-9b1d-9f7ea475e752": {
+      "title": "Mac window: a reading pane twice as wide, with rendered markdown, to-do mentions, tags, pointers and facts",
+      "state": "claimed"
+    }
+  },
+  "openedBy": "Valise for Mac",
+  "holder": null
+}
