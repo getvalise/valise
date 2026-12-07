@@ -28,20 +28,31 @@ final class BoardModel: ObservableObject {
   @Published var selected: String? {
     didSet {
       guard selected != oldValue else { return }
-      editingTitle = false
+      // Leaving a to-do saves what its fields held (P2).
+      commitTitle()
       if let oldValue, let draft = bodyDrafts[oldValue] { saveBody(oldValue, draft) }
       loadDetail()
     }
   }
   @Published private(set) var detail: TodoDetail?
-  /// Return on the board asks the inspector to edit the title.
-  @Published var editingTitle = false
+  /// The title being edited, with the to-do it belongs to, so a draft
+  /// never lands on the next to-do.
+  @Published var titleDraft: Draft?
   /// Bodies being edited, by to-do id. A reload never touches them; leaving
   /// the to-do saves its draft (P2: one field, one commit).
   @Published var bodyDrafts: [String: String] = [:]
   /// A field in the inspector holds the keyboard, so Escape cancels it
   /// rather than closing the pane.
   @Published var fieldActive = false
+  /// Bumped when a field in the inspector closes, so the board takes the
+  /// keyboard back and the arrows, Return and Escape work again.
+  @Published private(set) var boardFocus = 0
+
+  /// A field closed: the keyboard goes back to the board.
+  func fieldClosed() {
+    fieldActive = false
+    boardFocus += 1
+  }
   @Published private(set) var vocabulary = Vocabulary()
 
   let api: AppAPI
@@ -217,9 +228,22 @@ final class BoardModel: ObservableObject {
     }
   }
 
+  /// Edit the open to-do's title: a click on it, or Return on the board once
+  /// the to-do it shows is the selected one.
+  func editTitle() {
+    guard let detail, detail.id == selected else { return }
+    titleDraft = Draft(id: detail.id, text: detail.title)
+  }
+
+  func commitTitle() {
+    guard let draft = titleDraft else { return }
+    titleDraft = nil
+    setTitle(draft.id, draft.text)
+  }
+
   func setTitle(_ id: String, _ title: String) {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, trimmed != detail?.title else { return }
+    guard !trimmed.isEmpty, detail?.id != id || trimmed != detail?.title else { return }
     write(id, "rename it", paint: { $0.title = trimmed }) {
       try await $0.edit(id, field: "title", value: trimmed)
     }
@@ -228,7 +252,7 @@ final class BoardModel: ObservableObject {
   func saveBody(_ id: String, _ text: String) {
     bodyDrafts[id] = nil
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if selected == id, trimmed == detail?.body { return }
+    if detail?.id == id, trimmed == detail?.body { return }
     write(id, "save the description", paint: { $0.body = trimmed }) {
       try await $0.edit(id, field: "body", value: trimmed)
     }
@@ -290,4 +314,15 @@ final class BoardModel: ObservableObject {
       if let url = URL(string: origin + path) { NSWorkspace.shared.open(url) }
     }
   }
+}
+
+/// A field's text while it is edited, and the to-do it belongs to.
+struct Draft: Equatable {
+  var id: String
+  var text: String
+}
+
+/// A text field or text view has the keyboard, so the board's keys are its.
+@MainActor func textHasKeyboard() -> Bool {
+  NSApp.keyWindow?.firstResponder is NSText
 }

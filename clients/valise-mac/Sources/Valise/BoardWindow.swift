@@ -153,6 +153,7 @@ struct BoardColumns: View {
       .focusEffectDisabled()
       .focused($focused)
       .onMoveCommand { direction in
+        guard !textHasKeyboard() else { return }
         switch direction {
         case .up: model.moveSelection(.up)
         case .down: model.moveSelection(.down)
@@ -162,15 +163,16 @@ struct BoardColumns: View {
         }
       }
       .onKeyPress(.return) {
-        guard model.selected != nil else { return .ignored }
-        model.editingTitle = true
+        guard model.selected != nil, !textHasKeyboard() else { return .ignored }
+        model.editTitle()
         return .handled
       }
-      .onExitCommand { model.selected = nil }
+      .onExitCommand { if !textHasKeyboard() { model.selected = nil } }
       .onAppear { focused = true }
       // A click on a card or on the board takes the keyboard back from a
       // field in the inspector, which saves what that field held.
       .onChange(of: model.selected) { focused = true }
+      .onChange(of: model.boardFocus) { focused = true }
   }
 
   private var columns: some View {
@@ -233,6 +235,7 @@ struct ColumnView: View {
         Text("\(cards.count)").foregroundStyle(.secondary)
         Spacer()
       }
+      GeometryReader { geometry in
       ScrollViewReader { proxy in
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: 6) {
@@ -248,6 +251,11 @@ struct ColumnView: View {
           }
           footer(count: cards.count)
         }
+        // The empty space below the cards is the column's too: a click there
+        // closes the inspector. The scroll view would take it otherwise.
+        .frame(minHeight: geometry.size.height, alignment: .top)
+        .contentShape(Rectangle())
+        .onTapGesture { model.selected = nil }
       }
       .scrollIndicators(.never)
       // An arrow key that selects a card out of sight scrolls to it.
@@ -256,9 +264,10 @@ struct ColumnView: View {
         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
       }
       }
+      }
     }
     .contentShape(Rectangle())
-    // A click on a column's empty space closes the inspector too.
+    // A click on the column's header closes the inspector too.
     .onTapGesture { model.selected = nil }
     .padding(8)
     .frame(maxHeight: .infinity, alignment: .top)

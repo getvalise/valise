@@ -15,7 +15,6 @@ struct InspectorView: View {
   }
 
   @FocusState private var field: Field?
-  @State private var titleDraft = ""
   @State private var blockedDraft: String?
   @State private var tagDraft: String?
   @State private var projectDraft: String?
@@ -58,11 +57,7 @@ struct InspectorView: View {
       projectDraft = nil
       commentDraft = ""
     }
-    .onChange(of: model.editingTitle) { _, editing in
-      guard editing, let todo = model.detail else { return }
-      titleDraft = todo.title
-      field = .title
-    }
+    .onDisappear { model.fieldActive = false }
     .sheet(isPresented: $addingPointer) {
       if let todo = model.detail {
         AddPointerSheet { ref in
@@ -77,9 +72,8 @@ struct InspectorView: View {
   private func leave(_ old: Field?) {
     guard let todo = model.detail else { return }
     switch old {
-    case .title where model.editingTitle:
-      model.editingTitle = false
-      model.setTitle(todo.id, titleDraft)
+    case .title:
+      model.commitTitle()
     case .body:
       if let draft = model.bodyDrafts[todo.id] { model.saveBody(todo.id, draft) }
     case .tag where tagDraft?.isEmpty == true:
@@ -125,7 +119,6 @@ struct InspectorView: View {
         Button {
           if choice == .blocked {
             blockedDraft = todo.state == "blocked" ? (todo.blockedOn ?? "") : ""
-            field = .blocked
           } else {
             model.setState(todo.id, choice)
           }
@@ -255,26 +248,34 @@ struct InspectorView: View {
   /// Return saves, Escape puts it back; `#tag` and `project:` in it work as
   /// they do in the composer.
   @ViewBuilder private func title(_ todo: TodoDetail) -> some View {
-    if model.editingTitle {
-      TextField("Title", text: $titleDraft, axis: .vertical)
-        .font(.title2.weight(.semibold))
-        .textFieldStyle(.plain)
-        .focused($field, equals: .title)
-        .onSubmit {
-          model.editingTitle = false
-          model.setTitle(todo.id, titleDraft)
-          field = nil
-        }
-        .onExitCommand {
-          model.editingTitle = false
-          field = nil
-        }
+    if model.titleDraft?.id == todo.id {
+      TextField(
+        "Title",
+        text: Binding(
+          get: { model.titleDraft?.text ?? "" },
+          set: { model.titleDraft?.text = $0 }),
+        axis: .vertical
+      )
+      .font(.title2.weight(.semibold))
+      .textFieldStyle(.plain)
+      .focused($field, equals: .title)
+      .onAppear { focus(.title) }
+      .onSubmit {
+        model.commitTitle()
+        close()
+      }
+      .onExitCommand {
+        model.titleDraft = nil
+        close()
+      }
     } else {
       Text(todo.title)
         .font(.title2.weight(.semibold))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { model.editingTitle = true }
+        // Selection would take the click; the field selects once it opens.
+        .textSelection(.disabled)
+        .onTapGesture { model.editTitle() }
         .help("Click to rename")
     }
   }
@@ -288,15 +289,16 @@ struct InspectorView: View {
       )
       .textFieldStyle(.roundedBorder)
       .focused($field, equals: .blocked)
+      .onAppear { focus(.blocked) }
       .onSubmit { block(todo) }
       .onExitCommand {
         blockedDraft = nil
-        field = nil
+        close()
       }
       Button("Block") { block(todo) }
       Button("Cancel") {
         blockedDraft = nil
-        field = nil
+        close()
       }
     }
   }
@@ -305,7 +307,7 @@ struct InspectorView: View {
     let reason = (blockedDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     model.setState(todo.id, .blocked, note: reason.isEmpty ? nil : reason)
     blockedDraft = nil
-    field = nil
+    close()
   }
 
   private func statusLine(_ todo: TodoDetail) -> some View {
@@ -332,15 +334,16 @@ struct InspectorView: View {
       .textFieldStyle(.roundedBorder)
       .frame(width: 180)
       .focused($field, equals: .project)
+      .onAppear { focus(.project) }
       .onSubmit {
         let name = (projectDraft ?? "").trimmingCharacters(in: .whitespaces)
         if !name.isEmpty { model.setProject(todo.id, name) }
         projectDraft = nil
-        field = nil
+        close()
       }
       .onExitCommand {
         projectDraft = nil
-        field = nil
+        close()
       }
     } else {
       Menu {
@@ -360,7 +363,6 @@ struct InspectorView: View {
         Divider()
         Button("New Project…") {
           projectDraft = ""
-          field = .project
         }
       } label: {
         Label(todo.project ?? "No project", systemImage: "folder")
@@ -390,18 +392,18 @@ struct InspectorView: View {
             .textFieldStyle(.roundedBorder)
             .frame(width: 160)
             .focused($field, equals: .tag)
+            .onAppear { focus(.tag) }
             .onSubmit {
               model.addTags(todo.id, tagDraft ?? "")
               tagDraft = ""
             }
             .onExitCommand {
               tagDraft = nil
-              field = nil
+              close()
             }
         } else {
           Button {
             tagDraft = ""
-            field = .tag
           } label: {
             Label("Add Tag", systemImage: "plus")
           }
@@ -451,15 +453,16 @@ struct InspectorView: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
         .focused($field, equals: .body)
+        .onAppear { focus(.body) }
         HStack {
           Button("Save") {
             if let draft = model.bodyDrafts[todo.id] { model.saveBody(todo.id, draft) }
-            field = nil
+            close()
           }
           .keyboardShortcut(field == .body ? .init(.return, modifiers: .command) : nil)
           Button("Cancel") {
             model.bodyDrafts[todo.id] = nil
-            field = nil
+            close()
           }
           Spacer()
           Text("Markdown. - [ ] lines are sub-tasks.").font(.caption).foregroundStyle(.secondary)
@@ -491,7 +494,18 @@ struct InspectorView: View {
 
   private func editBody(_ todo: TodoDetail) {
     model.bodyDrafts[todo.id] = todo.body
-    field = .body
+  }
+
+  /// A field is done: it lets go of the keyboard and the board takes it.
+  private func close() {
+    field = nil
+    model.fieldClosed()
+  }
+
+  /// Focus a field that has just been drawn: set in the same update that
+  /// inserts it, SwiftUI can drop it.
+  private func focus(_ target: Field) {
+    Task { @MainActor in field = target }
   }
 
   /// A comment box at the top of the thread, newest first below it. The
