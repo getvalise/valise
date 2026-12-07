@@ -1,51 +1,127 @@
 {
-  "id": "todo:tdo_fd24db17-d099-4d79-ad49-20c51c467b92",
-  "title": "Measure NAS backup to SeaweedFS",
-  "body": "",
-  "project": "cookbook",
-  "tags": [],
-  "refs": [],
-  "state": "done",
-  "leaseHolder": null,
+  "id": "todo:tdo_0ae1e606-2915-4c4b-aa65-217fa39af679",
+  "title": "Mac window: a reading pane twice as wide, with rendered markdown, to-do mentions, tags, pointers and facts",
+  "body": "Owner request: make the reading pane **at least twice as wide**, render *proper* Markdown, and show tags and internal links nicely formatted.\n\n## Done looks like\n\n- [x] The pane is 680 pt wide, up from 340\n- [ ] Bodies render headings, lists, quotes, code and tables\n  - nested detail with `inline code` and a [link](https://github.com/getvalise/valise)\n  - mentions read as titles: todo:tdo_15c72512-04c5-417a-9a88-4dfc99883360\n- [ ] A mention that is not yours stays the plain id: todo:tdo_00000000-0000-4000-8000-000000000000\n\n1. Write the contract in ADR-0028\n2. Build `MarkdownView`\n3. Walk it at desktop width\n\n> The console's pane is the reference: `app/features/todos/detail.tsx`.\n\n```sh\nnpm run mac:test\nVALISE_OPEN_WINDOW=1 VALISE_OPEN_TODO=todo:tdo_\u2026 swift run Valise\n```\n\n| Kind | Opens |\n|---|---|\n| url, issue | the browser |\n| repo `owner/name` | GitHub |\n| file, doc | nothing, selectable text |\n\n---\n\nSee https://app.valise.run/todos for the console's list. Depends on todo:tdo_db3d1b2c-307a-4ccd-a98f-892c11bc5662.",
+  "project": "valise",
+  "tags": ["area:mac", "ui", "priority:2", "markdown"],
+  "refs": [
+    {
+      "kind": "repo",
+      "value": "getvalise/valise"
+    },
+    {
+      "kind": "file",
+      "value": "clients/valise-mac/Sources/Valise/Inspector.swift"
+    },
+    {
+      "kind": "doc",
+      "value": "docs/adr/0028-json-api-for-first-party-apps.md"
+    },
+    {
+      "kind": "issue",
+      "value": "https://github.com/getvalise/valise/pull/83"
+    },
+    {
+      "kind": "url",
+      "value": "https://developer.apple.com/documentation/foundation/presentationintent"
+    },
+    {
+      "kind": "worktree",
+      "value": "/tmp/worktrees/valise/mac-inspector"
+    },
+    {
+      "kind": "todo",
+      "value": "todo:tdo_15c72512-04c5-417a-9a88-4dfc99883360"
+    }
+  ],
+  "state": "claimed",
+  "leaseHolder": "jQh4LECHxGniAmM9",
   "holderSession": null,
-  "leaseExpiresAt": null,
+  "leaseExpiresAt": 1796636518,
   "fencingToken": 1,
   "blockedOn": null,
-  "sourceAgent": "bpClam-iFepbum-G",
+  "sourceAgent": "jQh4LECHxGniAmM9",
   "sourceClient": "oauth",
   "sourceSession": null,
   "sourceSessionName": null,
-  "createdAt": 1796563335,
-  "updatedAt": 1796563336,
-  "completedAt": 1796563336,
+  "createdAt": 1796634718,
+  "updatedAt": 1796634719,
+  "completedAt": null,
   "tasks": {
-    "done": 0,
-    "total": 0
+    "done": 1,
+    "total": 3
   },
   "files": [],
   "updates": [
     {
-      "id": "tdu_01a24b84-fc31-7000-87a8-1c25afea66c8",
-      "kind": "complete",
-      "author": "bpClam-iFepbum-G",
+      "id": "tdc_01a24fc6-315c-7000-999a-2c64d4a7fb49",
+      "kind": "comment",
+      "author": "jQh4LECHxGniAmM9",
+      "sessionName": null,
+      "token": null,
+      "body": "Question for the owner: should the pane be resizable, or is 680 pt fixed fine?",
+      "summary": "Question for the owner: should the pane be resizable, or is 680 pt fixed fine?",
+      "createdAt": 1796634718,
+      "byline": "Valise for Mac"
+    },
+    {
+      "id": "tdu_01a24fc6-3152-7000-84f8-97fbb4ac00e2",
+      "kind": "progress",
+      "author": "jQh4LECHxGniAmM9",
       "sessionName": null,
       "token": 1,
-      "body": "completed from the Mac app",
-      "summary": "completed from the Mac app",
-      "createdAt": 1796563336
+      "body": "Foundation keeps list depth, ordinals, `[ ]` markers and code newlines. Mentions are linked **after** parsing so code is untouched.\n\n- 38 Swift tests pass\n- Next: screenshots against todo:tdo_15c72512-04c5-417a-9a88-4dfc99883360's seed",
+      "summary": "Markdown model done; pane next.",
+      "createdAt": 1796634718,
+      "byline": "Valise for Mac"
+    },
+    {
+      "id": "tdu_01a24fc6-3147-7000-836e-afe7f41653c3",
+      "kind": "claim",
+      "author": "jQh4LECHxGniAmM9",
+      "sessionName": null,
+      "token": 1,
+      "body": "",
+      "summary": null,
+      "createdAt": 1796634718,
+      "byline": "Valise for Mac"
     }
   ],
   "relations": {
-    "parent": null,
-    "children": [],
+    "parent": {
+      "id": "todo:tdo_19ccc4c7-dde2-4f45-aab2-a8c957dd66c9",
+      "title": "Mac app: a board window that reads like the console",
+      "state": "pending",
+      "project": "valise"
+    },
+    "children": [
+      {
+        "id": "todo:tdo_703f78f8-4240-4a75-8368-462f53923984",
+        "title": "Short to-do with every pointer kind",
+        "state": "pending",
+        "project": "valise"
+      }
+    ],
     "depends_on": [],
     "blocks": [],
     "child_progress": {
       "done": 0,
-      "total": 0
+      "total": 1
     },
     "children_truncated": false,
     "blocks_truncated": false,
     "note": "States may lag. Children organize independent work; dependencies gate claims. Manual blocked_on is separate. No automatic completion or reopening."
-  }
+  },
+  "mentions": {
+    "todo:tdo_db3d1b2c-307a-4ccd-a98f-892c11bc5662": {
+      "title": "JSON API for the Mac app's board window",
+      "state": "done"
+    },
+    "todo:tdo_15c72512-04c5-417a-9a88-4dfc99883360": {
+      "title": "Mac app: replacing Valise.app leaves the watcher's record pointing at the deleted bundle",
+      "state": "pending"
+    }
+  },
+  "openedBy": "Valise for Mac",
+  "holder": "Valise for Mac"
 }

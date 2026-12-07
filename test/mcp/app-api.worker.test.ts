@@ -256,7 +256,10 @@ describe("first-party app API", () => {
     expect(after.body.state).toBe("done");
     expect(after.body.updates).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ body: expect.stringContaining("Mac app") }),
+        expect.objectContaining({
+          body: expect.stringContaining("Mac app"),
+          byline: expect.any(String),
+        }),
       ]),
     );
 
@@ -275,6 +278,47 @@ describe("first-party app API", () => {
     });
     expect(bad.status).toBe(400);
     expect((await call("/mcp/app/todos/tdo_missing", token)).status).toBe(404);
+  });
+
+  it("titles the to-dos a body and its pointers name, and leaves an unknown id untitled", async () => {
+    const token = await bearer(["todos:read", "todos:write"]);
+    const named = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Named elsewhere", project: PROJECT },
+    });
+    const pointed = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Pointed at", project: PROJECT },
+    });
+    const naming = await call("/mcp/app/todos", token, {
+      method: "POST",
+      body: { title: "Names another", project: PROJECT },
+    });
+    const namedId = `todo:${String(named.body.id).replace(/^todo:/, "")}`;
+    const pointedId = `todo:${String(pointed.body.id).replace(/^todo:/, "")}`;
+    const unknown = "todo:tdo_00000000-0000-4000-8000-000000000000";
+    // The app files titles only; a body arrives from agents and the console.
+    await env.DB.prepare(
+      "UPDATE todos SET body = ?1, refs_json = ?2 WHERE todo_id = ?3",
+    )
+      .bind(
+        `Follows ${namedId}.\n\n\`${unknown}\` is gone.`,
+        JSON.stringify([{ kind: "todo", value: pointedId }]),
+        String(naming.body.id).replace(/^todo:/, ""),
+      )
+      .run();
+
+    const opened = await call(
+      `/mcp/app/todos/${encodeURIComponent(naming.body.id)}`,
+      token,
+    );
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body.mentions).toEqual({
+      [namedId]: { title: "Named elsewhere", state: "pending" },
+      [pointedId]: { title: "Pointed at", state: "pending" },
+    });
+    expect(opened.body.openedBy).toEqual(expect.any(String));
+    expect(opened.body.holder).toBeNull();
   });
 
   it("records each call in mcp_calls as app/<route>", async () => {

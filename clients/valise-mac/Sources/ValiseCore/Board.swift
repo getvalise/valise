@@ -132,6 +132,50 @@ public struct TodoDetail: Decodable, Sendable, Equatable {
   public var updates: [TodoUpdate]
   public var relations: TodoRelations
   public var createdAt: Int
+  public var updatedAt: Int?
+  public var refs: [TodoRef]?
+  public var files: [TodoFile]?
+  /// Titles for the `todo:tdo_…` the body and updates name.
+  public var mentions: [String: TodoMention]?
+  /// Who opened it, as the console names them: `Claude Code`.
+  public var openedBy: String?
+  /// The claim holder's name, when claimed.
+  public var holder: String?
+}
+
+/// Where the work is: a kind such as `repo`, `file`, `url`, `issue` or
+/// `doc`, and a value. Kinds are open-ended; the window draws any it does not
+/// know as text.
+public struct TodoRef: Decodable, Sendable, Equatable, Hashable {
+  public var kind: String
+  public var value: String
+
+  public init(kind: String, value: String) {
+    self.kind = kind
+    self.value = value
+  }
+
+  /// The page this pointer opens in the browser: a URL value, or an
+  /// `owner/name` repo on GitHub. Nil for a path or anything else.
+  public var url: URL? {
+    if let url = URL(string: value), url.scheme == "https" || url.scheme == "http",
+      url.host != nil
+    {
+      return url
+    }
+    if kind == "repo", value.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil {
+      return URL(string: "https://github.com/\(value)")
+    }
+    return nil
+  }
+}
+
+/// A file attached to the to-do.
+public struct TodoFile: Decodable, Sendable, Equatable, Identifiable {
+  public var objectId: String
+  public var name: String
+  public var size: Int
+  public var id: String { objectId }
 }
 
 public struct TodoUpdate: Decodable, Sendable, Equatable, Identifiable {
@@ -141,6 +185,8 @@ public struct TodoUpdate: Decodable, Sendable, Equatable, Identifiable {
   public var body: String
   public var summary: String?
   public var createdAt: Int
+  /// The author as the console names them: `work-todos-60 · Claude Code`.
+  public var byline: String?
 }
 
 public struct RelatedTodo: Decodable, Sendable, Equatable, Identifiable {

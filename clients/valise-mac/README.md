@@ -86,6 +86,12 @@ once and writes in the background; a refused move puts the card back and
 says why above the board. ⌘R reloads; it also reloads when the window
 becomes key and every 60 s while it is open.
 
+The inspector reads a to-do whole, in the console pane's order: title,
+state, project and claim holder, tags, the body as Markdown, pointers,
+files, related to-dos, the facts, and updates and comments newest first. A
+`todo:tdo_…` in a body reads as that to-do's title and opens it in the
+inspector; links, URL pointers and `owner/name` repos open in the browser.
+
 It reads and writes `/mcp/app/` with its own grant, "Valise for Mac". Sign
 in… runs `valise login` with the app as its companion, so one consent page
 grants both; the app exchanges its code with a PKCE verifier only it holds
@@ -106,7 +112,8 @@ VALISE_OPEN_WINDOW=1 swift run --package-path clients/valise-mac Valise
 ```
 
 `VALISE_APP_CREDENTIALS` keeps the window's grant in that JSON file;
-`VALISE_OPEN_WINDOW=1` opens the board at launch. The `defaults` keys stop a
+`VALISE_OPEN_WINDOW=1` opens the board at launch, and
+`VALISE_OPEN_TODO=todo:tdo_…` also opens that to-do in the inspector. The `defaults` keys stop a
 bare binary from registering a watcher, a login item or the link.
 
 ## The `valise` command
