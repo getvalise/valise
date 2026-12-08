@@ -178,6 +178,7 @@ npm run db:audit                 # which migrations the deploy may apply alone
 npm run dev                      # .dev.vars, migrations, seed, then :5173 or the next free port
 npm run dev -- --tailnet         # also serve it on this machine's Tailscale name
 npm run seed                     # one skill, one memory, one to-do
+npm run plugin:cli               # rebuild the CLI bundled into the plugin
 node scripts/reindex.mjs --all   # rebuild the projection and the FTS index
 npm run test:d1                  # schema and projection tests on a real D1
 npm run verify                   # everything above that gates a push

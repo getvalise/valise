@@ -13,6 +13,7 @@
     "verify:ci": "node scripts/run-stages.mjs css:build lint+typecheck+db:audit test:d1+test:mcp test:clients",
     "db:generate": "drizzle-kit generate",
     "hooks:build": "node scripts/build-standard-hooks.mjs",
+    "plugin:cli": "node scripts/build-plugin-cli.mjs",
     "db:migrate": "wrangler d1 migrations apply DB --local",
     "db:migrate:prod": "wrangler d1 migrations apply DB --remote --config ${VALISE_CONFIG:-wrangler.jsonc}",
     "db:audit": "node scripts/migrations.mjs audit && ./scripts/probe-migration-gate.sh",

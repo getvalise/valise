@@ -1,6 +1,6 @@
 {
   "name": "valise",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "The Valise connector for Codex: skills, memories, and to-dos over MCP, with hooks that nudge capture and recall.",
   "author": {
     "name": "getvalise",

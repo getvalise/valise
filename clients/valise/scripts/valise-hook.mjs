@@ -2,6 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  appendFileSync,
+  chmodSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -847,6 +849,37 @@ async function dispatchRunnables(eventName, payload, turn) {
   }
 }
 
+/**
+ * Puts the plugin's bundled CLI (`cli/valise`, built by
+ * scripts/build-plugin-cli.mjs) on the session's PATH, after what is there,
+ * so an installed `valise` still comes first. Claude Code runs the lines of
+ * `CLAUDE_ENV_FILE` before each Bash command; a session with only the plugin,
+ * such as a cloud VM, has no other CLI. Writes the line once per file.
+ * ADR-0023, amendment of 2026-12-08.
+ */
+export function exposeCli(envFile, binDir) {
+  const cli = path.join(binDir, "valise");
+  if (!envFile || !existsSync(cli)) return false;
+  // Nothing promises a plugin cache keeps file modes.
+  try {
+    if ((statSync(cli).mode & 0o111) === 0) chmodSync(cli, 0o755);
+  } catch {}
+  const quoted = binDir.replace(/["$`\\]/g, "\\$&");
+  const line = `export PATH="$PATH:${quoted}"`;
+  let current = "";
+  try {
+    current = readFileSync(envFile, "utf8");
+  } catch {}
+  if (current.split("\n").includes(line)) return false;
+  const gap = current && !current.endsWith("\n") ? "\n" : "";
+  try {
+    appendFileSync(envFile, `${gap}${line}\n`);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 async function main() {
   // A hook's own `claude -p` would run this hook again. ADR-0023.
   if (process.env.VALISE_HOOK_RUN === "1") process.exit(0);
@@ -887,6 +920,12 @@ async function main() {
   }
 
   const eventName = payload.hook_event_name;
+  if (eventName === "SessionStart" && !antigravity) {
+    exposeCli(
+      process.env.CLAUDE_ENV_FILE,
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "cli"),
+    );
+  }
   if (
     eventName !== "Stop" &&
     eventName !== "SessionStart" &&

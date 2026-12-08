@@ -20,12 +20,16 @@ const VERSION = JSON.parse(
  * The script reads the session of its parent process. Spawned with
  * `execFile`, the parent is this test runner, so its pid names the file.
  */
-function headers(configDir: string): Promise<Record<string, string>> {
+function headers(
+  configDir: string,
+  env: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const { VALISE_TOKEN: _, ...inherited } = process.env;
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
       [SCRIPT],
-      { env: { ...process.env, CLAUDE_CONFIG_DIR: configDir } },
+      { env: { ...inherited, CLAUDE_CONFIG_DIR: configDir, ...env } },
       (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout))),
     );
   });
@@ -69,6 +73,18 @@ describe("valise-headers.mjs", () => {
       `${process.pid}@${sent["X-Valise-Host"]}`,
     );
     expect(sent).not.toHaveProperty("X-Valise-Session-Name");
+  });
+
+  // A cloud VM has no browser for OAuth; Claude Code skips OAuth for a
+  // server whose helper prints Authorization.
+  test("signs the connector in with VALISE_TOKEN when it is set, and not otherwise", async () => {
+    const token = `vls_${"a".repeat(43)}`;
+    const signed = await headers(configDir(), { VALISE_TOKEN: ` ${token}\n` });
+    expect(signed.Authorization).toBe(`Bearer ${token}`);
+    expect(await headers(configDir())).not.toHaveProperty("Authorization");
+    expect(
+      await headers(configDir(), { VALISE_TOKEN: "two words" }),
+    ).not.toHaveProperty("Authorization");
   });
 
   test("keeps a non-ASCII session name a legal header value", async () => {
