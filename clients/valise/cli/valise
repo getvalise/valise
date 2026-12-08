@@ -1,0 +1,2436 @@
+#!/usr/bin/env node
+// Generated from clients/valise-cli/valise.mjs by scripts/build-plugin-cli.mjs; do not edit.
+// The Valise CLI, bundled into the plugin so a session with only the plugin
+// can run `valise`. cli/package.json makes this extensionless file ESM.
+
+// clients/valise-cli/valise.mjs
+import {
+  createWriteStream,
+  existsSync as existsSync2,
+  mkdirSync as mkdirSync3,
+  readFileSync as readFileSync6,
+  realpathSync
+} from "node:fs";
+import path6 from "node:path";
+import { fileURLToPath } from "node:url";
+import { format } from "node:util";
+
+// clients/valise-cli/auth.mjs
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import http from "node:http";
+
+// clients/valise-cli/config.mjs
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import path from "node:path";
+function configDir() {
+  if (process.env.VALISE_HOME) return process.env.VALISE_HOME;
+  const xdg = process.env.XDG_CONFIG_HOME;
+  return path.join(xdg || path.join(homedir(), ".config"), "valise");
+}
+function configPath() {
+  return path.join(configDir(), "cli.json");
+}
+var DEFAULTS = Object.freeze({
+  origin: "https://app.valise.run",
+  device: hostname(),
+  auth: null
+});
+function readConfig() {
+  try {
+    const parsed = JSON.parse(readFileSync(configPath(), "utf8"));
+    return { ...DEFAULTS, ...parsed };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+function writeConfig(config) {
+  mkdirSync(configDir(), { recursive: true, mode: 448 });
+  const file = configPath();
+  writeFileSync(file, `${JSON.stringify(config, null, 2)}
+`, { mode: 384 });
+  chmodSync(file, 384);
+  return file;
+}
+
+// clients/valise-cli/auth.mjs
+var SignInNeeded = class extends Error {
+  constructor(reason) {
+    super(
+      `${reason}; run \`valise login\`, or \`valise login --token -\` where no browser can open.`
+    );
+    this.reason = reason;
+  }
+};
+var CLI_SCOPES = "search:read transcripts:write transcripts:read telemetry:write hooks:exec";
+var WRITE_SCOPES = "todos:read todos:write memories:read memories:write sources:read sources:write assets:read assets:write";
+var CLIENT_NAME = "Valise CLI";
+async function login({
+  origin,
+  openBrowser = open,
+  companion,
+  write: write2 = false
+} = {}) {
+  const scopes = write2 ? `${CLI_SCOPES} ${WRITE_SCOPES}` : CLI_SCOPES;
+  const config = readConfig();
+  if (origin) config.origin = origin;
+  const base = config.origin.replace(/\/+$/, "");
+  const { server, port } = await listen();
+  const redirectUri = `http://127.0.0.1:${port}/callback`;
+  try {
+    const client = await registerClient(base, redirectUri, CLIENT_NAME);
+    const other = companion ? await registerClient(base, redirectUri, companion.name) : null;
+    const verifier = base64url(randomBytes(32));
+    const state = base64url(randomBytes(16));
+    const authorize = new URL(`${base}/authorize`);
+    authorize.search = new URLSearchParams({
+      response_type: "code",
+      client_id: client.client_id,
+      redirect_uri: redirectUri,
+      scope: scopes,
+      resource: `${base}/mcp`,
+      code_challenge: base64url(createHash("sha256").update(verifier).digest()),
+      code_challenge_method: "S256",
+      state,
+      ...other ? {
+        companion_client_id: other.client_id,
+        companion_scope: companion.scope,
+        companion_code_challenge: companion.challenge
+      } : {}
+    }).toString();
+    const programs = other ? `the Valise CLI and ${companion.name}` : "the Valise CLI";
+    process.stderr.write(
+      `Open this page to allow ${programs} on ${config.device}:
+${authorize.href}
+`
+    );
+    openBrowser(authorize.href);
+    const { code, companionCode } = await waitForCode(server, state, {
+      companion: Boolean(other),
+      done: `${other ? `Valise CLI and ${companion.name} are` : "Valise CLI is"} signed in. You can close this tab.`
+    });
+    const token = await exchange(base, {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      client_id: client.client_id,
+      code_verifier: verifier,
+      resource: `${base}/mcp`
+    });
+    config.auth = {
+      client_id: client.client_id,
+      redirect_uri: redirectUri,
+      access_token: token.access_token,
+      refresh_token: token.refresh_token,
+      expires_at: Date.now() + (token.expires_in ?? 3600) * 1e3,
+      scope: token.scope ?? scopes
+    };
+    const file = writeConfig(config);
+    return {
+      file,
+      scope: config.auth.scope,
+      device: config.device,
+      companion: other ? {
+        client_id: other.client_id,
+        code: companionCode,
+        redirect_uri: redirectUri,
+        resource: `${base}/mcp`,
+        origin: base
+      } : null
+    };
+  } finally {
+    server.close();
+  }
+}
+async function loginWithToken({ origin, token, fetcher = fetch } = {}) {
+  const value = String(token ?? "").trim();
+  if (!/^vls_[A-Za-z0-9_-]{43}$/.test(value))
+    throw new Error(
+      "That is not a Valise token. Mint one on the console's Connections page; it starts with vls_."
+    );
+  const config = readConfig();
+  if (origin) config.origin = origin;
+  const base = config.origin.replace(/\/+$/, "");
+  const response = await fetcher(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${value}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-11-25"
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+  }).catch((error) => {
+    throw new Error(
+      `Cannot reach ${base} (${error.cause?.code ?? error.message}). Check the connection and try again.`
+    );
+  });
+  if (response.status === 401)
+    throw new Error(
+      `${base} refused this token (401): it is revoked, mistyped, or from another Valise.`
+    );
+  if (!response.ok && response.status !== 403)
+    throw new Error(
+      `${base}/mcp answered ${response.status}; the token was not saved. Try again.`
+    );
+  config.auth = { kind: "token", access_token: value, scope: null };
+  const file = writeConfig(config);
+  return { file, device: config.device, origin: base };
+}
+function logout() {
+  const config = readConfig();
+  config.auth = null;
+  return writeConfig(config);
+}
+async function accessToken(config = readConfig()) {
+  const auth = config.auth;
+  if (auth?.kind === "token" && auth.access_token) return auth.access_token;
+  if (!auth?.refresh_token) throw new SignInNeeded("Not signed in");
+  if (auth.access_token && auth.expires_at - Date.now() > 6e4) {
+    return auth.access_token;
+  }
+  const base = config.origin.replace(/\/+$/, "");
+  const token = await exchange(base, {
+    grant_type: "refresh_token",
+    refresh_token: auth.refresh_token,
+    client_id: auth.client_id,
+    resource: `${base}/mcp`
+  });
+  config.auth = {
+    ...auth,
+    access_token: token.access_token,
+    refresh_token: token.refresh_token ?? auth.refresh_token,
+    expires_at: Date.now() + (token.expires_in ?? 3600) * 1e3,
+    scope: token.scope ?? auth.scope
+  };
+  writeConfig(config);
+  return config.auth.access_token;
+}
+async function registerClient(base, redirectUri, name) {
+  const response = await fetch(`${base}/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_name: name,
+      redirect_uris: [redirectUri],
+      token_endpoint_auth_method: "none"
+    })
+  });
+  if (!response.ok) {
+    throw new Error(
+      `${base}/register answered ${response.status}: ${await response.text()}`
+    );
+  }
+  return response.json();
+}
+async function exchange(base, form) {
+  const response = await fetch(`${base}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form)
+  }).catch((error) => {
+    throw new Error(
+      `Cannot reach ${base} (${error.cause?.code ?? error.message}). Check the connection and try again.`
+    );
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const reason = body.error ?? response.status;
+    if (reason === "invalid_client" || reason === "invalid_grant") {
+      throw new SignInNeeded(
+        `Valise no longer accepts this machine's sign-in (${reason})`
+      );
+    }
+    throw new Error(
+      `${base}/token answered ${response.status}: ${JSON.stringify(body)}`
+    );
+  }
+  return body;
+}
+function listen() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer();
+    server.once("error", reject);
+    server.listen(
+      0,
+      "127.0.0.1",
+      () => resolve({ server, port: server.address().port })
+    );
+  });
+}
+function waitForCode(server, state, { companion, done: done2 }) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("No authorization within 10 minutes.")),
+      6e5
+    );
+    server.on("request", (req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname !== "/callback") {
+        res.writeHead(404).end();
+        return;
+      }
+      const error = url.searchParams.get("error");
+      const code = url.searchParams.get("code");
+      const companionCode = url.searchParams.get("companion_code");
+      if (url.searchParams.get("state") !== state || !code || companion && !companionCode) {
+        res.writeHead(400, { "content-type": "text/plain" }).end(`Sign-in failed: ${error ?? "no code"}.`);
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `Consent did not return a code${error ? ` (${error})` : ""}.`
+          )
+        );
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain" }).end(done2);
+      clearTimeout(timer);
+      resolve({ code, companionCode });
+    });
+  });
+}
+function open(url) {
+  const command2 = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+  try {
+    spawn(command2, [url], {
+      stdio: "ignore",
+      detached: true,
+      shell: process.platform === "win32"
+    }).unref();
+  } catch {
+  }
+}
+function base64url(buffer) {
+  return Buffer.from(buffer).toString("base64").replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+// clients/valise-cli/import.mjs
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync as readFileSync2, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import path2 from "node:path";
+
+// clients/valise-cli/distill.mjs
+var DISTILL_VERSION = 4;
+var SUMMARY_LENGTH = 200;
+var ERROR_LENGTH = 4e3;
+var TEXT_LENGTH = 6e4;
+function summarizeInput(input) {
+  if (input === null || input === void 0) return "";
+  if (typeof input === "string") return clip(oneLine(input), SUMMARY_LENGTH);
+  if (typeof input !== "object") return clip(String(input), SUMMARY_LENGTH);
+  for (const key of [
+    "command",
+    "description",
+    "query",
+    "file_path",
+    "path",
+    "pattern",
+    "url",
+    "prompt",
+    "id",
+    "name",
+    "title"
+  ]) {
+    const value = Array.isArray(input[key]) && input[key].every((v) => typeof v === "string") ? input[key].join(" ") : input[key];
+    if (typeof value === "string" && value.trim()) {
+      return clip(`${key}: ${oneLine(value)}`, SUMMARY_LENGTH);
+    }
+  }
+  return clip(oneLine(JSON.stringify(input)), SUMMARY_LENGTH);
+}
+function textOf(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((block) => {
+    if (typeof block === "string") return block;
+    if (block && typeof block === "object") {
+      if (block.type === "text" && typeof block.text === "string")
+        return block.text;
+      if ((block.type === "input_text" || block.type === "output_text") && typeof block.text === "string")
+        return block.text;
+    }
+    return "";
+  }).filter(Boolean).join("\n");
+}
+var REMINDER = /<system-reminder>([\s\S]*?)<\/system-reminder>|<system_instruction>([\s\S]*?)<\/system_instruction>/g;
+function stripReminders(text2) {
+  return text2.replace(REMINDER, "").trim();
+}
+function remindersIn(text2) {
+  return [...text2.matchAll(REMINDER)].map((match) => (match[1] ?? match[2]).trim()).filter(Boolean);
+}
+function reminderLabel(text2) {
+  if (/^(Codebase and user instructions|Contents of )/.test(text2))
+    return "Instructions";
+  if (text2.startsWith("As you answer the user's questions")) return "Context";
+  if (/^Called the \w+ tool/.test(text2)) return "Attached file";
+  if (text2.startsWith("Attribution for git commits")) return "Attribution";
+  return "Reminder";
+}
+function pushSystem(turns, seen, label, text2, at) {
+  const body = typeof text2 === "string" ? text2.trim() : "";
+  if (!body || seen.has(body)) return;
+  seen.add(body);
+  const name = label.length > 200 ? `\u2026${label.slice(-199)}` : label;
+  turns.push(turn("system", body, name, at));
+}
+var BOUNDARY = "__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__";
+function attachmentTexts(attachment) {
+  const a = attachment ?? {};
+  const strings = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string").join("\n\n") : typeof value === "string" ? value : "";
+  switch (a.type) {
+    case "prompt_snapshot":
+      return [
+        [
+          "System prompt",
+          (Array.isArray(a.systemPrompt) ? a.systemPrompt : []).filter(
+            (part) => typeof part === "string" && part.trim() !== BOUNDARY
+          ).map((part) => part.trim()).join("\n\n")
+        ]
+      ];
+    case "instructions":
+      return (a.files ?? []).map((file) => [
+        file?.path ?? "Instructions",
+        strings(file?.content)
+      ]);
+    case "nested_memory":
+      return [
+        [
+          a.content?.path ?? a.path ?? "Instructions",
+          strings(a.content?.content)
+        ]
+      ];
+    case "hook_additional_context":
+      return [["Hook context", strings(a.content)]];
+    case "skill_listing":
+      return [["Skill list", strings(a.content)]];
+    case "invoked_skills":
+      return (a.skills ?? []).map((skill) => [
+        `Skill ${skill?.name ?? ""}`.trim(),
+        strings(skill?.content)
+      ]);
+    case "mcp_instructions_delta":
+      return [["MCP server instructions", strings(a.addedBlocks)]];
+    case "agent_listing_delta":
+      return [["Agent list", strings(a.addedLines)]];
+    case "session_context":
+      return [
+        [
+          "Session context",
+          Object.values(a.context ?? {}).filter((v) => typeof v === "string").join("\n\n")
+        ]
+      ];
+    case "environment":
+      return [
+        [
+          "Environment",
+          Object.entries(a.snapshot ?? {}).filter(([, v]) => v !== null && v !== "" && typeof v !== "object").map(([k, v]) => `${k}: ${v}`).join("\n")
+        ]
+      ];
+    case "model":
+    case "silent_turn_reminder":
+    case "batching_reminder_sent":
+      return [[a.type === "model" ? "Model" : "Reminder", strings(a.text)]];
+    case "date":
+      return [["Date", strings(a.date)]];
+    default:
+      return [];
+  }
+}
+function distillMessages(messages, { at = null, tools = /* @__PURE__ */ new Map(), seen = /* @__PURE__ */ new Set() } = {}) {
+  const turns = [];
+  for (const message of messages ?? []) {
+    if (!message || typeof message !== "object") continue;
+    const content = message.content;
+    if (message.role === "user") {
+      if (typeof content === "string") {
+        const text2 = stripReminders(content);
+        if (text2) turns.push(turn("human", text2, null, at));
+        for (const reminder of remindersIn(content))
+          pushSystem(turns, seen, reminderLabel(reminder), reminder, at);
+        continue;
+      }
+      if (!Array.isArray(content)) continue;
+      const texts = [];
+      const reminders = [];
+      for (const block of content) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "text" && typeof block.text === "string") {
+          const text2 = stripReminders(block.text);
+          if (text2) texts.push(text2);
+          reminders.push(...remindersIn(block.text));
+        } else if (block.type === "tool_result") {
+          if (block.is_error === true) {
+            turns.push(
+              turn(
+                "tool_error",
+                clip(textOf(block.content) || "(no output)", ERROR_LENGTH),
+                tools.get(block.tool_use_id) ?? "unknown",
+                at
+              )
+            );
+          }
+        }
+      }
+      if (texts.length) turns.push(turn("human", texts.join("\n"), null, at));
+      for (const reminder of reminders)
+        pushSystem(turns, seen, reminderLabel(reminder), reminder, at);
+    } else if (message.role === "assistant") {
+      if (typeof content === "string") {
+        if (content.trim())
+          turns.push(turn("assistant", content.trim(), null, at));
+        continue;
+      }
+      if (!Array.isArray(content)) continue;
+      for (const block of content) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+          turns.push(turn("assistant", block.text.trim(), null, at));
+        } else if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) {
+          turns.push(turn("thinking", block.thinking.trim(), null, at));
+        } else if (block.type === "tool_use") {
+          if (typeof block.id === "string") tools.set(block.id, block.name);
+          turns.push(
+            turn(
+              "tool_call",
+              summarizeInput(block.input),
+              String(block.name ?? "unknown"),
+              at
+            )
+          );
+        }
+      }
+    }
+  }
+  return turns;
+}
+function distillClaudeCode(lines) {
+  const tools = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  const turns = [];
+  const meta = { sessionId: null, cwd: null, gitBranch: null, model: null };
+  for (const line of lines) {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!record || typeof record !== "object") continue;
+    if (record.sessionId && !meta.sessionId) meta.sessionId = record.sessionId;
+    if (record.cwd && !meta.cwd) meta.cwd = record.cwd;
+    if (record.gitBranch && !meta.gitBranch) meta.gitBranch = record.gitBranch;
+    if (record.isSidechain === true) continue;
+    const at = seconds(record.timestamp);
+    const hook = record.type === "attachment" ? record.attachment : null;
+    if (hook?.type === "hook_blocking_error" && (hook.hookEvent === "Stop" || hook.hookEvent === "SubagentStop")) {
+      const message = String(hook.blockingError?.blockingError ?? "").trim();
+      turns.push(
+        turn("human", `${hook.hookEvent} hook feedback:
+${message}`, null, at)
+      );
+      continue;
+    }
+    if (record.type === "attachment") {
+      for (const [label, text2] of attachmentTexts(record.attachment))
+        pushSystem(turns, seen, label, text2, at);
+      continue;
+    }
+    if (record.isMeta === true) {
+      const content = record.message?.content;
+      const text2 = (typeof content === "string" ? content : textOf(content)).trim();
+      if (text2 && !/^(Stop hook feedback:|SubagentStop hook feedback:|\[Image|<local-command-caveat>|Caveat: )/.test(
+        text2
+      )) {
+        const label = text2.startsWith("Base directory for this skill:") ? "Skill" : text2.startsWith("Another Claude session sent a message") ? "Message from another session" : "Injected message";
+        pushSystem(turns, seen, label, stripReminders(text2) || text2, at);
+      }
+      continue;
+    }
+    if (record.type === "user" || record.type === "assistant") {
+      const message = record.message;
+      if (!message || typeof message !== "object") continue;
+      if (record.type === "assistant" && typeof message.model === "string" && !meta.model)
+        meta.model = message.model;
+      turns.push(
+        ...distillMessages([{ role: record.type, content: message.content }], {
+          at,
+          tools,
+          seen
+        })
+      );
+    } else if (record.type === "system" && record.subtype === "api_error") {
+      turns.push(
+        turn(
+          "api_error",
+          clip(String(record.content ?? "API error"), ERROR_LENGTH),
+          null,
+          at
+        )
+      );
+    }
+  }
+  return { ...meta, turns: dedupe(turns) };
+}
+var TAGGED_BLOCK = /<([A-Za-z][\w-]*)>[\s\S]*?<\/\1>/g;
+function codexHarnessLabel(text2) {
+  const trimmed = text2.trim();
+  if (/^# AGENTS\.md instructions/.test(trimmed)) return "Instructions";
+  const tags = [...trimmed.matchAll(TAGGED_BLOCK)].map((match) => match[1]);
+  if (tags.length === 0 || trimmed.replace(TAGGED_BLOCK, "").trim())
+    return null;
+  return tags.map((tag) => CODEX_TAG_LABELS[tag] ?? tag).join(", ");
+}
+var CODEX_TAG_LABELS = {
+  user_instructions: "Instructions",
+  environment_context: "Environment"
+};
+function distillCodex(lines) {
+  const turns = [];
+  const seen = /* @__PURE__ */ new Set();
+  const meta = { sessionId: null, cwd: null, gitBranch: null, model: null };
+  for (const line of lines) {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!record || typeof record !== "object") continue;
+    const payload = record.payload ?? {};
+    const at = seconds(record.timestamp ?? payload.timestamp);
+    if (record.type === "turn_context") {
+      if (!meta.model && typeof payload.model === "string")
+        meta.model = payload.model;
+      continue;
+    }
+    if (record.type === "session_meta") {
+      if (meta.sessionId === null) {
+        meta.sessionId = payload.id ?? null;
+        meta.cwd = payload.cwd ?? null;
+        meta.gitBranch = payload.git?.branch ?? null;
+      }
+      meta.model = meta.model ?? payload.model ?? null;
+      const instructions = typeof payload.instructions === "string" ? payload.instructions : payload.base_instructions?.text;
+      pushSystem(turns, seen, "System prompt", instructions, at);
+      continue;
+    }
+    if (record.type !== "response_item") continue;
+    if (payload.type === "message") {
+      const raw = textOf(payload.content);
+      if (payload.role === "developer" || payload.role === "system") {
+        pushSystem(turns, seen, "Developer instructions", raw, at);
+        continue;
+      }
+      const parts = Array.isArray(payload.content) ? payload.content.map((part) => textOf([part])) : [raw];
+      const typed = [];
+      for (const part of parts) {
+        const label = payload.role === "user" ? codexHarnessLabel(part) : null;
+        if (label) pushSystem(turns, seen, label, part, at);
+        else typed.push(part);
+      }
+      const rest2 = typed.join("\n");
+      const text2 = stripReminders(rest2);
+      for (const reminder of remindersIn(rest2))
+        pushSystem(turns, seen, reminderLabel(reminder), reminder, at);
+      if (!text2) continue;
+      if (payload.role === "user") turns.push(turn("human", text2, null, at));
+      else if (payload.role === "assistant")
+        turns.push(turn("assistant", text2, null, at));
+    } else if (payload.type === "reasoning") {
+      const text2 = [
+        ...payload.summary ?? [],
+        ...Array.isArray(payload.content) ? payload.content : []
+      ].map((part) => typeof part?.text === "string" ? part.text : "").join("\n\n").trim();
+      if (text2) turns.push(turn("thinking", text2, null, at));
+    } else if (payload.type === "function_call" || payload.type === "custom_tool_call") {
+      let input = payload.arguments ?? payload.input;
+      try {
+        input = JSON.parse(input);
+      } catch {
+      }
+      turns.push(
+        turn(
+          "tool_call",
+          summarizeInput(input),
+          String(payload.name ?? "unknown"),
+          at
+        )
+      );
+    }
+  }
+  return { ...meta, turns: dedupe(turns) };
+}
+function distillOpenCode(rows) {
+  const turns = [];
+  let model = null;
+  for (const row of rows) {
+    let data = row.data;
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data);
+      } catch {
+        continue;
+      }
+    }
+    if (!data || typeof data !== "object") continue;
+    const at = seconds(data.time?.created);
+    if (row.type === "user") {
+      const text2 = stripReminders(
+        typeof data.text === "string" ? data.text : textOf(data.parts ?? data.content)
+      );
+      if (text2) turns.push(turn("human", text2, null, at));
+    } else if (row.type === "assistant") {
+      if (!model && data.model?.id) model = String(data.model.id);
+      for (const part of data.content ?? data.parts ?? []) {
+        if (!part || typeof part !== "object") continue;
+        if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
+          turns.push(turn("assistant", part.text.trim(), null, at));
+        } else if (part.type === "reasoning" && typeof part.text === "string" && part.text.trim()) {
+          turns.push(turn("thinking", part.text.trim(), null, at));
+        } else if (part.type === "tool") {
+          const name = String(part.name ?? part.tool ?? "unknown");
+          turns.push(
+            turn("tool_call", summarizeInput(part.state?.input), name, at)
+          );
+          if (part.state?.status === "error") {
+            turns.push(
+              turn(
+                "tool_error",
+                clip(
+                  String(
+                    part.state.error ?? part.state.output ?? (textOf(part.state.content) || "(no output)")
+                  ),
+                  ERROR_LENGTH
+                ),
+                name,
+                at
+              )
+            );
+          }
+        }
+      }
+    } else if (row.type === "idle" && data.outcome === "failed" && data.error) {
+      const error = data.error;
+      turns.push(
+        turn(
+          "api_error",
+          clip(
+            typeof error === "string" ? error : `${error.type ?? "error"}: ${error.message ?? ""}`,
+            ERROR_LENGTH
+          ),
+          null,
+          at
+        )
+      );
+    }
+  }
+  return { model, turns: dedupe(turns) };
+}
+function activeBranch(byId, leaf, parentOf) {
+  const out = [];
+  const visited = /* @__PURE__ */ new Set();
+  for (let id = leaf; id && byId.has(id) && !visited.has(id); ) {
+    visited.add(id);
+    const message = byId.get(id);
+    out.push(message);
+    id = parentOf(message);
+  }
+  return out.reverse();
+}
+function distillClaudeAi(conversation) {
+  const messages = Array.isArray(conversation?.chat_messages) ? conversation.chat_messages : [];
+  const byId = new Map(messages.map((m) => [m.uuid, m]));
+  const leaf = conversation.current_leaf_message_uuid;
+  const branch = byId.has(leaf) ? activeBranch(byId, leaf, (m) => m.parent_message_uuid) : [...messages].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  const turns = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const message of branch) {
+    const at = seconds(message.created_at);
+    const human = message.sender === "human";
+    for (const file of message.attachments ?? []) {
+      const name = file.file_name || `pasted ${file.file_type || "text"}`;
+      pushSystem(
+        turns,
+        seen,
+        `Attachment: ${name}`,
+        file.extracted_content,
+        at
+      );
+    }
+    const blocks = Array.isArray(message.content) ? message.content : [];
+    if (blocks.length === 0 && typeof message.text === "string") {
+      blocks.push({ type: "text", text: message.text });
+    }
+    for (const block of blocks) {
+      if (!block || typeof block !== "object") continue;
+      if (block.type === "text" && typeof block.text === "string") {
+        const text2 = block.text.trim();
+        if (text2)
+          turns.push(turn(human ? "human" : "assistant", text2, null, at));
+      } else if (block.type === "thinking" && typeof block.thinking === "string") {
+        const text2 = block.thinking.trim();
+        if (text2) turns.push(turn("thinking", text2, null, at));
+      } else if (block.type === "tool_use") {
+        turns.push(
+          turn(
+            "tool_call",
+            summarizeInput(block.input),
+            String(block.name ?? "unknown"),
+            at
+          )
+        );
+      } else if (block.type === "tool_result" && block.is_error === true) {
+        turns.push(
+          turn(
+            "tool_error",
+            clip(textOf(block.content) || "(no output)", ERROR_LENGTH),
+            String(block.name ?? "unknown"),
+            at
+          )
+        );
+      }
+    }
+  }
+  return {
+    sessionId: conversation.uuid ?? null,
+    model: conversation.model ?? null,
+    turns: dedupe(turns)
+  };
+}
+function distillChatGpt(conversation) {
+  const mapping = conversation?.mapping ?? {};
+  const byId = new Map(Object.entries(mapping));
+  const branch = activeBranch(
+    byId,
+    conversation.current_node,
+    (node) => node.parent
+  );
+  const turns = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const node of branch) {
+    const message = node.message;
+    if (!message) continue;
+    const role = message.author?.role;
+    const content = message.content ?? {};
+    const at = seconds(message.create_time);
+    const hidden = message.metadata?.is_visually_hidden_from_conversation;
+    const strings = (parts) => (Array.isArray(parts) ? parts : []).filter((part) => typeof part === "string").join("\n").trim();
+    if (content.content_type === "user_editable_context") {
+      pushSystem(
+        turns,
+        seen,
+        "Custom instructions",
+        [content.user_profile, content.user_instructions].filter((s) => typeof s === "string" && s.trim()).join("\n\n"),
+        at
+      );
+      continue;
+    }
+    if (role === "system") {
+      pushSystem(turns, seen, "System", strings(content.parts), at);
+      continue;
+    }
+    if (hidden || role === "tool") continue;
+    if (role === "assistant" && content.content_type === "thoughts") {
+      const text3 = (content.thoughts ?? []).map((t) => [t.summary, t.content].filter(Boolean).join("\n")).join("\n\n").trim();
+      if (text3) turns.push(turn("thinking", text3, null, at));
+      continue;
+    }
+    if (role === "assistant" && message.recipient && message.recipient !== "all") {
+      turns.push(
+        turn(
+          "tool_call",
+          summarizeInput(content.text ?? strings(content.parts)),
+          String(message.recipient),
+          at
+        )
+      );
+      continue;
+    }
+    if (content.content_type !== "text" && content.content_type !== "multimodal_text")
+      continue;
+    const text2 = strings(content.parts);
+    if (!text2) continue;
+    if (role === "user") turns.push(turn("human", text2, null, at));
+    else if (role === "assistant")
+      turns.push(turn("assistant", text2, null, at));
+  }
+  return {
+    sessionId: conversation.conversation_id ?? conversation.id ?? null,
+    model: conversation.default_model_slug ?? null,
+    turns: dedupe(turns)
+  };
+}
+function turn(kind, text2, toolName, at) {
+  return { kind, text: clip(text2, TEXT_LENGTH), tool_name: toolName, at };
+}
+function dedupe(turns) {
+  return turns.filter((current, index) => {
+    const previous = turns[index - 1];
+    return !(previous && previous.kind === current.kind && previous.text === current.text && previous.tool_name === current.tool_name);
+  });
+}
+function seconds(value) {
+  if (typeof value === "number")
+    return Math.floor(value > 1e10 ? value / 1e3 : value);
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : Math.floor(parsed / 1e3);
+  }
+  return null;
+}
+function oneLine(text2) {
+  return text2.replace(/\s+/g, " ").trim();
+}
+function clip(text2, max) {
+  return text2.length > max ? `${text2.slice(0, max - 1)}\u2026` : text2;
+}
+
+// clients/valise-cli/sync.mjs
+import { createHash as createHash2 } from "node:crypto";
+var TRANSCRIPTS_PATH = "/mcp/transcripts";
+var DivergedHistory = class extends Error {
+};
+var TURNS_PER_WRITE = 500;
+function turnHash(turn2) {
+  return createHash2("sha256").update(JSON.stringify([turn2.kind, turn2.tool_name ?? "", turn2.text])).digest("hex");
+}
+function commonPrefix(turns, hashes) {
+  let n = 0;
+  while (n < turns.length && n < hashes.length && turnHash(turns[n]) === hashes[n])
+    n++;
+  return n;
+}
+async function pushTurns(api, session, turns, { from = null, onlyNew = false } = {}) {
+  if (turns.length === 0) return { skipped: true, reason: "no turns" };
+  let start = from;
+  let replace = false;
+  if (start === null) {
+    const state = await api.get(session);
+    if (onlyNew && state !== null)
+      return {
+        skipped: true,
+        reason: "held already",
+        turn_count: state.turn_count
+      };
+    start = state === null ? 0 : commonPrefix(turns, state.hashes);
+    if (state !== null && start === state.turn_count && start === turns.length) {
+      return { skipped: true, reason: "held already", turn_count: start };
+    }
+    replace = state !== null && start < state.turn_count;
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await postFrom(api, session, turns, start, replace);
+    if (result.status !== 409) return result;
+    const hashes = result.body.hashes ?? [];
+    start = commonPrefix(turns, hashes);
+    if (start === turns.length && start === hashes.length) {
+      return { skipped: true, reason: "held already", turn_count: start };
+    }
+    replace = start < hashes.length;
+  }
+  throw new DivergedHistory(
+    `Valise refused the session twice at ${TRANSCRIPTS_PATH}; its history differs from this machine's.`
+  );
+}
+async function postFrom(api, session, turns, start, replace = false) {
+  let result = null;
+  for (let at = start; at < turns.length; at += TURNS_PER_WRITE) {
+    const slice = turns.slice(at, at + TURNS_PER_WRITE);
+    const body = { ...session, from: at, turns: slice };
+    if (replace && at === start) body.replace = true;
+    result = await api.post(body);
+    if (result.status === 409) return result;
+    if (result.status !== 200) {
+      throw new Error(
+        `${TRANSCRIPTS_PATH} answered ${result.status}: ${JSON.stringify(result.body)}`
+      );
+    }
+  }
+  return result ?? { status: 200, body: { appended: 0 } };
+}
+function transcriptsApi(origin, token) {
+  const base = origin.replace(/\/+$/, "");
+  const headers = async () => ({
+    authorization: `Bearer ${typeof token === "function" ? await token() : token}`,
+    "content-type": "application/json"
+  });
+  return {
+    async get(session) {
+      const url = new URL(`${base}${TRANSCRIPTS_PATH}`);
+      url.search = new URLSearchParams({
+        client: session.client,
+        device: session.device,
+        session: session.session_id
+      }).toString();
+      const response = await fetch(url, { headers: await headers() });
+      if (response.status === 404) return null;
+      if (!response.ok)
+        throw new Error(
+          `${TRANSCRIPTS_PATH} answered ${response.status}: ${await response.text()}`
+        );
+      return response.json();
+    },
+    async post(body) {
+      const response = await fetch(`${base}${TRANSCRIPTS_PATH}`, {
+        method: "POST",
+        headers: await headers(),
+        body: JSON.stringify(body)
+      });
+      return {
+        status: response.status,
+        body: await response.json().catch(() => ({}))
+      };
+    }
+  };
+}
+
+// clients/valise-cli/import.mjs
+function claudeCodeSessions(root = path2.join(homedir2(), ".claude", "projects")) {
+  const out = [];
+  for (const dir of safeList(root)) {
+    const full = path2.join(root, dir);
+    if (!statSync(full).isDirectory()) continue;
+    for (const file of safeList(full)) {
+      if (!/^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/.test(file)) continue;
+      out.push({
+        client: "claude-code",
+        file: path2.join(full, file),
+        sessionId: file.replace(/\.jsonl$/, "")
+      });
+    }
+  }
+  return out;
+}
+function codexSessions(root = path2.join(homedir2(), ".codex", "sessions")) {
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of safeList(dir)) {
+      const full = path2.join(dir, entry);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (entry.endsWith(".jsonl"))
+        out.push({
+          client: "codex",
+          file: full,
+          sessionId: entry.replace(/\.jsonl$/, "")
+        });
+    }
+  };
+  walk(root);
+  return out;
+}
+function openCodeDbPath() {
+  if (process.env.OPENCODE_DB) return process.env.OPENCODE_DB;
+  const data = process.env.XDG_DATA_HOME || path2.join(homedir2(), ".local", "share");
+  return path2.join(data, "opencode", "opencode.db");
+}
+async function openCodeSessions(file = openCodeDbPath()) {
+  if (!safeStat(file)) return [];
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const sessions = db.prepare(
+      "SELECT id, directory, title, model, time_created FROM session_v2"
+    ).all();
+    return sessions.map((session) => ({
+      client: "opencode",
+      sessionId: session.id,
+      cwd: session.directory,
+      title: session.title,
+      rows: db.prepare(
+        "SELECT type, data FROM session_message WHERE session_id = ? ORDER BY seq"
+      ).all(session.id)
+    }));
+  } finally {
+    db.close();
+  }
+}
+function distillSession(session) {
+  if (session.client === "claude-ai")
+    return distillClaudeAi(session.conversation);
+  if (session.client === "chatgpt") return distillChatGpt(session.conversation);
+  if (session.client === "claude-code") {
+    const lines = readFileSync2(session.file, "utf8").split("\n");
+    const distilled2 = distillClaudeCode(lines);
+    return {
+      ...distilled2,
+      sessionId: distilled2.sessionId ?? session.sessionId
+    };
+  }
+  if (session.client === "codex") {
+    const lines = readFileSync2(session.file, "utf8").split("\n");
+    const distilled2 = distillCodex(lines);
+    return {
+      ...distilled2,
+      sessionId: distilled2.sessionId ?? session.sessionId
+    };
+  }
+  const distilled = distillOpenCode(session.rows);
+  return {
+    ...distilled,
+    sessionId: session.sessionId,
+    cwd: session.cwd,
+    gitBranch: null
+  };
+}
+var OUTCOMES = ["sent", "held", "unchanged", "empty", "failed"];
+function createSender({
+  config,
+  api,
+  stateFile = path2.join(configDir(), "sent.json"),
+  log = console.error,
+  repo = repoName,
+  onlyNew = false
+}) {
+  let state = {};
+  try {
+    state = JSON.parse(readFileSync2(stateFile, "utf8"));
+  } catch {
+  }
+  const repos = /* @__PURE__ */ new Map();
+  const project = (cwd) => {
+    if (!cwd) return null;
+    if (!repos.has(cwd)) repos.set(cwd, repo(cwd));
+    return repos.get(cwd);
+  };
+  async function send(session) {
+    const key = `${session.client}:${session.file ?? session.sessionId}`;
+    const known = state[key]?.v === DISTILL_VERSION ? state[key] : void 0;
+    const mtimeMs = session.file ? safeStat(session.file)?.mtimeMs : null;
+    if (session.file && mtimeMs === void 0) return "unchanged";
+    if (mtimeMs && known?.mtimeMs === mtimeMs) return "unchanged";
+    let distilled;
+    try {
+      distilled = distillSession(session);
+    } catch (error) {
+      log(
+        `valise: cannot read ${session.file ?? session.source ?? session.sessionId}: ${error.message}`
+      );
+      return "failed";
+    }
+    const { turns } = distilled;
+    if (turns.length === 0) {
+      state[key] = { v: DISTILL_VERSION, mtimeMs };
+      return "empty";
+    }
+    const last = turnHash(turns[turns.length - 1]);
+    if (known?.count === turns.length && known.last === last) {
+      state[key] = { ...known, mtimeMs };
+      return "unchanged";
+    }
+    const from = known?.count && turns.length > known.count && turnHash(turns[known.count - 1]) === known.last ? known.count : null;
+    try {
+      const result = await pushTurns(
+        api,
+        {
+          client: session.client,
+          device: session.device ?? config.device,
+          session_id: distilled.sessionId,
+          cwd: distilled.cwd ?? null,
+          git_branch: distilled.gitBranch ?? null,
+          project: project(distilled.cwd),
+          model: distilled.model ?? null
+        },
+        turns,
+        { from, onlyNew }
+      );
+      state[key] = { v: DISTILL_VERSION, mtimeMs, count: turns.length, last };
+      return result.skipped ? "held" : "sent";
+    } catch (error) {
+      log(`valise: ${session.client} ${distilled.sessionId}: ${error.message}`);
+      return "failed";
+    }
+  }
+  return {
+    send,
+    save: () => writeFileSync2(stateFile, JSON.stringify(state)),
+    count: () => Object.values(state).filter((s) => s.count).length
+  };
+}
+function repoName(cwd) {
+  try {
+    const common = execFileSync(
+      "git",
+      ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2e3 }
+    ).trim();
+    const dir = path2.basename(common) === ".git" ? path2.dirname(common) : common;
+    return path2.basename(dir).replace(/\.git$/, "") || null;
+  } catch {
+    return null;
+  }
+}
+var CLIENTS = ["claude-code", "codex", "opencode"];
+var ARCHIVE_CLIENTS = ["claude-code", "codex", "claude-ai", "chatgpt"];
+var EXPORT_DEVICES = { "claude-ai": "claude.ai", chatgpt: "chatgpt.com" };
+var SESSION_FILE = /^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/;
+var CODEX_FILE = /^rollout-.+\.jsonl$/;
+function archiveSessions(root) {
+  const found = /* @__PURE__ */ new Map();
+  const add = (session, size) => {
+    const key = `${session.client}:${session.sessionId}`;
+    const held = found.get(key);
+    if (!held || size > held.size) found.set(key, { session, size });
+  };
+  const walk = (dir) => {
+    for (const entry of safeList(dir)) {
+      const full = path2.join(dir, entry);
+      const stat = safeStat(full);
+      if (!stat) continue;
+      if (stat.isDirectory()) {
+        if (entry !== "subagents") walk(full);
+        continue;
+      }
+      if (SESSION_FILE.test(entry)) {
+        add(
+          {
+            client: "claude-code",
+            file: full,
+            sessionId: entry.replace(/\.jsonl$/, "")
+          },
+          stat.size
+        );
+      } else if (CODEX_FILE.test(entry)) {
+        add(
+          {
+            client: "codex",
+            file: full,
+            sessionId: entry.replace(/\.jsonl$/, "")
+          },
+          stat.size
+        );
+      } else if (entry.endsWith(".json")) {
+        for (const session of exportSessions(full)) {
+          add(
+            session,
+            session.conversation.chat_messages?.length ?? Object.keys(session.conversation.mapping ?? {}).length
+          );
+        }
+      }
+    }
+  };
+  walk(root);
+  return [...found.values()].map((entry) => entry.session);
+}
+function exportSessions(file) {
+  let data;
+  try {
+    data = JSON.parse(readFileSync2(file, "utf8"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const conversation of Array.isArray(data) ? data : [data]) {
+    if (!conversation || typeof conversation !== "object") continue;
+    const client = Array.isArray(conversation.chat_messages) ? "claude-ai" : conversation.mapping && typeof conversation.mapping === "object" ? "chatgpt" : null;
+    const sessionId = client === "claude-ai" ? conversation.uuid : conversation.conversation_id ?? conversation.id;
+    if (!client || typeof sessionId !== "string") continue;
+    out.push({
+      client,
+      device: EXPORT_DEVICES[client],
+      sessionId,
+      source: file,
+      conversation
+    });
+  }
+  return out;
+}
+async function listSessions(clients = CLIENTS, roots = {}) {
+  if (roots.archive)
+    return archiveSessions(roots.archive).filter(
+      (s) => clients.includes(s.client)
+    );
+  return [
+    ...clients.includes("claude-code") ? claudeCodeSessions(roots.claude) : [],
+    ...clients.includes("codex") ? codexSessions(roots.codex) : [],
+    ...clients.includes("opencode") ? await openCodeSessions(roots.opencode) : []
+  ];
+}
+async function runImport({
+  sender,
+  clients = CLIENTS,
+  roots = {},
+  onProgress = () => {
+  },
+  concurrency = 6,
+  saveEvery = 50
+}) {
+  const found = await listSessions(clients, roots);
+  const report = { found: found.length, done: 0 };
+  for (const outcome of OUTCOMES) report[outcome] = 0;
+  let next = 0;
+  const worker = async () => {
+    while (next < found.length) {
+      const session = found[next++];
+      report[await sender.send(session)]++;
+      report.done++;
+      if (report.done % saveEvery === 0) sender.save();
+      onProgress(report, session);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
+  sender.save();
+  return report;
+}
+function safeList(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+function safeStat(file) {
+  try {
+    return statSync(file);
+  } catch {
+    return null;
+  }
+}
+
+// clients/valise-cli/service.mjs
+import { execFileSync as execFileSync2 } from "node:child_process";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync as mkdirSync2,
+  readFileSync as readFileSync3,
+  rmSync,
+  writeFileSync as writeFileSync4
+} from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import path4 from "node:path";
+import { isSea } from "node:sea";
+
+// clients/valise-cli/watch.mjs
+import { watch, writeFileSync as writeFileSync3 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import path3 from "node:path";
+function heartbeatPath() {
+  return path3.join(configDir(), "watch.json");
+}
+function sessionForFile(client, root, name) {
+  if (!name?.endsWith(".jsonl")) return null;
+  const parts = name.split(path3.sep);
+  const base = parts[parts.length - 1];
+  if (client === "claude-code") {
+    if (parts.length !== 2) return null;
+    if (!/^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/.test(base)) return null;
+  }
+  return {
+    client,
+    file: path3.join(root, name),
+    sessionId: base.replace(/\.jsonl$/, "")
+  };
+}
+function watchSessions({
+  sender,
+  roots = {},
+  debounceMs = 3e3,
+  sweepMs = 10 * 60 * 1e3,
+  heartbeat = heartbeatPath(),
+  log = console.error,
+  signInError = null
+}) {
+  const claudeRoot = roots.claude ?? path3.join(homedir3(), ".claude", "projects");
+  const codexRoot = roots.codex ?? path3.join(homedir3(), ".codex", "sessions");
+  const openCodeDb = roots.opencode ?? openCodeDbPath();
+  const beat = {
+    pid: process.pid,
+    started_at: Date.now(),
+    last_pass_at: null,
+    last_sent_at: null,
+    sent: 0,
+    last_error: null,
+    // Why Valise refused this machine's sign-in, until a refresh succeeds;
+    // what `valise status` and the Mac app show as "sign in again".
+    sign_in_error: signInError
+  };
+  const writeBeat = () => {
+    try {
+      writeFileSync3(heartbeat, JSON.stringify(beat));
+    } catch {
+    }
+  };
+  let chain = Promise.resolve();
+  const enqueue = (job) => {
+    chain = chain.then(job).catch((error) => {
+      beat.last_error = error.message;
+      log(`valise: ${error.message}`);
+    });
+    return chain;
+  };
+  const record = (outcome) => {
+    if (outcome === "sent") {
+      beat.sent++;
+      beat.last_sent_at = Date.now();
+    }
+    if (outcome === "failed") beat.last_error = "a session failed to send";
+  };
+  const timers = /* @__PURE__ */ new Map();
+  const later = (key, job, delay = debounceMs) => {
+    clearTimeout(timers.get(key));
+    timers.set(
+      key,
+      setTimeout(() => {
+        timers.delete(key);
+        enqueue(job);
+      }, delay)
+    );
+  };
+  const passJob = (clients) => async () => {
+    const report = await runImport({ sender, clients, roots });
+    for (const outcome of ["sent", "failed"])
+      for (let i = 0; i < report[outcome]; i++) record(outcome);
+    if (!report.failed) beat.last_error = null;
+    beat.last_pass_at = Date.now();
+    writeBeat();
+  };
+  const pass = () => enqueue(passJob(CLIENTS));
+  const watchers = [];
+  const watchTree = (client, root) => {
+    try {
+      watchers.push(
+        watch(root, { recursive: true }, (_event, name) => {
+          const session = sessionForFile(client, root, name);
+          if (!session) return;
+          later(session.file, async () => {
+            record(await sender.send(session));
+            sender.save();
+            writeBeat();
+          });
+        })
+      );
+    } catch {
+      log(
+        `valise: not watching ${root}; it does not exist yet. The ${sweepMs / 6e4}-minute pass covers it.`
+      );
+    }
+  };
+  watchTree("claude-code", claudeRoot);
+  watchTree("codex", codexRoot);
+  try {
+    watchers.push(
+      watch(path3.dirname(openCodeDb), (_event, name) => {
+        if (name?.startsWith(path3.basename(openCodeDb)))
+          later("opencode", passJob(["opencode"]), debounceMs * 5);
+      })
+    );
+  } catch {
+  }
+  writeBeat();
+  const ready = pass();
+  const sweep = setInterval(() => pass(), sweepMs);
+  log(
+    `valise watch: sending new sessions from ${claudeRoot}, ${codexRoot} and ${openCodeDb}`
+  );
+  return {
+    ready,
+    flush: () => chain,
+    /**
+     * Record the sign-in's state: the refusal's reason, or null once it
+     * works. Undefined, an attempt that said nothing either way, keeps it.
+     */
+    signIn(reason) {
+      if (reason === void 0 || beat.sign_in_error === reason) return;
+      beat.sign_in_error = reason;
+      writeBeat();
+    },
+    close() {
+      clearInterval(sweep);
+      for (const timer of timers.values()) clearTimeout(timer);
+      for (const watcher of watchers) watcher.close();
+    }
+  };
+}
+
+// clients/valise-cli/service.mjs
+var LABEL = "run.valise.watch";
+function paths(home = homedir4()) {
+  return {
+    plist: path4.join(home, "Library", "LaunchAgents", `${LABEL}.plist`),
+    log: path4.join(home, "Library", "Logs", "valise", "watch.log")
+  };
+}
+function nodeBinary(envPath = process.env.PATH ?? "") {
+  for (const dir of envPath.split(":")) {
+    if (!dir) continue;
+    const candidate = path4.join(dir, "node");
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+    }
+  }
+  return process.execPath;
+}
+var xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+function watchProgram({
+  entry,
+  packaged = isSea(),
+  execPath = process.execPath,
+  node = nodeBinary
+}) {
+  return packaged ? [execPath, "watch"] : [node(), entry(), "watch"];
+}
+function plist({ program, log, env = {} }) {
+  const args = program.map((a) => `    <string>${xml(a)}</string>`).join("\n");
+  const vars = Object.entries(env).filter(([, v]) => v).map(([k, v]) => `    <key>${xml(k)}</key>
+    <string>${xml(v)}</string>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+${args}
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+${vars}
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>${xml(log)}</string>
+  <key>StandardErrorPath</key>
+  <string>${xml(log)}</string>
+</dict>
+</plist>
+`;
+}
+function readHeartbeat(file = heartbeatPath()) {
+  try {
+    return JSON.parse(readFileSync3(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var launchctl = (...args) => execFileSync2("launchctl", args, { stdio: ["ignore", "pipe", "pipe"] });
+var domain = () => `gui/${process.getuid()}`;
+function requireMac(platform) {
+  if (platform !== "darwin") {
+    throw new Error(
+      "valise install supports macOS launchd only. Elsewhere, run `valise watch` under your own service manager."
+    );
+  }
+}
+async function install({
+  program,
+  platform = process.platform,
+  home = homedir4(),
+  run = launchctl,
+  heartbeat = heartbeatPath(),
+  startTimeoutMs = 15e3,
+  step = () => {
+  }
+}) {
+  requireMac(platform);
+  const where = paths(home);
+  mkdirSync2(path4.dirname(where.plist), { recursive: true });
+  mkdirSync2(path4.dirname(where.log), { recursive: true });
+  writeFileSync4(
+    where.plist,
+    plist({
+      program,
+      log: where.log,
+      env: {
+        VALISE_HOME: process.env.VALISE_HOME,
+        XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+        XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+        OPENCODE_DB: process.env.OPENCODE_DB
+      }
+    })
+  );
+  step("Wrote the login agent", where.plist);
+  const startedAfter = Date.now();
+  const deadline = startedAfter + startTimeoutMs;
+  try {
+    run("bootout", `${domain()}/${LABEL}`);
+  } catch {
+  }
+  for (; ; ) {
+    try {
+      run("bootstrap", domain(), where.plist);
+      break;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  let beat = readHeartbeat(heartbeat);
+  while (!(beat?.started_at >= startedAfter && alive(beat.pid))) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `The watcher did not start within ${startTimeoutMs / 1e3} s. See ${where.log}.`
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    beat = readHeartbeat(heartbeat);
+  }
+  step(
+    "Started the watcher; launchd restarts it if it exits",
+    `pid ${beat.pid}`
+  );
+  return { plist: where.plist, log: where.log, pid: beat.pid };
+}
+function uninstall({
+  platform = process.platform,
+  home = homedir4(),
+  run = launchctl,
+  step = () => {
+  }
+}) {
+  requireMac(platform);
+  const where = paths(home);
+  try {
+    run("bootout", `${domain()}/${LABEL}`);
+  } catch {
+  }
+  step("Stopped the watcher", LABEL);
+  const existed = existsSync(where.plist);
+  rmSync(where.plist, { force: true });
+  if (existed) step("Removed the login agent", where.plist);
+}
+
+// clients/valise-cli/ui.mjs
+var color = process.stderr.isTTY && !process.env.NO_COLOR ? (code) => (text2) => `\x1B[${code}m${text2}\x1B[0m` : () => (text2) => text2;
+var green = color(32);
+var red = color(31);
+var yellow = color(33);
+var dim = color(2);
+var bold = color(1);
+var write = (line = "") => process.stderr.write(`${line}
+`);
+function done(label, detail) {
+  write(`  ${green("\u2713")} ${label}${detail ? `  ${dim(detail)}` : ""}`);
+}
+function todo(label, detail) {
+  write(`  ${dim("\u25CB")} ${label}${detail ? `  ${dim(detail)}` : ""}`);
+}
+function failed(label, detail) {
+  write(`  ${red("\u2717")} ${label}${detail ? `  ${dim(detail)}` : ""}`);
+}
+function heading(text2) {
+  write();
+  write(bold(text2));
+}
+function notice(lines) {
+  write();
+  for (const [i, line] of lines.entries()) {
+    write(`  ${i === 0 ? yellow("!") : " "} ${line}`);
+  }
+  write();
+}
+var lastDraw = 0;
+function progress(text2, { final = false } = {}) {
+  if (!process.stderr.isTTY) return;
+  const now = Date.now();
+  if (!final && now - lastDraw < 100) return;
+  lastDraw = now;
+  const line = fitLine(`  ${yellow("\u2026")} ${text2}`, process.stderr.columns);
+  process.stderr.write(`\r\x1B[K${line}`);
+}
+var ANSI = /\x1b\[[0-9;]*m/g;
+function fitLine(line, columns) {
+  if (!columns) return line;
+  const plain = line.replace(ANSI, "");
+  if (plain.length < columns) return line;
+  return `${plain.slice(0, Math.max(columns - 2, 0))}\u2026`;
+}
+function clearProgress() {
+  if (process.stderr.isTTY) process.stderr.write("\r\x1B[K");
+}
+
+// clients/valise-cli/writes.mjs
+import { readFileSync as readFileSync5 } from "node:fs";
+import { parseArgs } from "node:util";
+
+// clients/valise-cli/tools.mjs
+import { createHash as createHash3 } from "node:crypto";
+import { readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
+import path5 from "node:path";
+var PROTOCOL = "2025-11-25";
+var VERSION = "0.1.0";
+function credentials(env = process.env) {
+  const config = readConfig();
+  const origin = (env.VALISE_ORIGIN || config.origin).replace(/\/+$/, "");
+  if (env.VALISE_TOKEN) {
+    const token = env.VALISE_TOKEN.trim();
+    return { origin, source: "VALISE_TOKEN", token: async () => token };
+  }
+  return {
+    origin,
+    source: config.auth?.kind === "token" ? "This machine's token" : "valise login",
+    token: () => accessToken(readConfig())
+  };
+}
+var ToolRefused = class extends Error {
+};
+async function callTool(name, args, { creds = credentials() } = {}) {
+  const bearer = await creds.token();
+  let response;
+  try {
+    response = await fetch(`${creds.origin}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${bearer}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-protocol-version": PROTOCOL,
+        "user-agent": `valise-cli/${VERSION}`
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name,
+          arguments: args,
+          _meta: {
+            "io.modelcontextprotocol/clientInfo": {
+              name: "valise-cli",
+              version: VERSION
+            }
+          }
+        }
+      })
+    });
+  } catch (error) {
+    throw new Error(
+      `Cannot reach ${creds.origin} (${error.cause?.code ?? error.message}). On a cloud VM, allow this host in the environment's network access.`
+    );
+  }
+  const raw = await response.text();
+  if (response.status === 401)
+    throw new ToolRefused(
+      creds.source === "VALISE_TOKEN" ? "Valise refused VALISE_TOKEN (401). Mint a new token on the console's Connections page." : "Valise refused this machine's sign-in (401). Mint a token on Connections and run `valise login --token -`, or run `valise login --write` where a browser can open."
+    );
+  if (response.status === 403) {
+    const scope = /scope="([^"]+)"/.exec(
+      response.headers.get("www-authenticate") ?? ""
+    )?.[1];
+    throw new ToolRefused(
+      `${creds.source} lacks the scope ${scope ?? `${name} needs`} (403). ${creds.source === "VALISE_TOKEN" ? "Mint a token on Connections with that scope ticked." : "Mint a token on Connections with that scope ticked and run `valise login --token -`, or run `valise login --write` where a browser can open. With the Valise app, Sign out and Sign in\u2026 from its menu does the same."}`
+    );
+  }
+  const envelope = parseEnvelope(raw);
+  if (!response.ok || !envelope)
+    throw new Error(
+      `${creds.origin}/mcp answered ${response.status} to ${name}: ${raw.slice(0, 300)}`
+    );
+  if (envelope.error)
+    throw new ToolRefused(`${name}: ${envelope.error.message ?? "refused"}`);
+  const result = envelope.result ?? {};
+  const text2 = (result.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+  if (result.isError) throw new ToolRefused(`${name}: ${text2 || "refused"}`);
+  if (result.structuredContent) return result.structuredContent;
+  try {
+    return JSON.parse(text2);
+  } catch {
+    return { text: text2 };
+  }
+}
+function parseEnvelope(raw) {
+  const data = raw.split("\n").find((line) => line.startsWith("data:"))?.slice("data:".length).trim();
+  try {
+    return JSON.parse(data || raw);
+  } catch {
+    return null;
+  }
+}
+var TYPES = {
+  ".md": "text/markdown",
+  ".markdown": "text/markdown",
+  ".txt": "text/plain",
+  ".csv": "text/csv",
+  ".json": "application/json",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".epub": "application/epub+zip"
+};
+async function uploadFile(file, fields = {}, { creds } = {}) {
+  const creds_ = creds ?? credentials();
+  const size = statSync2(file).size;
+  if (size < 1) throw new Error(`${file} is empty.`);
+  const bytes = readFileSync4(file);
+  const sha256 = createHash3("sha256").update(bytes).digest("hex");
+  const contentType = TYPES[path5.extname(file).toLowerCase()];
+  const begun = await callTool(
+    "upload_asset",
+    {
+      file_name: path5.basename(file),
+      size,
+      sha256,
+      ...contentType ? { content_type: contentType } : {},
+      ...fields
+    },
+    { creds: creds_ }
+  );
+  const url = new URL(begun.upload?.url ?? "", creds_.origin);
+  if (url.origin !== new URL(creds_.origin).origin || begun.upload?.method !== "PUT")
+    throw new Error(
+      `Valise returned an unexpected upload destination for ${file}. No bytes were sent.`
+    );
+  const put = await fetch(url, {
+    method: "PUT",
+    headers: begun.upload.headers ?? {
+      "content-type": contentType ?? "application/octet-stream"
+    },
+    body: bytes
+  });
+  const stored = await put.json().catch(() => ({}));
+  if (!put.ok)
+    throw new ToolRefused(
+      `The upload of ${file} failed (HTTP ${put.status})${stored.message ? `: ${stored.message}` : ""}.`
+    );
+  return {
+    id: begun.id,
+    file_name: path5.basename(file),
+    size,
+    state: stored.state ?? "ready",
+    ...begun.page_url ? { page_url: begun.page_url } : {}
+  };
+}
+function firstHeading(text2) {
+  const match = /^#\s+(.+?)\s*#*\s*$/m.exec(text2);
+  return match ? match[1].trim() : null;
+}
+
+// clients/valise-cli/writes.mjs
+var WRITE_COMMANDS = ["todo", "memory", "bookmark", "upload", "call"];
+var COMMON = {
+  project: { type: "string" },
+  tag: { type: "string", multiple: true }
+};
+function parse(argv, options) {
+  return parseArgs({
+    args: argv,
+    options: { ...COMMON, ...options },
+    allowPositionals: true,
+    strict: true
+  });
+}
+function text(values, name) {
+  const inline = values[name];
+  const file = values[`${name}-file`];
+  if (inline !== void 0 && file !== void 0)
+    throw new Error(`Give --${name} or --${name}-file, not both.`);
+  if (file !== void 0) return readFileSync5(file === "-" ? 0 : file, "utf8");
+  return inline;
+}
+function subcommand(name, positionals, verbs) {
+  const [verb, ...rest2] = positionals;
+  if (!verbs.includes(verb))
+    throw new Error(
+      `usage: valise ${name} ${verbs.join("|")} \u2026; see valise help ${name}`
+    );
+  return rest2;
+}
+function emit(result) {
+  console.log(JSON.stringify(result));
+}
+async function runWriteCommand(command2, argv) {
+  const creds = credentials();
+  switch (command2) {
+    case "todo": {
+      const { values, positionals } = parse(argv, {
+        body: { type: "string" },
+        "body-file": { type: "string" }
+      });
+      const words = subcommand("todo", positionals, ["add"]);
+      const title = words.join(" ").trim();
+      if (!title) throw new Error("valise todo add needs a title.");
+      if (!values.project)
+        throw new Error(
+          "valise todo add needs --project, the project that owns the work."
+        );
+      const body = text(values, "body");
+      const result = await callTool(
+        "create_todo",
+        {
+          title,
+          project: values.project,
+          ...body ? { body } : {},
+          ...values.tag ? { tags: values.tag } : {}
+        },
+        { creds }
+      );
+      emit(result);
+      done(
+        "To-do filed",
+        `${result.id}${result.url ? ` \xB7 ${result.url}` : ""}`
+      );
+      return;
+    }
+    case "memory": {
+      const { values, positionals } = parse(argv, {
+        body: { type: "string" },
+        "body-file": { type: "string" },
+        type: { type: "string", default: "insight" },
+        provenance: { type: "string" }
+      });
+      const words = subcommand("memory", positionals, ["add"]);
+      const body = text(values, "body");
+      if (!body?.trim())
+        throw new Error(
+          "valise memory add needs --body TEXT or --body-file FILE (- for stdin)."
+        );
+      const title = words.join(" ").trim() || (values["body-file"] && values["body-file"] !== "-" ? firstHeading(body) : null);
+      if (!title)
+        throw new Error(
+          "valise memory add needs a title: the claim in one sentence."
+        );
+      if (!values.tag?.length)
+        throw new Error("valise memory add needs at least one --tag.");
+      const result = await callTool(
+        "save_memory",
+        {
+          title,
+          body,
+          type: values.type,
+          tags: values.tag,
+          ...values.project ? { project: values.project } : {},
+          ...values.provenance ? { provenance: values.provenance } : {}
+        },
+        { creds }
+      );
+      emit(result);
+      done("Memory saved", result.id ?? "");
+      return;
+    }
+    case "bookmark": {
+      const { values, positionals } = parse(argv, {
+        title: { type: "string" },
+        notes: { type: "string" },
+        "notes-file": { type: "string" }
+      });
+      const [url, ...extra] = subcommand("bookmark", positionals, ["add"]);
+      if (!url || extra.length)
+        throw new Error("valise bookmark add takes one URL.");
+      new URL(url);
+      const notes = text(values, "notes");
+      const result = await callTool(
+        "save_source",
+        {
+          kind: "bookmark",
+          url,
+          ...values.title ? { title: values.title } : {},
+          ...notes ? { notes } : {},
+          ...values.project ? { project: values.project } : {},
+          ...values.tag ? { tags: values.tag } : {}
+        },
+        { creds }
+      );
+      emit(result);
+      done("Bookmark saved", result.id ?? url);
+      return;
+    }
+    case "upload": {
+      const { values, positionals: files } = parse(argv, {
+        title: { type: "string" },
+        description: { type: "string" }
+      });
+      if (!files.length)
+        throw new Error("valise upload needs at least one file.");
+      if (values.title && files.length > 1)
+        throw new Error("--title names one file; leave it out for several.");
+      const fields = {
+        ...values.title ? { title: values.title } : {},
+        ...values.description ? { description: values.description } : {},
+        ...values.project ? { project: values.project } : {},
+        ...values.tag ? { tags: values.tag } : {}
+      };
+      let refused = 0;
+      for (const file of files) {
+        try {
+          const result = await uploadFile(file, fields, { creds });
+          emit(result);
+          done(file, `${result.id} \xB7 ${result.size} bytes`);
+        } catch (error) {
+          refused += 1;
+          emit({ file, error: error.message });
+          failed(file, error.message);
+        }
+      }
+      if (files.length > 1)
+        console.error(
+          dim(
+            `
+  ${files.length - refused} of ${files.length} files stored.
+`
+          )
+        );
+      if (refused) process.exitCode = 1;
+      return;
+    }
+    case "call": {
+      const [name, json, ...extra] = argv;
+      if (!name || name.startsWith("-") || extra.length)
+        throw new Error("usage: valise call TOOL [JSON | -]");
+      const raw = json === "-" ? readFileSync5(0, "utf8") : json ?? "{}";
+      let args;
+      try {
+        args = JSON.parse(raw || "{}");
+      } catch {
+        throw new Error("The arguments must be one JSON object.");
+      }
+      if (args === null || typeof args !== "object" || Array.isArray(args))
+        throw new Error("The arguments must be one JSON object.");
+      emit(await callTool(name, args, { creds }));
+      return;
+    }
+  }
+}
+
+// clients/valise-cli/valise.mjs
+var USAGE = `valise: the Valise command line.
+
+  valise                         where setup stands, and the next command
+  valise login [--origin URL] [--write]
+                                 sign this machine in, once. --write also asks for the scopes
+                                 the todo, memory, bookmark and upload commands need
+  valise login --token - [--origin URL]
+                                 sign in without a browser: reads a token minted on the console's
+                                 Connections page from stdin. It holds the scopes ticked there
+  valise login --companion-name NAME --companion-scope SCOPES --companion-challenge S256
+                                 the same consent also grants NAME (the Mac app); prints its code as JSON on stdout
+  valise logout                  forget the sign-in
+  valise install [--origin URL]  sign in if needed, send existing sessions, then watch for new ones at login (macOS)
+  valise uninstall               stop watching
+  valise import [--client claude-code|codex|opencode]   send every session once
+  valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
+                                 send the sessions in copies or exports that Valise does not hold yet
+  valise watch [--log]           send sessions as they are written; what the login agent runs.
+                                 --log appends output to the log file, for an agent that cannot name it
+  valise status [--json]         the same facts as \`valise\`, tab-separated or as one JSON object, on stdout
+  valise otel-headers            {"Authorization":"Bearer \u2026"} for Claude Code's otelHeadersHelper
+  valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
+  valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
+
+  These write through Valise's tools and print each result as JSON on stdout. They use
+  VALISE_TOKEN (and VALISE_ORIGIN) when set, a token minted on Connections, which is how a
+  machine without a browser signs in; otherwise the sign-in from \`valise login --write\`.
+  --tag repeats. --body-file and --notes-file take - for stdin.
+
+  valise todo add TITLE --project P [--body TEXT | --body-file FILE] [--tag T]
+                                 file a to-do
+  valise memory add [TITLE] (--body TEXT | --body-file FILE) --tag T [--type insight] [--project P]
+                                 save one claim; TITLE defaults to the file's first # heading
+  valise bookmark add URL [--title T] [--notes TEXT | --notes-file FILE] [--project P] [--tag T]
+                                 save a bookmark
+  valise upload FILE... [--project P] [--tag T] [--title T] [--description D]
+                                 store files in the Library, one asset each
+  valise call TOOL [JSON | -]    call any Valise tool with a JSON object of arguments`;
+function usageFor(name) {
+  const lines = USAGE.split("\n");
+  const picked = [];
+  let taking = false;
+  for (const line of lines) {
+    if (/^ {2}valise\b/.test(line))
+      taking = line.startsWith(`  valise ${name}`);
+    else if (!/^ {3,}/.test(line)) taking = false;
+    if (taking) picked.push(line);
+  }
+  return picked.length ? picked.join("\n") : USAGE;
+}
+var NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  "claude-ai": "Claude",
+  chatgpt: "ChatGPT"
+};
+var [command, ...rest] = process.argv.slice(2);
+var flag = (name) => {
+  const i = rest.indexOf(`--${name}`);
+  if (i < 0) return void 0;
+  const value = rest[i + 1];
+  return value === void 0 || value.startsWith("--") ? true : value;
+};
+function companionFlags() {
+  const name = flag("companion-name");
+  const scope = flag("companion-scope");
+  const challenge = flag("companion-challenge");
+  if (name === void 0 && scope === void 0 && challenge === void 0)
+    return null;
+  if (![name, scope, challenge].every((v) => typeof v === "string"))
+    throw new Error(
+      "--companion-name, --companion-scope and --companion-challenge go together, each with a value."
+    );
+  return { name, scope, challenge };
+}
+async function signedIn() {
+  const config = readConfig();
+  await accessToken(config);
+  let refreshing = null;
+  const token = () => {
+    refreshing ??= accessToken(readConfig()).finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  };
+  const api = transcriptsApi(config.origin, token);
+  return { config, api };
+}
+async function importWithProgress({
+  config,
+  api,
+  clients = CLIENTS,
+  archive = void 0
+}) {
+  const sender = createSender({
+    config,
+    api,
+    onlyNew: Boolean(archive),
+    log: (line) => {
+      clearProgress();
+      console.error(dim(`    ${line}`));
+    }
+  });
+  const report = await runImport({
+    sender,
+    clients,
+    roots: archive ? { archive } : {},
+    onProgress: (r, session) => progress(
+      `Sending existing sessions  ${r.done}/${r.found}  ${dim(`${NAMES[session.client]} \xB7 ${r.sent} sent \xB7 ${r.held + r.unchanged} already in Valise \xB7 ${r.failed} failed`)}`,
+      { final: r.done === r.found }
+    )
+  });
+  clearProgress();
+  const summary = `${report.found} found: ${report.sent} sent, ${report.held + report.unchanged} already in Valise, ${report.empty} empty`;
+  if (report.failed)
+    failed(
+      `Sent existing sessions; ${report.failed} failed and ${archive ? "are sent if you run the same import again" : "are retried by the watcher"}`,
+      summary
+    );
+  else done("Sent existing sessions", summary);
+  return report;
+}
+async function main() {
+  if (command === "help" || command === "--help" || command === "-h") {
+    console.log(rest[0] ? usageFor(rest[0]) : USAGE);
+    return;
+  }
+  if (rest.includes("--help") || rest.includes("-h")) {
+    console.log(usageFor(command));
+    return;
+  }
+  switch (command) {
+    case void 0:
+      await setupChecklist();
+      break;
+    case "login": {
+      const token = flag("token");
+      if (token !== void 0) {
+        if (token !== "-")
+          throw new Error(
+            "--token reads the token from stdin: pipe it in and pass --token -."
+          );
+        if (process.stdin.isTTY)
+          console.error("Paste the token, then press Enter and Ctrl-D:");
+        const result2 = await loginWithToken({
+          origin: flag("origin"),
+          token: readFileSync6(0, "utf8")
+        });
+        done(
+          `Signed in with a token as device "${result2.device}"`,
+          result2.file
+        );
+        console.error(`
+  Next: ${bold("valise install")}
+`);
+        break;
+      }
+      const companion = companionFlags();
+      const result = await login({
+        origin: flag("origin"),
+        companion,
+        write: Boolean(flag("write"))
+      });
+      done(`Signed in as device "${result.device}"`, result.file);
+      if (result.companion) {
+        console.log(JSON.stringify(result.companion));
+        break;
+      }
+      console.error(`
+  Next: ${bold("valise install")}
+`);
+      break;
+    }
+    case "logout":
+      console.error(`Signed out. ${logout()} keeps the rest of the config.`);
+      break;
+    case "import": {
+      const client = flag("client");
+      const from = flag("from");
+      if (from === true) throw new Error("--from needs a directory.");
+      const known = from ? ARCHIVE_CLIENTS : CLIENTS;
+      if (client && !known.includes(client))
+        throw new Error(`--client is one of ${known.join(", ")}.`);
+      heading(
+        from ? `Sending sessions from ${from} to Valise` : "Sending sessions to Valise"
+      );
+      await importWithProgress({
+        ...await signedIn(),
+        clients: client ? [client] : known,
+        archive: from
+      });
+      break;
+    }
+    case "watch": {
+      if (flag("log")) appendOutputTo(paths().log);
+      const config = readConfig();
+      const refresh = () => accessToken(readConfig()).then(
+        () => null,
+        (error) => {
+          console.error(`valise: ${error.message}`);
+          return error instanceof SignInNeeded ? error.reason : void 0;
+        }
+      );
+      const api = transcriptsApi(
+        config.origin,
+        () => readConfig().auth?.access_token ?? ""
+      );
+      const watcher = watchSessions({
+        sender: createSender({ config, api }),
+        signInError: await refresh() ?? null
+      });
+      setInterval(
+        async () => watcher.signIn(await refresh()),
+        15 * 60 * 1e3
+      ).unref();
+      break;
+    }
+    case "install": {
+      heading("Setting up transcript capture");
+      const { config, api } = await signedIn().catch(async (error) => {
+        if (!(error instanceof SignInNeeded)) throw error;
+        todo(error.reason, "opening the sign-in page");
+        await login({ origin: flag("origin") });
+        return signedIn();
+      });
+      done("Signed in", `${config.origin} as device "${config.device}"`);
+      await importWithProgress({ config, api });
+      const result = await install({
+        // import.meta is empty in the packaged binary, which is its own program.
+        program: watchProgram({
+          entry: () => realpathSync(fileURLToPath(import.meta.url))
+        }),
+        step: done
+      });
+      notice([
+        "Every Claude Code, Codex and OpenCode session on this machine now goes to Valise,",
+        "in any directory: your messages, assistant text, thinking, system prompts,",
+        "tool names and tool errors. Successful tool output stays on this machine.",
+        `Stop with ${bold("valise uninstall")}. Log: ${result.log}`
+      ]);
+      break;
+    }
+    case "uninstall":
+      heading("Stopping transcript capture");
+      uninstall({ step: done });
+      console.error(dim("\n  Sessions already sent stay in Valise.\n"));
+      break;
+    case "status": {
+      const s = facts();
+      if (flag("json")) {
+        console.log(JSON.stringify(statusJson(s)));
+        break;
+      }
+      console.log(
+        [
+          ["origin", s.config.origin],
+          ["device", s.config.device],
+          ["config", configPath()],
+          [
+            "signed in",
+            s.config.auth ? s.config.auth.kind === "token" ? "yes, with a token" : "yes" : "no"
+          ],
+          ["sessions sent", s.sent],
+          ["login agent", s.installed ? LABEL : "not installed"],
+          ["watcher", s.running ? `running, pid ${s.beat.pid}` : "not running"],
+          [
+            "last sent",
+            s.beat?.last_sent_at ? new Date(s.beat.last_sent_at).toISOString() : "never"
+          ]
+        ].map((row) => row.join("	")).join("\n")
+      );
+      break;
+    }
+    case "otel-headers": {
+      const token = await accessToken();
+      process.stdout.write(
+        `${JSON.stringify({ Authorization: `Bearer ${token}` })}
+`
+      );
+      break;
+    }
+    case "otel-env": {
+      const base = readConfig().origin.replace(/\/+$/, "");
+      const env = {
+        CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+        OTEL_METRICS_EXPORTER: "otlp",
+        OTEL_LOGS_EXPORTER: "otlp",
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+        OTEL_EXPORTER_OTLP_ENDPOINT: `${base}/mcp/otlp`
+      };
+      process.stdout.write(
+        `${JSON.stringify({ otelHeadersHelper: "valise otel-headers", env }, null, 2)}
+`
+      );
+      break;
+    }
+    case "hooks": {
+      if (rest[0] !== "token") throw new Error("usage: valise hooks token");
+      const config = readConfig();
+      const token = await accessToken(config);
+      if (config.auth?.kind !== "token" && !String(config.auth?.scope ?? "").split(" ").includes("hooks:exec"))
+        throw new SignInNeeded("This machine's sign-in predates hooks:exec");
+      console.log(
+        JSON.stringify({
+          origin: config.origin,
+          device: config.device,
+          access_token: token,
+          expires_at: config.auth.expires_at
+        })
+      );
+      break;
+    }
+    default:
+      if (WRITE_COMMANDS.includes(command)) {
+        await runWriteCommand(command, rest);
+        break;
+      }
+      console.error(USAGE);
+      process.exit(1);
+  }
+}
+function facts() {
+  const config = readConfig();
+  const beat = readHeartbeat();
+  let sent = 0;
+  try {
+    sent = createSender({ config, api: null }).count();
+  } catch {
+  }
+  return {
+    config,
+    beat,
+    sent,
+    installed: existsSync2(paths().plist),
+    running: Boolean(beat?.pid && alive(beat.pid))
+  };
+}
+function appendOutputTo(file) {
+  mkdirSync3(path6.dirname(file), { recursive: true });
+  const out = createWriteStream(file, { flags: "a" });
+  const write2 = (...args) => out.write(`${format(...args)}
+`);
+  console.log = write2;
+  console.error = write2;
+}
+var iso = (ms) => ms ? new Date(ms).toISOString() : null;
+function statusJson(s) {
+  const beat = s.beat ?? {};
+  return {
+    origin: s.config.origin,
+    device: s.config.device,
+    config: configPath(),
+    signed_in: Boolean(s.config.auth),
+    sign_in: s.config.auth ? s.config.auth.kind ?? "oauth" : null,
+    scope: s.config.auth?.scope ?? null,
+    sessions_sent: s.sent,
+    agent: {
+      label: LABEL,
+      installed: s.installed,
+      plist: paths().plist
+    },
+    watcher: {
+      running: s.running,
+      pid: s.running ? beat.pid : null,
+      started_at: iso(beat.started_at),
+      last_pass_at: iso(beat.last_pass_at),
+      last_sent_at: iso(beat.last_sent_at),
+      last_error: beat.last_error ?? null,
+      sign_in_error: beat.sign_in_error ?? null
+    },
+    log: paths().log
+  };
+}
+function ago(ms) {
+  const minutes = Math.round((Date.now() - ms) / 6e4);
+  if (minutes < 1) return "just now";
+  if (minutes < 120) return `${minutes} min ago`;
+  return `${Math.round(minutes / 60)} h ago`;
+}
+async function setupChecklist() {
+  const s = facts();
+  heading("Valise transcript capture on this machine");
+  const steps = [
+    [
+      Boolean(s.config.auth),
+      "Signed in",
+      s.config.auth ? s.config.origin : "valise login"
+    ],
+    [
+      s.sent > 0,
+      "Existing sessions sent",
+      s.sent ? `${s.sent} sessions` : "valise install"
+    ],
+    [
+      s.installed,
+      "Watcher starts at login",
+      s.installed ? LABEL : "valise install"
+    ]
+  ];
+  for (const [ok, label, detail] of steps) (ok ? done : todo)(label, detail);
+  if (s.installed) {
+    if (s.running)
+      done(
+        "Watcher running",
+        `pid ${s.beat.pid} \xB7 last sent ${s.beat.last_sent_at ? ago(s.beat.last_sent_at) : "nothing new yet"}`
+      );
+    else
+      failed("Watcher not running; sessions wait until it does", paths().log);
+  }
+  if (s.running && s.beat.sign_in_error)
+    failed(
+      `${s.beat.sign_in_error}; sessions wait until you sign in again`,
+      "valise login"
+    );
+  const next = steps.find(([ok]) => !ok);
+  console.error(next ? `
+  Next: ${bold(next[2])}
+` : "");
+}
+main().catch((error) => {
+  clearProgress();
+  console.error(`valise: ${error.message}`);
+  process.exit(1);
+});

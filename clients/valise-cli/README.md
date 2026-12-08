@@ -141,6 +141,12 @@ file, which a Node single-executable needs: the Mac app ships the CLI that
 way (ADR-0027). A packaged `valise` installs a login agent that runs the
 binary itself rather than `node` and a script.
 
+The Claude Code plugin carries a second bundle, ESM this time,
+`clients/valise/cli/valise`, so a session with only the plugin, such as a
+cloud VM, has the CLI on PATH (ADR-0023, amendment of 2026-12-08). It is
+committed; after changing anything here, run `npm run plugin:cli`, or
+`test/clients/plugin-cli.test.ts` fails.
+
 ## Import
 
 `valise import [--client claude-code|codex|opencode]` sends every session

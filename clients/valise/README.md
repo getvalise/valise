@@ -468,6 +468,15 @@ the claude.ai account's plugins, one bearer token with `hooks:exec` and
 `transcripts:write`, and network access to Valise. It is written down,
 unverified, in `docs/operations/cloud-vm.md`.
 
+With `VALISE_TOKEN` set, the connector also signs in with that token, since
+OAuth cannot finish without a browser: `scripts/valise-headers.mjs` sends it
+as `Authorization`. The plugin carries the Valise CLI as `cli/valise`, and
+SessionStart adds `cli/` to the end of PATH through `CLAUDE_ENV_FILE`, so
+`valise upload`, `valise todo add` and the rest run in the session's shell.
+An installed `valise` comes first. The `valise-interfaces` skill tells the
+agent which to use. `cli/valise` is generated: after changing
+`clients/valise-cli`, run `npm run plugin:cli`.
+
 ## Trust
 
 This config file carries the same trust as `CLAUDE.md`, `AGENTS.md`, or any

@@ -45,7 +45,8 @@ say so explicitly for cloud sessions, which is what this step checks.
 1. On the console's **Connections** page, create a bearer token named for
    the environment (for example "Cloud VM"). Tick `hooks:exec`, so the
    runner can read the approved hooks and post run reports, and
-   `transcripts:write`, so the upload entries can send the session.
+   `transcripts:write`, so the upload entries can send the session. To let
+   the session write to Valise as well, tick the scopes in step 5 now.
    Copy it. It is shown once.
 2. At <https://claude.ai/code>, open the environment selector and edit the
    environment:
@@ -110,22 +111,28 @@ document marked unverified.
 
 ## 5. Write to-dos, memories, bookmarks and files from the session
 
-The session's agent can file into Valise through the plugin's MCP tools. For
-files, and for anything scripted, the Valise CLI does it from the shell with
-the same `VALISE_TOKEN`. It needs no `valise login`, which cannot finish on a
-VM because its sign-in page has to redirect to a browser on the same machine.
+From plugin 0.14.0 the session needs nothing installed for this:
 
-1. Tick the write scopes on the token, or mint a second one: `todos:write`
-   (and `todos:read`), `memories:write`, `sources:write`, `assets:write`.
-2. Install the CLI. In the environment's setup script, or once per session:
+- The plugin's MCP connector signs in with `VALISE_TOKEN`. Its
+  `headersHelper` (`scripts/valise-headers.mjs`) sends the token as
+  `Authorization`, and Claude Code then skips the OAuth sign-in, which
+  cannot finish on a VM. The agent gets Valise's tools: `create_todo`,
+  `save_memory`, `save_source`, `upload_asset`, `search` and the rest.
+- The plugin carries the CLI, bundled as `cli/valise`. Its SessionStart hook
+  adds that folder to the end of PATH through `CLAUDE_ENV_FILE`, so `valise`
+  runs in the session's shell with the same token.
+- The plugin's `valise-interfaces` skill tells the agent which to use: the
+  tools inside the conversation, the CLI for files on disk and scripts.
 
-   ```sh
-   git clone --depth 1 https://github.com/getvalise/valise /tmp/valise
-   npm install -g --install-links /tmp/valise/clients/valise-cli
-   ```
+Steps:
 
-   This needs Node 22 or later and `github.com` reachable.
-3. Write:
+1. Tick these scopes on the token from step 2 as well. The connector and
+   the CLI read the same `VALISE_TOKEN`, so it is one token:
+   `todos:read todos:write memories:write sources:write assets:write`, and
+   `search:read` for search.
+2. For a deployment other than `https://app.valise.run`, set
+   `VALISE_MCP_URL=https://<host>/mcp` beside `VALISE_ORIGIN`.
+3. Start a new session and ask for, for example:
 
    ```sh
    valise upload notes/*.md --project notes --tag notes
@@ -134,10 +141,32 @@ VM because its sign-in page has to redirect to a browser on the same machine.
    valise bookmark add https://example.com/post --notes "Why it matters."
    ```
 
-**Check:** `valise upload` prints one JSON line per file with an
-`asset:ast_…` id and `"state":"ready"`, and the files are in the console's
-Library. A 403 names the scope the token lacks. Checked against local dev on
-2026-12-07, not yet on a cloud VM.
+**Check:**
+
+- `/mcp` shows the `valise` server connected, not "needs authentication".
+- `command -v valise` prints a path inside the plugin's cache.
+- `valise upload` prints one JSON line per file with an `asset:ast_…` id and
+  `"state":"ready"`, and the files are in the console's Library.
+- A 403 names the scope the token lacks.
+
+Three things the documentation does not settle, which this check does:
+
+- A plugin's `headersHelper` runs "without the credential variables from
+  your environment, such as `ANTHROPIC_API_KEY`". The documentation does not
+  list them, so `VALISE_TOKEN` might not reach it. Then `/mcp` shows the
+  server failed or needs authentication. The CLI still works.
+- Whether `CLAUDE_ENV_FILE` is honoured in cloud sessions. If `valise` is not
+  found, install it from a clone instead: `git clone --depth 1
+  https://github.com/getvalise/valise /tmp/valise && npm install -g
+  --install-links /tmp/valise/clients/valise-cli` (Node 22 or later,
+  `github.com` reachable).
+- Whether a synced plugin's skills load in cloud sessions. The documentation
+  says so for terminal sessions only.
+
+The folder is `cli/`, not `bin/`. Claude Code puts a plugin's `bin/` on PATH
+by itself, but claude.ai and Cowork do not install a plugin that has one, and
+a cloud session gets the plugin through claude.ai
+(<https://code.claude.com/docs/en/plugins/manifest-reference.md>).
 
 ## Not covered
 
@@ -148,36 +177,3 @@ Library. A 403 names the scope the token lacks. Checked against local dev on
   host, keeping it out of the VM. The runner reads `VALISE_TOKEN` from the
   environment to decide that it has credentials, so this setup uses an
   environment variable.
-EOF
-cat >> docs/adr/0023-runnable-hooks.md <<'EOF'
-  - Correction, from Claude Code's documentation on 2026-11-30: a cloud
-    session does not add the marketplaces a repository's
-    `.claude/settings.json` lists, because that needs the workspace trust
-    dialog it never shows. The route under "Credentials on each kind of
-    machine" therefore does not work. The documented route is the claude.ai
-    account's plugins (claude.ai/customize/plugins), which sync to cloud
-    sessions. `docs/operations/cloud-vm.md` follows it and stays marked
-    unverified until the owner's check passes. Two other things are not
-    documented: whether `claude` is on a cloud VM's PATH, which the cloud
-    handoff needs, and whether SessionEnd fires there.
-EOF
-python3 - <<'EOF'
-p='clients/valise/README.md'
-s=open(p).read()
-a='\n## Trust'
-add='''
-### On a cloud VM
-
-Claude Code on the web runs a session in a discarded VM. The standard
-transcript upload hooks send its transcript to Valise: every 10 turns, and
-again at a clean exit. They act only where `VALISE_TOKEN` is set, so on a
-laptop, where `valise watch` sends sessions, they do nothing. The setup is
-the claude.ai account's plugins, one bearer token with `hooks:exec` and
-`transcripts:write`, and network access to Valise. It is written down,
-unverified, in `docs/operations/cloud-vm.md`.
-'''
-assert s.count(a)==1
-s=s.replace(a,add+a)
-open(p,'w').write(s)
-EOF
-echo ok

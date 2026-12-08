@@ -12,6 +12,9 @@
  * Code's, not a documented interface; when it is missing, as it is for
  * `claude -p`, the session falls back to `pid@host`, which still keeps two
  * processes apart.
+ *
+ * With `VALISE_TOKEN` set it also prints `Authorization`, the connector's
+ * sign-in on a machine without a browser.
  */
 import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -57,5 +60,13 @@ if (typeof session?.name === "string" && session.name !== "") {
 
 for (const [name, value] of Object.entries(headers)) {
   headers[name] = headerSafe(value);
+}
+
+// A cloud VM has no browser for the connector's OAuth sign-in. With a
+// console-minted token in VALISE_TOKEN, the connector signs in with it, and
+// Claude Code skips OAuth for this server. ADR-0023, amendment of 2026-12-08.
+const token = process.env.VALISE_TOKEN?.trim();
+if (token && /^[\x21-\x7e]+$/.test(token)) {
+  headers.Authorization = `Bearer ${token}`;
 }
 process.stdout.write(JSON.stringify(headers));

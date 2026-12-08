@@ -683,3 +683,28 @@ sandbox; the owner's reading is the control.
     unverified until the owner's check passes. Two other things are not
     documented: whether `claude` is on a cloud VM's PATH, which the cloud
     handoff needs, and whether SessionEnd fires there.
+- 2026-12-08, a cloud session writes to Valise with the plugin alone
+  (todo:tdo_ba8463e5-be80-4665-8de6-bf5295d6383a). The marketplace
+  installs `clients/valise` only, so a cloud session had no CLI and its
+  connector no sign-in it could finish. Plugin 0.14.0:
+  - `scripts/valise-headers.mjs` prints `Authorization: Bearer
+    $VALISE_TOKEN` when the variable is set. Claude Code's documentation
+    says a helper's `Authorization` header replaces OAuth for the server.
+    Elsewhere nothing changes; `VALISE_TOKEN` already marks a cloud VM.
+  - The CLI is bundled into the plugin as `cli/valise` by
+    `scripts/build-plugin-cli.mjs`, committed and checked fresh by
+    `test/clients/plugin-cli.test.ts`. SessionStart appends `cli/` to PATH
+    through `CLAUDE_ENV_FILE`, after what is there, so an installed `valise`
+    wins, and restores the file's executable bit. Not `bin/`: Claude Code
+    would add that to PATH itself, but claude.ai and Cowork do not install a
+    plugin that has one, and cloud sessions get the plugin from claude.ai.
+  - A plugin skill, `valise-interfaces`, says which interface fits which
+    job: the MCP tools in the conversation, the CLI for files and scripts,
+    the console, the Mac app.
+  One token now serves the hooks, the connector and the CLI, so it needs
+  the write scopes beside `hooks:exec` and `transcripts:write`.
+  Unverified on a real VM: whether `VALISE_TOKEN` reaches a plugin's
+  helper (the documentation strips unnamed "credential variables"),
+  whether `CLAUDE_ENV_FILE` is honoured there, and whether synced plugin
+  skills load there. `docs/operations/cloud-vm.md`, step 5, checks each.
+  Owner request of 2026-12-08.
