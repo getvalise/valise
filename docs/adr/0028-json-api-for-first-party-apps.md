@@ -92,7 +92,7 @@ todos:read todos:write sources:read sources:write assets:read`.
 The person approves both grants once. The menu's Sign in… runs the engine's
 sign-in with the app as its companion:
 
-1. The app makes a PKCE verifier and runs `valise login --companion-name
+1. The app makes a PKCE verifier and runs `valise login --write --companion-name
    "Valise for Mac" --companion-scope "<scopes>" --companion-challenge
    <S256 of the verifier>`.
 2. The engine registers its own client and the app's on one loopback
@@ -217,3 +217,7 @@ window; Open in Browser opens the console.
   /mcp/app/todos/{id}` gained `taskItems`, the source line of each task box.
   The board takes the arrow keys, Return and Escape, and a click on its
   background closes the inspector. Owner request of 2026-12-07.
+- 2026-12-08, step 1 of "One consent issues both grants" passes `--write`,
+  so the engine's half of the consent asks for the CLI's write scopes too
+  (ADR-0027, amendment of 2026-12-08). The consent page lists them under the
+  Valise CLI; the app's scopes are unchanged. Owner request of 2026-12-08.

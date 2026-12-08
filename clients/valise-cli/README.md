@@ -208,9 +208,10 @@ The credential:
   `memories:write`, `sources:write`, `assets:write`. This is the sign-in for a
   cloud VM or CI, where `valise login` cannot open a browser;
   `docs/operations/cloud-vm.md`.
-- Otherwise the CLI's own sign-in, after `valise login --write`. A plain
-  `valise login` holds only the transcript scopes, and these commands answer
-  403 with the scope they lack.
+- Otherwise the CLI's own sign-in, after `valise login --write`, or after
+  the Mac app's Sign in…, which passes `--write`. A plain `valise login`
+  holds only the transcript scopes, and these commands answer 403 with the
+  scope they lack.
 
 On a machine without the CLI, install it from a clone (Node 22 or later):
 

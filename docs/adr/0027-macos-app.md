@@ -247,3 +247,12 @@ clients suite like the rest of the CLI.
   Allow returns a code for each. Each program still exchanges and refreshes
   only its own grant, and Connections still shows two rows per Mac.
   ADR-0028, "One consent issues both grants".
+- 2026-12-08, the engine's grant from the app's Sign in… includes the write
+  scopes. The app runs `valise login --write` with its companion, so the
+  engine holds `todos:read todos:write memories:read memories:write
+  sources:read sources:write assets:read assets:write` beside the transcript
+  scopes, and `valise todo|memory|bookmark|upload` work in Terminal on a Mac
+  set up by the app (ADR-0022, amendment of 2026-12-07). The app's own grant
+  is unchanged. A Mac signed in before this holds the narrower grant until
+  Sign out and Sign in… again; the commands answer 403 and say so. Owner
+  request of 2026-12-08.

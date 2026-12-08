@@ -60,6 +60,12 @@ agent, and the app remembers that it is off. Quitting the app leaves the
 watcher running. Sign out forgets the window's grant and runs `valise
 logout`.
 
+Sign in… runs `valise login --write`, so the engine's grant also holds the
+write scopes and `valise todo add`, `memory add`, `bookmark add` and `upload`
+work in Terminal through the `valise` the app links. A Mac signed in before
+2026-12-08 holds the transcript scopes only: Sign out, then Sign in…, to
+widen it.
+
 After a new build replaces the app, open it once: launchd refuses to start
 an engine whose ad-hoc signature differs from the build that registered the
 watcher, so the app registers it again on launch.

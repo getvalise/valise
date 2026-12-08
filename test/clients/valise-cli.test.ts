@@ -1158,6 +1158,22 @@ describe("two-program sign-in", () => {
     });
   });
 
+  it("asks for the write scopes for itself, not the companion, when the app signs in with --write", async () => {
+    process.env.VALISE_HOME = mkdtempSync(path.join(tmpdir(), "valise-auth-"));
+    const { login, CLI_SCOPES, WRITE_SCOPES } = await cli("auth.mjs");
+    const valise = await fakeValise();
+    await login({
+      origin: valise.origin,
+      openBrowser: browse,
+      companion,
+      write: true,
+    });
+    valise.close();
+    const asked = valise.authorized();
+    expect(asked?.get("scope")).toBe(`${CLI_SCOPES} ${WRITE_SCOPES}`);
+    expect(asked?.get("companion_scope")).toBe(companion.scope);
+  });
+
   it("signs in alone without a companion, and fails when a companion's code does not come back", async () => {
     process.env.VALISE_HOME = mkdtempSync(path.join(tmpdir(), "valise-auth-"));
     const { login } = await cli("auth.mjs");
