@@ -181,13 +181,14 @@ final class AppModel: ObservableObject {
 
   /// One consent for both programs (ADR-0028): the engine signs itself in
   /// and carries the app as its companion, then prints the app's code, which
-  /// only this verifier exchanges.
+  /// only this verifier exchanges. `--write` gives the engine the write
+  /// scopes too, so `valise todo|memory|bookmark|upload` work in Terminal.
   func signIn() {
     act("Waiting for you to allow Valise in the browser…") { [self] engine in
       let pkce = PKCE()
       let run = try await engine.run([
-        "login", "--companion-name", appClientName, "--companion-scope", appScopes,
-        "--companion-challenge", pkce.challenge,
+        "login", "--write", "--companion-name", appClientName,
+        "--companion-scope", appScopes, "--companion-challenge", pkce.challenge,
       ])
       guard run.exitCode == 0 else { return run.lastLine }
       refusedSignIn = nil

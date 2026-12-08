@@ -90,7 +90,7 @@ export async function callTool(name, args, { creds = credentials() } = {}) {
       `${creds.source} lacks the scope ${scope ?? `${name} needs`} (403). ${
         creds.source === "VALISE_TOKEN"
           ? "Mint a token on Connections with that scope ticked."
-          : "Mint a token on Connections with that scope ticked and run `valise login --token -`, or run `valise login --write` where a browser can open."
+          : "Mint a token on Connections with that scope ticked and run `valise login --token -`, or run `valise login --write` where a browser can open. With the Valise app, Sign out and Sign in… from its menu does the same."
       }`,
     );
   }
