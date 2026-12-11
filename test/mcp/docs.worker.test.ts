@@ -600,11 +600,10 @@ describe("races the reads cannot see", () => {
         "agent",
         agent,
       ),
-    ).rejects.toThrow(
-      new DocRefused(
-        `${id} is archived. Restore it with save_doc archived: false first.`,
-      ),
-    );
+    ).rejects.toMatchObject({
+      message: `${id} is archived. Restore it with save_doc archived: false first.`,
+      reason: "archived",
+    });
     const doc = await readDoc(db, "local", docId);
     expect(doc).toMatchObject({ revision: 1, body: BODY, title: "Cache plan" });
     expect(await count("SELECT COUNT(*) AS n FROM doc_revisions")).toBe(1);
@@ -694,6 +693,17 @@ describe("patches keep the edges of a doc", () => {
     });
     expect((await ok("fetch", { id })).text).toContain(
       "    const x = 1;\n\nOther text",
+    );
+  });
+});
+
+describe("console links", () => {
+  it("names the doc's console page in save_doc and fetch", async () => {
+    const saved = await ok("save_doc", { title: "Linked", body: "Some text" });
+    const docId = (saved.id as string).slice("doc:".length);
+    expect(saved.url).toMatch(new RegExp(`/docs/${docId}$`));
+    expect((await ok("fetch", { id: saved.id })).url).toMatch(
+      new RegExp(`/docs/${docId}$`),
     );
   });
 });

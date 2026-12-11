@@ -426,7 +426,7 @@ export default function DocPage({
           ) : null}
           {editingBody ? (
             <BodyEditor
-              action={path}
+              action={`${path}?edit=body`}
               body={doc.revision === (viewing ?? doc.revision) ? body : body}
               cancelHref={path}
               refused={bodyRefused}
@@ -452,6 +452,7 @@ export default function DocPage({
           <ThreadList
             action={path}
             docId={doc.docId}
+            key={`${doc.docId}:${viewing ?? "head"}`}
             markers={markers}
             readOnly={readOnly}
             replying={replying}
@@ -507,9 +508,14 @@ export default function DocPage({
               count={doc.revision}
               href={`${path}?history=1`}
               lastSavedAt={doc.updatedAt}
-              onClose={() =>
-                navigate(path, { replace: true, preventScrollReset: true })
-              }
+              onClose={() => {
+                // A row's link already left the modal for ?revision=n; the
+                // dialog's close event must not send the page back.
+                const now = (globalThis as { location?: { search: string } })
+                  .location?.search;
+                if (new URLSearchParams(now ?? "").get("history") === "1")
+                  navigate(path, { replace: true, preventScrollReset: true });
+              }}
               open={historyOpen}
               title={doc.title}
               versions={(revisions ?? []).map((row) => ({
@@ -575,7 +581,7 @@ export default function DocPage({
       </div>
       {commenting && !readOnly ? (
         <CommentModal
-          action={path}
+          action={`${path}?comment=new`}
           closeHref={path}
           docId={doc.docId}
           refused={commentRefused}
@@ -584,7 +590,7 @@ export default function DocPage({
       ) : null}
       {commentRefused && !commenting ? (
         <CommentModal
-          action={path}
+          action={`${path}?comment=new`}
           closeHref={path}
           docId={doc.docId}
           refused={commentRefused}

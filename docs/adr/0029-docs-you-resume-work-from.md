@@ -8,6 +8,37 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-11, slice 3 (todo:tdo_09b32685-01cd-4f17-9068-2811cadb5981). The
+  console shipped as the interaction contract describes, with these
+  particulars.
+  - Refs are read-only in the console: a `todo` ref renders as its mention
+    card, a URL as a link, anything else as code. An agent writes them with
+    `save_doc`; an owner who needs to change one asks an agent. The details
+    editors cover title, project and tags.
+  - `doc` joins `itemPath`, so `fetch` of a doc carries `url`, and
+    `save_doc`'s result gains `url`, `/docs/<doc id>` on the caller's
+    origin (ADR-0003, amendment of the same date).
+  - The history modal is `VersionHistory`, as everywhere else in the
+    console: selecting a row shows its note, and "Open revision n" goes to
+    `?revision=n`.
+  - Markers are placed on the server from `anchorQuote` over `docText`. The
+    tint is placed in the browser by running `anchorQuote` again over the
+    page's own text, so the two agree by rule rather than by carried
+    offsets.
+  - `docText` skips whitespace text whose parent is a table, `thead`,
+    `tbody`, `tfoot` or `tr`, because React renders none there. The corpus
+    test in `test/ui/docs.spec.ts`, over the files in
+    `test/ui/fixtures/doc-corpus/`, found it: prose, lists, task lists, a
+    table, code, nested quotes, a to-do mention, raw HTML, an image and
+    edge cases each equal `indexText` in Chromium.
+  - Server time: a 98,670-character body with 10 open threads was served in
+    196 to 252 ms across three runs, to Playwright against `wrangler dev`
+    on a laptop. Production has not been measured.
+  - A quote the console's comment form sends is refused with console copy
+    per reason: stale ("The text changed since you opened this page. Reload
+    to comment on the current text."), ambiguous, missing and archived. A
+    stale refusal keeps the comment's body and drops the quote.
+
 - 2026-12-11, slice 2 (todo:tdo_3d9662ad-cb8c-4a7c-b9a0-e160ea1b5fd9). The
   data and MCP half shipped as written, with these particulars.
   - `save_doc`'s result and `fetch` carry no `url` until slice 3 serves

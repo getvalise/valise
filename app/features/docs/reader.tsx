@@ -4,6 +4,7 @@ import { useHydrated, ViaFetcher } from "~/components/editable";
 import { Markdown } from "~/components/markdown";
 import { Modal } from "~/components/modal";
 import { Button } from "~/components/ui/button";
+import { anchorQuote } from "~/concepts/doc-text";
 import type { DocThread } from "~/concepts/docs";
 import { type Marker, rehypeDocMarkers } from "~/features/docs/markers";
 import { ReaderBody } from "~/features/library/reader";
@@ -183,9 +184,12 @@ export function DocBody({
     if (!api || !at) return;
     const index = indexText(at);
     const ranges = anchored
-      .map((thread) =>
-        rangeOf(index, { start: thread.start ?? 0, end: thread.end ?? 0 }),
-      )
+      .map((thread) => {
+        // Placed again against the page's own text, by the server's rule,
+        // so the tint lands where the marker does.
+        const place = anchorQuote(index.text, thread);
+        return place ? rangeOf(index, place) : null;
+      })
       .filter((range): range is QuoteRange => range !== null);
     api.highlights.set(PAINT, new api.Highlight(...ranges));
     return () => api.highlights.delete(PAINT);
@@ -202,10 +206,9 @@ export function DocBody({
         : null;
     const thread = id ? anchored.find((t) => t.threadId === id) : undefined;
     if (!api || !at || !thread) return;
-    const range = rangeOf(indexText(at), {
-      start: thread.start ?? 0,
-      end: thread.end ?? 0,
-    });
+    const index = indexText(at);
+    const place = anchorQuote(index.text, thread);
+    const range = place ? rangeOf(index, place) : null;
     if (range) api.highlights.set(ACTIVE, new api.Highlight(range));
     return () => api.highlights.delete(ACTIVE);
   }, [location.hash, paintKey]);

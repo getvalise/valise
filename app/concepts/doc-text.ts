@@ -27,6 +27,8 @@ export type HastNode = {
   children?: HastNode[];
 };
 
+const TABLE_PARTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+
 /** A text or raw node, where its text starts, and its ancestors, root first. */
 export type HastSegment = { node: HastNode; start: number; path: HastNode[] };
 
@@ -54,6 +56,15 @@ export function hastText(tree: HastNode): {
   const walk = (node: HastNode, owner: HastNode, path: HastNode[]): void => {
     if (node.type === "text" || node.type === "raw") {
       if (!node.value) return;
+      // React renders no whitespace text inside a table's own elements, as
+      // hast-util-to-jsx-runtime drops it, so neither does the page.
+      const parent = path.at(-1);
+      if (
+        parent?.type === "element" &&
+        TABLE_PARTS.has(parent.tagName ?? "") &&
+        !node.value.trim()
+      )
+        return;
       if (block !== null && owner !== block && !/\s$/.test(text)) text += "\n";
       block = owner;
       segments.push({ node, start: text.length, path });
