@@ -36,6 +36,7 @@ The number is read off this directory, so two parallel sessions can take the sam
 | [0022](0022-transcripts-concept-and-cli-grant.md) | Transcripts as a concept, distilled turns read from an R2 log, counts and named ids in D1; written by a Valise CLI holding a scoped per-machine OAuth grant. |
 | [0024](0024-opentelemetry-in-r2-for-motherduck.md) | OTel from agents and Valise's MCP spans as raw OTLP JSON in R2 for MotherDuck; 90-day expiry, removed members purged nightly, joined to transcripts on session id. |
 | [0026](0026-pages-published-from-stored-html.md) | An HTML file opens as a page for its owner and can be shared at an unguessable link, run in an opaque-origin CSP sandbox on `pages.valise.run`; files keep versions; a bookmark's snapshot belongs to the bookmark. |
+| [0029](0029-docs-you-resume-work-from.md) | Docs: a markdown body with append-only revisions that agents and the owner edit under a revision check, with comment threads anchored to quotes of the rendered text; what a session resuming from a doc receives. |
 
 ## Memory decisions
 

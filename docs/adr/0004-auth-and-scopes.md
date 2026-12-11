@@ -19,6 +19,19 @@ claude.ai and ChatGPT connectors expect OAuth with PKCE and dynamic client regis
 
 ## Amendments
 
+- 2026-12-11, docs. ADR-0029 adds `docs:read` and `docs:write`, stored in
+  `bearer_token_grants` like every scope after the first seven, and part of
+  the whole-case grant. `save_doc` and `comment_doc` need `docs:write`.
+  `fetch` and `search` read docs under `search:read`, as they read every
+  concept. `docs:read` has no tool yet; it ships with `docs:write` so a later
+  listing tool does not ask every client to consent a second time. A
+  whole-case grant issued before the scope existed lacks it, and its client
+  consents again once by reconnecting. A client that names its scopes holds
+  exactly what it named, so reconnecting does not help it: the CLI's
+  `WRITE_SCOPES`, which the Mac app's sign-in also asks for, gains
+  `docs:read docs:write`, and a console-minted token holds them only when
+  minted with them.
+
 - 2026-11-25, `hooks:exec`, the first scope a client holds only by naming it.
   ADR-0023 adds `hooks:exec`: it reads the hook manifest, which hands out
   approved code to run, and posts run reports. `NAMED_ONLY_SCOPES` in
