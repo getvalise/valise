@@ -1130,6 +1130,30 @@ export async function rankSkillTools(
   return results.map((row) => row.name);
 }
 
+/**
+ * The skills a body points the reader to, in the order it first does, from
+ * `candidates`. Names such as `how`, `why` and `recall` are ordinary words,
+ * so a bare word is not a mention; a name counts written as `**name**`,
+ * `` `name` ``, `/name`, or followed by " skill", the forms skill bodies use
+ * to send the reader to another skill. ADR-0005, amendment of 2026-12-11.
+ */
+export function skillsNamedIn(
+  body: string,
+  candidates: readonly string[],
+): string[] {
+  const found: { name: string; at: number }[] = [];
+  for (const name of candidates) {
+    const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const at = body.search(
+      new RegExp(
+        `\\*\\*${n}\\*\\*|\`${n}\`|(?<![\\w/.-])/${n}(?![\\w-])|(?<![\\w-])${n} skill\\b`,
+      ),
+    );
+    if (at >= 0) found.push({ name, at });
+  }
+  return found.sort((a, b) => a.at - b.at).map((entry) => entry.name);
+}
+
 export type SkillUsage = {
   /** Calls to the skill's own `skill_{name}` tool. */
   asTool: number;

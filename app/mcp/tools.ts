@@ -31,7 +31,11 @@ import type { Provenance } from "~/concepts/memories";
 import { MemorySubjectError } from "~/concepts/memories";
 import { checkMemoryDraft } from "~/concepts/memory-gate";
 import { MemoryLinkError } from "~/concepts/memory-links";
-import type { getSkill } from "~/concepts/skills";
+import {
+  type getSkill,
+  SKILL_TOOL_LIMIT,
+  skillsNamedIn,
+} from "~/concepts/skills";
 import { SOURCE_COVERAGE } from "~/concepts/sources";
 import type { ProjectBrief } from "~/concepts/startup-brief";
 import {
@@ -821,7 +825,7 @@ export async function createServer(
       const skill = await store.skills.get(name, version);
       if (skill === null)
         return toolError(`No active skill exists for ${name}.`);
-      return textResult(skillOutput(skill));
+      return textResult(await loadedSkillOutput(store, skill));
     },
   );
 
@@ -1419,7 +1423,7 @@ async function registerSkillTools(
         const current = await store.skills.get(skill.name);
         if (current === null)
           return toolError(`No active skill exists for ${skill.name}.`);
-        return textResult(skillOutput(current));
+        return textResult(await loadedSkillOutput(store, current));
       },
     );
   }
@@ -2121,6 +2125,30 @@ function todoFailure(
 ) {
   const holder = failure.holder ? ` Current holder: ${failure.holder}.` : "";
   return toolError(`${id}: ${failure.reason}.${holder}`);
+}
+
+/**
+ * A skill read to be followed. `tools/list` carries only the most-used
+ * skills as tools, so a body that sends the reader to another skill can
+ * name one the client has no tool for; `other_skills` says which, and how
+ * to load them. ADR-0005, amendment of 2026-12-11.
+ */
+async function loadedSkillOutput(
+  store: TenantStore,
+  skill: Awaited<ReturnType<typeof getSkill>> & {},
+) {
+  const output = skillOutput(skill);
+  const ranked = await store.skills.ranked();
+  const tools = new Set(ranked.slice(0, SKILL_TOOL_LIMIT));
+  const others = skillsNamedIn(
+    skill.body,
+    ranked.filter((name) => name !== skill.name && !tools.has(name)),
+  );
+  if (others.length === 0) return output;
+  return {
+    ...output,
+    other_skills: `Skills named here that are not tools in this session: ${others.join(", ")}. Load each with get_skill.`,
+  };
 }
 
 function skillOutput(skill: Awaited<ReturnType<typeof getSkill>> & {}) {

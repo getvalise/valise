@@ -65,6 +65,54 @@ describe("skill tools in tools/list", () => {
   });
 });
 
+// ADR-0005, amendment of 2026-12-11.
+describe("a loaded skill names the skills it sends you to that are not tools", () => {
+  it("lists mentioned skills outside tools/list, in body order, and nothing else", async () => {
+    for (const name of ["how", "arena", "why"])
+      await tool("publish_skill", { body: skillBody(name) });
+    // Ten skills with loads take every tool slot; how and arena have none.
+    const fillers = Array.from(
+      { length: SKILL_TOOL_LIMIT },
+      (_, n) => `filler-${String(n).padStart(2, "0")}`,
+    );
+    for (const name of fillers) {
+      await tool("publish_skill", { body: skillBody(name) });
+      await tool(`skill_${name}`, {});
+      await tool(`skill_${name}`, {});
+    }
+    const listed = await skillTools();
+    expect(listed).not.toContain("skill_how");
+    expect(listed).not.toContain("skill_arena");
+    expect(listed).toContain("skill_filler-05");
+
+    await tool("publish_skill", {
+      body: `---
+name: router
+description: Routes to other skills.
+---
+
+Run \`arena\` for candidates, then the **how** skill. Use /filler-05 to check.
+Ask why it matters; that word is not a mention.
+`,
+    });
+    // filler-05 is a tool, so it is left out; so is router itself.
+    for (const call of [
+      tool("get_skill", { name: "router" }),
+      tool("skill_router", {}),
+    ]) {
+      const result = await call;
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent?.other_skills).toBe(
+        "Skills named here that are not tools in this session: arena, how. Load each with get_skill.",
+      );
+    }
+
+    // A skill that names none leaves the field out.
+    const plain = await tool("get_skill", { name: "filler-00" });
+    expect(plain.structuredContent).not.toHaveProperty("other_skills");
+  });
+});
+
 // ADR-0003, amendment of 2026-11-15.
 describe("to-do results leave out what says nothing", () => {
   it("sends a fresh to-do's fetch without nulls, empty lists, relations or a token", async () => {

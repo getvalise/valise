@@ -1145,6 +1145,12 @@ export const getSkillOutput = z.looseObject({
   files: z.array(bundleManifestEntry),
   sha256: z.string(),
   created_at: z.number(),
+  other_skills: z
+    .string()
+    .optional()
+    .describe(
+      "Other skills this one sends you to that are not tools in this session, and how to load them.",
+    ),
 });
 
 export const publishSkillOutput = getSkillOutput;
