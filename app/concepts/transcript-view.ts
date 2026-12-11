@@ -370,10 +370,11 @@ export function spanLabel(seconds: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-/** A Valise item a turn names: `todo:tdo_…`, `memory:mem_…`, `skill:…`. */
+/** A Valise item a turn names: `todo:tdo_…`, `memory:mem_…`, `subject:sub_…`, `doc:doc_…`. */
 export type ItemMention = { id: string; position: number };
 
-const ITEM_ID = /\b(todo:tdo_[\w-]+|memory:mem_[\w-]+|subject:sub_[\w-]+)/g;
+const ITEM_ID =
+  /\b(todo:tdo_[\w-]+|memory:mem_[\w-]+|subject:sub_[\w-]+|doc:doc_[\w-]+)/g;
 
 /** Every Valise id the turns name, first mention first, each once. */
 export function itemMentions(

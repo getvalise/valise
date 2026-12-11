@@ -64,7 +64,7 @@ var SignInNeeded = class extends Error {
   }
 };
 var CLI_SCOPES = "search:read transcripts:write transcripts:read telemetry:write hooks:exec";
-var WRITE_SCOPES = "todos:read todos:write memories:read memories:write sources:read sources:write assets:read assets:write";
+var WRITE_SCOPES = "todos:read todos:write memories:read memories:write sources:read sources:write assets:read assets:write docs:read docs:write";
 var CLIENT_NAME = "Valise CLI";
 async function login({
   origin,

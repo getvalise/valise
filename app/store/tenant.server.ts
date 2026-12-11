@@ -69,6 +69,7 @@ import { type SearchFilters, search } from "~/search/query";
 import { readRecallGate, recall, recordRecallInjection } from "~/search/recall";
 import { vectorDeferral } from "~/search/vector-outbox";
 import { activityStore, fileStore, hookStore } from "./activity.server";
+import { docStore } from "./docs.server";
 import { libraryStore } from "./library.server";
 import {
   controlDatabase,
@@ -374,6 +375,7 @@ function memoryStore(
     }),
     library: libraryStore(data, userId, provenance),
     sources: sourceStore(data, userId, provenance),
+    docs: docStore(data, userId, provenance),
     transcripts: transcriptStore(data, userId, provenance),
     memories: Object.freeze({
       save: (input: Parameters<typeof saveMemory>[1]) =>

@@ -332,7 +332,7 @@ describe("turns in R2", () => {
     {
       kind: "tool_call",
       toolName: "mcp__plugin_valise_valise__fetch",
-      text: "id: todo:tdo_abc and memory:mem_def",
+      text: "id: todo:tdo_abc and memory:mem_def, resuming from doc:doc_ghi",
       at: 1700000040,
     },
   ];
@@ -360,7 +360,11 @@ describe("turns in R2", () => {
       toolCalls: 2,
       errors: 1,
     });
-    expect(await mentions(id)).toEqual(["memory:mem_def", "todo:tdo_abc"]);
+    expect(await mentions(id)).toEqual([
+      "doc:doc_ghi",
+      "memory:mem_def",
+      "todo:tdo_abc",
+    ]);
     const log = await env.BUNDLES.get(mirrorKey(result.transcript));
     expect(log?.checksums.sha256).toBeDefined();
     expect(

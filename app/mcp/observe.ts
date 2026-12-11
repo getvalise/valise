@@ -129,6 +129,8 @@ const ID_ARGUMENT = new Set([
   "complete_todo",
   "comment_todo",
   "edit_todo_tags",
+  "save_doc",
+  "comment_doc",
 ]);
 
 /** Tools that answer with the id of the item they created or resolved. */
@@ -138,6 +140,7 @@ const ID_RESULT = new Set([
   "save_subject",
   "publish_skill",
   "get_skill",
+  "save_doc",
 ]);
 
 /**

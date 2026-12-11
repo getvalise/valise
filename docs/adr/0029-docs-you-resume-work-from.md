@@ -6,6 +6,37 @@ Amends: ADR-0003 (`save_doc` and `comment_doc`; `fetch` takes `doc:`;
 `search` takes `type: doc`; `get_brief` gains `docs`), ADR-0004 (`docs:read`
 and `docs:write`).
 
+## Amendments
+
+- 2026-12-11, slice 2 (todo:tdo_3d9662ad-cb8c-4a7c-b9a0-e160ea1b5fd9). The
+  data and MCP half shipped as written, with these particulars.
+  - `save_doc`'s result and `fetch` carry no `url` until slice 3 serves
+    `/docs/<doc id>`, so no answer points at a page that does not exist yet.
+    Slice 3 adds `doc` to `itemPath`, and both gain the link.
+  - A thread in `fetch` is `{ id, quote, prefix, suffix, anchored, revision,
+    state, waiting_on, comments }`, with `resolved_by` on a resolved one and
+    `older_comments` when comments were left out. `id` is the bare `dth_…`
+    that `comment_doc`'s `thread` takes. A comment's `by` is "You" for the
+    owner and the agent's byline otherwise. Resolved threads come under
+    `resolved`, and `next_cursor` is an offset into them.
+  - `type: "doc"` joins `PROJECTED_CONCEPTS`, not `include_library`: a doc
+    is the owner's working record, not a library item, and the library
+    set's meaning stays what clients cached.
+  - Rule 4 of `anchorQuote` treats a stored prefix that is empty because the
+    quote opened the text as shared only where the occurrence still opens
+    the text, and an empty suffix the same at the end. Otherwise a quote
+    taken from the first words of a doc would follow any copy of itself.
+  - `remarkTodoMentions` moved to `app/concepts/markdown-mentions.ts` so
+    `docText` and the console's renderer import one plugin without React.
+    `edit_memory`'s span edits moved to `app/concepts/span-patch.ts`, which
+    `save_doc`'s `patch` shares; the core memory's refusals read as before.
+  - The Playwright corpus test that `docText` equals `indexText` moves to
+    slice 3, which adds `data-quote-skip` to the mention card it depends on.
+    Unit tests in `test/clients/anchor-quote.test.ts` cover `docText` and
+    `anchorQuote`.
+  - `transcript-context.ts`'s mention pre-filter learns `doc:doc_`, so a
+    session that names a doc is indexed like one that names a to-do.
+
 ## Context
 
 Work in Valise resumes from a transcript today: a new session reads what an

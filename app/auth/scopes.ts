@@ -12,6 +12,8 @@ export const MCP_SCOPES = [
   "assets:write",
   "sources:read",
   "sources:write",
+  "docs:read",
+  "docs:write",
   "transcripts:read",
   "transcripts:write",
   "hooks:exec",

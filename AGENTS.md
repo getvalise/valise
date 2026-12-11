@@ -265,8 +265,8 @@ it for you.
   regenerating either file drops them. Later migrations are new files; neither
   is edited again. App code reads and writes `search_docs` only (ADR-0015,
   amendment of 2026-10-21).
-- **`skill_versions` and `memory_revisions` are append-only.** Rows are never
-  updated and never deleted.
+- **`skill_versions`, `memory_revisions`, `doc_revisions` and `doc_comments`
+  are append-only.** Rows are never updated and never deleted.
 - **Every MCP path records its call.** A new transport, or an early return
   added before `dispatch` in `workers/mcp.ts`, has to go through
   `observeCall()` from `app/mcp/observe.ts`. A path that skips it answers

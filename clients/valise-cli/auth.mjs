@@ -35,7 +35,7 @@ export const CLI_SCOPES =
  * sign-in still asks for none of it.
  */
 export const WRITE_SCOPES =
-  "todos:read todos:write memories:read memories:write sources:read sources:write assets:read assets:write";
+  "todos:read todos:write memories:read memories:write sources:read sources:write assets:read assets:write docs:read docs:write";
 const CLIENT_NAME = "Valise CLI";
 
 /**
