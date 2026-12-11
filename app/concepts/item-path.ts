@@ -16,6 +16,9 @@ export function itemPath(id: string): string | null {
   // A subject has its own page rather than a pane on a list.
   const subject = /^subject:(sub_[\w-]+)$/.exec(id);
   if (subject) return `/memories/subjects/${subject[1]}`;
+  // A doc is a reading page, not a pane. ADR-0029.
+  const doc = /^doc:(doc_[\w-]+)$/.exec(id);
+  if (doc) return `/docs/${doc[1]}`;
   // A session opens in Activity's transcripts pane, at a message if named.
   const transcript = transcriptTurnRef(id);
   if (transcript)

@@ -70,6 +70,7 @@ test("every console route keeps one shell, the palette, and fits from desktop to
     for (const path of [
       "/todos",
       "/memories",
+      "/docs",
       "/skills",
       "/library",
       "/connections",
@@ -322,7 +323,7 @@ test("opens a tall dialog at its first controls on a narrow screen", async ({
 
 test("a phone gives the page at least 90% of its width", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const path of ["/todos", "/memories", "/skills", "/library"]) {
+  for (const path of ["/todos", "/memories", "/docs", "/skills", "/library"]) {
     await goto(page, path);
     const box = await page.locator(".workspace").boundingBox();
     expect(box?.width, path).toBeGreaterThanOrEqual(390 * 0.9);

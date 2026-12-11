@@ -40,6 +40,9 @@ export function Markdown({
             // A `todo:tdo_…` in the text is a to-do's card, not a link out.
             a: ({ node, ...props }) => {
               const mention = node?.properties?.dataMention;
+              // A doc's thread marker links within the page.
+              if (node?.properties?.dataMarker !== undefined)
+                return <a {...props} />;
               return typeof mention === "string" ? (
                 <TodoMentionCard id={mention} />
               ) : (

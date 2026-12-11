@@ -1,0 +1,181 @@
+<!doctype html>
+<!--
+  Static mock for ADR-0029's interaction contract, the console half of docs.
+  Not served by the Worker; its screenshots are the evidence the contract asks
+  for before the routes are built. Colours are the console's light tokens from
+  styles/valise.css, copied so the file opens on its own. Screens are chosen
+  with ?screen=list|doc|modal. Text is invented.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs mock</title>
+<style>
+:root{
+  --background:oklch(0.962 0.018 84);--foreground:oklch(0.27 0.03 55);
+  --card:oklch(0.978 0.017 84);--primary:oklch(0.36 0.12 300);
+  --primary-foreground:oklch(0.97 0.015 85);--muted-foreground:oklch(0.47 0.035 62);
+  --border:oklch(0.875 0.02 82);--strong-rule:oklch(0.6 0.045 68);
+  --accent:oklch(0.915 0.022 85);--ok:oklch(0.47 0.08 140);--warn:oklch(0.5 0.1 70);
+  --highlight:oklch(0.89 0.1 95);--saddle:oklch(0.36 0.035 55);
+  --sans:"Helvetica Neue",Inter,Helvetica,Arial,system-ui,sans-serif;
+  --display:Futura,"Futura PT","Century Gothic","Avenir Next",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.5 var(--sans)}
+a{color:inherit;text-underline-offset:3px}
+.screen{display:none}
+body[data-screen="list"] #list,body[data-screen="doc"] #doc,body[data-screen="modal"] #doc,body[data-screen="modal"] #modal{display:block}
+.rail{position:fixed;left:0;top:0;bottom:0;width:44px;border-right:1px solid var(--border)}
+.page{margin-left:44px;padding:28px 40px 60px;max-width:1240px}
+h1{font:500 30px/1.2 var(--display);letter-spacing:.08em;text-transform:uppercase;margin:0 0 6px}
+.lede{color:var(--muted-foreground);margin:0 0 18px;max-width:60ch}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.search{flex:1;min-width:200px;border:1px solid var(--strong-rule);border-radius:8px;padding:7px 10px;color:var(--muted-foreground);background:var(--card)}
+.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--strong-rule);border-radius:7px;padding:5px 11px;font-size:13.5px;background:var(--card);text-decoration:none;white-space:nowrap;color:var(--foreground)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+.btn[disabled]{opacity:.5}
+h2.group{font:600 13px var(--sans);margin:22px 0 8px}
+.list{border:1px solid var(--border);border-radius:8px;background:var(--card)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px;padding:12px 14px;border-top:1px solid var(--border);text-decoration:none}
+.row:first-child{border-top:0}
+.row:hover{background:var(--accent)}
+.title{font-weight:600}
+.meta{color:var(--muted-foreground);font-size:13.5px}
+.badges{display:flex;gap:6px;align-items:start;flex-wrap:wrap;justify-content:flex-end}
+.badge{font-size:12px;border:1px solid var(--primary);color:var(--primary);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.badge.agent{border-color:var(--strong-rule);color:var(--muted-foreground)}
+.tag{background:var(--saddle);color:var(--primary-foreground);font:12px var(--mono);padding:1px 6px;border-radius:4px}
+.paging{display:flex;gap:14px;margin-top:12px;font-size:13.5px}
+.ann{font:12px var(--mono);color:var(--primary);margin:8px 0 0;max-width:70ch}
+
+/* The doc */
+.docgrid{display:grid;grid-template-columns:minmax(0,68ch) minmax(280px,340px);gap:40px;align-items:start}
+h1.doctitle{font:600 26px/1.25 var(--sans);letter-spacing:0;text-transform:none;margin:0 0 4px}
+.details{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13.5px;margin:10px 0 18px}
+.ref{border:1px solid var(--border);border-radius:6px;padding:3px 8px;background:var(--card)}
+.bodybox{position:relative;border-top:1px solid var(--border);padding-top:14px}
+.pen{position:absolute;right:0;top:10px;font-size:13px}
+.body h2{font:600 18px var(--sans);margin:18px 0 6px}
+.body p{margin:0 0 12px}
+mark{background:var(--highlight);color:inherit;padding:0}
+.marker{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;margin:0 1px;vertical-align:-4px;font:600 11px var(--mono);color:var(--primary);text-decoration:none}
+.marker span{border:1px solid var(--primary);border-radius:999px;padding:0 5px;line-height:16px;background:var(--card)}
+.offer{position:absolute;left:180px;top:268px}
+.threads h3{font:600 13px var(--sans);margin:0 0 8px}
+.card{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:10px 12px;margin-bottom:10px;font-size:14px}
+.card.focus{outline:2px solid var(--primary);outline-offset:1px}
+.quote{color:var(--muted-foreground);border-left:2px solid var(--highlight);padding-left:8px;margin:0 0 8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13.5px}
+.c{margin:0 0 8px}
+.by{font-size:12.5px;color:var(--muted-foreground)}
+.cardactions{display:flex;gap:14px;font-size:13px;color:var(--muted-foreground)}
+.detached{font-size:12.5px;color:var(--warn);margin:0 0 6px}
+.oneline{font-size:13.5px;color:var(--muted-foreground);margin:6px 0}
+.add{color:var(--muted-foreground);font-size:13.5px;margin:6px 0 16px}
+.resume{font:12.5px/1.45 var(--mono);background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin:6px 0}
+.bar{display:none}
+/* The comment modal */
+.scrim{position:fixed;inset:0;background:rgb(46 28 14 / .45);display:flex;align-items:center;justify-content:center;padding:16px}
+.sheet{background:var(--card);border-radius:10px;padding:18px 20px;width:100%;max-width:520px}
+.sheet h2{font:600 18px var(--sans);margin:0 0 10px}
+textarea{width:100%;min-height:110px;font:16px/1.45 var(--sans);border:1px solid var(--strong-rule);border-radius:8px;padding:8px;background:var(--background)}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+@media (max-width:1023px){
+  .docgrid{grid-template-columns:minmax(0,1fr)}
+  .threads{border-top:1px solid var(--border);padding-top:14px}
+}
+@media (max-width:700px){
+  .rail{display:none}
+  .page{margin-left:0;padding:16px 14px 90px}
+  h1{font-size:24px}
+  .row{grid-template-columns:1fr}
+  .badges{justify-content:flex-start}
+  .offer{display:none}
+  .bar{display:flex;position:fixed;left:0;right:0;bottom:0;padding:10px 14px;background:var(--card);border-top:1px solid var(--border);justify-content:space-between;align-items:center;font-size:13px}
+  .scrim{align-items:flex-end;padding:0}
+  .sheet{border-radius:12px 12px 0 0;max-width:none}
+}
+</style>
+</head>
+<body data-screen="list">
+<div class="rail"></div>
+
+<!-- Screen 1: the list -->
+<div class="screen" id="list"><div class="page">
+  <h1>Docs</h1>
+  <p class="lede">Plans and specs agents write for you to read, comment on and hand to the next session.</p>
+  <div class="toolbar"><div class="search">Search docs</div><span class="btn">Project</span><span class="btn">Tags</span><span class="btn">Archived</span><span class="btn">↓ Newest</span></div>
+  <h2 class="group">Waiting on you</h2>
+  <div class="list">
+    <a class="row" href="?screen=doc"><div><div class="title">Cache plan for the brief</div><div class="meta">Revision 4 · Updated 11 Dec 2026 · valise</div></div><div class="badges"><span class="badge">2 waiting on you</span><span class="badge agent">1 waiting on agent</span></div></a>
+    <a class="row" href="#"><div><div class="title">Sync engine: what the Mac app keeps offline</div><div class="meta">Revision 2 · Updated 9 Dec 2026 · valise-mac</div></div><div class="badges"><span class="badge">1 waiting on you</span></div></a>
+  </div>
+  <h2 class="group">All docs</h2>
+  <div class="list">
+    <a class="row" href="#"><div><div class="title">Onboarding checklist, second pass</div><div class="meta">Revision 1 · Updated 11 Dec 2026 · valise</div></div><div class="badges"><span class="badge agent">1 waiting on agent</span></div></a>
+    <a class="row" href="?screen=doc"><div><div class="title">Cache plan for the brief</div><div class="meta">Revision 4 · Updated 11 Dec 2026 · valise</div></div><div class="badges"><span class="badge">2 waiting on you</span><span class="badge agent">1 waiting on agent</span></div></a>
+    <a class="row" href="#"><div><div class="title">Sync engine: what the Mac app keeps offline</div><div class="meta">Revision 2 · Updated 9 Dec 2026 · valise-mac</div></div><div class="badges"><span class="badge">1 waiting on you</span></div></a>
+    <a class="row" href="#"><div><div class="title">Evals: tool choice across four models</div><div class="meta">Revision 7 · Updated 2 Dec 2026 · valise</div></div><div class="badges"></div></a>
+  </div>
+  <div class="paging"><span class="muted">Newest</span><a href="#">Older</a></div>
+  <p class="ann">Waiting on you first, by latest thread activity, read once per load. All docs newest first by created_at, thirty a page with keyset paging; Recently updated is in the sort menu. The whole row opens the doc (P13).</p>
+</div></div>
+
+<!-- Screen 2: a doc with threads -->
+<div class="screen" id="doc"><div class="page">
+  <div class="docgrid">
+    <article>
+      <h1 class="doctitle">Cache plan for the brief</h1>
+      <div class="meta">Revision 4 · Updated 11 Dec 2026 by Claude Code · <a href="#">4 saved revisions · last 11 Dec 2026</a></div>
+      <div class="details"><span>▢ valise</span><span class="tag">cache</span><span class="tag">brief</span><span class="ref">☐ todo: Cache the brief per project</span><span class="muted">+ Add ref</span></div>
+      <div class="bodybox body">
+        <a class="pen" href="#">✎ Edit</a>
+        <h2>Goal</h2>
+        <p>The brief is read at the start of every session. <mark>It costs four D1 queries and 40 ms</mark><a class="marker" href="#thread-1"><span>1</span></a> at the median, and most of that is the to-do counts.</p>
+        <h2>Plan</h2>
+        <p>Keep one row per user and project in KV, written when a to-do changes state. <mark>Invalidate on every write to todos</mark><a class="marker" href="#thread-2"><span>2</span></a>, never on a timer. A miss reads D1 as today and fills the row.</p>
+        <p>The <a href="#">coordinator</a> already sees every state change, so it can write the row in the same request.</p>
+        <span class="offer btn primary">Comment</span>
+        <h2>Open questions</h2>
+        <p>Whether memories belong in the cached row, or only counts. <mark>Memories change more often than to-dos</mark><a class="marker" href="#thread-3"><span>3</span></a>, so caching them buys less.</p>
+      </div>
+    </article>
+    <aside class="threads">
+      <h3>Comments</h3>
+      <div class="card"><p class="c">Is this the right doc for the Mac app too, or only the Worker?</p><div class="by">You · 11 Dec 14:02</div><div class="cardactions"><a href="#">+ Reply</a><a href="#">Resolve</a></div></div>
+      <div class="card"><p class="detached">No longer in the text · from <a href="#">revision 2</a></p><p class="quote">Use a five-minute TTL on the cached row</p><p class="c">A timer means a stale brief for five minutes after a claim.</p><div class="by">You · 10 Dec 18:20</div><div class="cardactions"><a href="#">+ Reply</a><a href="#">Resolve</a></div></div>
+      <div class="card focus" id="thread-1"><p class="quote">It costs four D1 queries and 40 ms</p><p class="c">Where is the 40 ms from? The logs tab says 22.</p><div class="by">You · 11 Dec 13:40</div><p class="c">From mcp_calls over the last 7 days, p50 of get_brief. The logs tab shows p50 of all tools.</p><div class="by">Claude Code · valise-docs · 11 Dec 13:52</div><div class="cardactions"><a href="#">+ Reply</a><a href="#">Resolve</a><a href="#">Show in text</a></div></div>
+      <div class="card" id="thread-2"><p class="quote">Invalidate on every write to todos</p><p class="c">Every write, or every state change? A comment is a write.</p><div class="by">You · 11 Dec 13:44</div><div class="cardactions"><a href="#">+ Reply</a><a href="#">Resolve</a><a href="#">Show in text</a></div></div>
+      <p class="oneline">Resolved by you · <a href="#">Reopen</a></p>
+      <p class="oneline"><a href="#">3 resolved</a></p>
+      <p class="add">+ Add comment</p>
+      <h3>Sessions</h3>
+      <p class="oneline">valise-docs-d7 · 11 Dec · <a href="#">open</a></p>
+      <h3>Resume in a session</h3>
+      <div class="resume">Resume from doc:doc_0193a1f0-… : fetch it, answer the comments waiting on an agent, then continue the plan.</div>
+      <span class="btn">Copy</span>
+      <p class="oneline" style="margin-top:22px"><a href="#">Archive</a></p>
+    </aside>
+  </div>
+  <p class="ann">At 1024 px and wider the threads are a column beside the body; below, they follow it under Comments in the same order: whole-doc, detached, then document order. A marker is a 24 px link to its card and is data-quote-skip. Selecting text shows Comment beside the selection; on a phone, in the bottom bar. A marker after a quote that ends inside a link sits after the link's closing tag.</p>
+</div>
+<div class="bar"><span>“Invalidate on every write…”</span><span class="btn primary">Comment</span></div>
+</div>
+
+<!-- Screen 3: the comment modal -->
+<div class="screen" id="modal"><div class="scrim"><div class="sheet">
+  <h2>Comment</h2>
+  <p class="quote">Invalidate on every write to todos</p>
+  <textarea aria-label="Comment">Only on state changes, please: a comment should not drop the cached row.</textarea>
+  <div class="foot"><span class="btn">Cancel</span><span class="btn primary">Comment</span></div>
+  <p class="ann">?comment=new. Posts the quote, its context and the revision the page shows. Without scripting, a quote field to paste into sits above the comment.</p>
+</div></div></div>
+
+<script>
+const screen = new URLSearchParams(location.search).get("screen");
+if (screen) document.body.dataset.screen = screen;
+</script>
+</body>
+</html>

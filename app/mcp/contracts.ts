@@ -1982,6 +1982,8 @@ export const saveDocOutput = z.looseObject({
   created: z.boolean(),
   revision: z.number(),
   open_threads: z.number(),
+  // The console page that shows the doc and its threads.
+  url: z.string().optional(),
   archived: z.boolean().optional(),
   // Open threads whose quote this save took out of the text.
   detached: z

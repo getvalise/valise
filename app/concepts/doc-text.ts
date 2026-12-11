@@ -19,13 +19,18 @@ import {
   squash,
 } from "~/features/library/text-quote";
 
-type HastNode = {
+export type HastNode = {
   type: string;
   tagName?: string;
   value?: string;
   properties?: Record<string, unknown>;
   children?: HastNode[];
 };
+
+const TABLE_PARTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+
+/** A text or raw node, where its text starts, and its ancestors, root first. */
+export type HastSegment = { node: HastNode; start: number; path: HastNode[] };
 
 const processor = unified()
   .use(remarkParse)
@@ -34,34 +39,57 @@ const processor = unified()
   .use(remarkRehype, { allowDangerousHtml: true });
 
 /**
- * The text the console's reader shows for `markdown`, as `indexText` reads
- * it from the page: text nodes in order, a line break between blocks. Raw
- * HTML counts as its literal text, because the reader prints it rather than
- * rendering it. A `todo:` mention is drawn as a card, so it is skipped, as
- * `data-quote-skip` skips it in the browser.
+ * A rendered tree's text as `indexText` reads it from the page: text nodes
+ * in order, a line break between blocks. Raw HTML counts as its literal
+ * text, because react-markdown prints it rather than rendering it. A `todo:`
+ * mention is drawn as a card, so it is skipped, as `data-quote-skip` skips
+ * it in the browser. `docText` and the reader's markers both read it, so
+ * there is one rule for where text is.
  */
-export function docText(markdown: string): string {
-  const tree = processor.runSync(processor.parse(markdown)) as HastNode;
+export function hastText(tree: HastNode): {
+  text: string;
+  segments: HastSegment[];
+} {
   let text = "";
+  const segments: HastSegment[] = [];
   let block: HastNode | null = null;
-  const walk = (node: HastNode, owner: HastNode): void => {
+  const walk = (node: HastNode, owner: HastNode, path: HastNode[]): void => {
     if (node.type === "text" || node.type === "raw") {
       if (!node.value) return;
+      // React renders no whitespace text inside a table's own elements, as
+      // hast-util-to-jsx-runtime drops it, so neither does the page.
+      const parent = path.at(-1);
+      if (
+        parent?.type === "element" &&
+        TABLE_PARTS.has(parent.tagName ?? "") &&
+        !node.value.trim()
+      )
+        return;
       if (block !== null && owner !== block && !/\s$/.test(text)) text += "\n";
       block = owner;
+      segments.push({ node, start: text.length, path });
       text += node.value;
       return;
     }
     if (node.type === "element" && node.properties?.dataMention !== undefined)
       return;
+    if (node.type === "element" && node.properties?.dataQuoteSkip !== undefined)
+      return;
     const next =
       node.type === "element" && BLOCK.test((node.tagName ?? "").toUpperCase())
         ? node
         : owner;
-    for (const child of node.children ?? []) walk(child, next);
+    const inside = [...path, node];
+    for (const child of node.children ?? []) walk(child, next, inside);
   };
-  walk(tree, tree);
-  return text;
+  walk(tree, tree, []);
+  return { text, segments };
+}
+
+/** The text the console's reader shows for `markdown`. */
+export function docText(markdown: string): string {
+  return hastText(processor.runSync(processor.parse(markdown)) as HastNode)
+    .text;
 }
 
 /** Context a surviving occurrence must share for a thread to stay on it. */
@@ -119,6 +147,17 @@ function occurrences(
   return found;
 }
 
+/**
+ * `normalise` of the last text asked about. A page places every thread of a
+ * doc against one text, and normalising 100,000 characters for each of 200
+ * threads cost 4.8 seconds.
+ */
+let last: { text: string; flat: string; from: number[] } | null = null;
+function normalised(text: string): { flat: string; from: number[] } {
+  if (last?.text !== text) last = { text, ...normalise(text) };
+  return last;
+}
+
 function locate(
   text: string,
   { quote, prefix, suffix }: Quote,
@@ -126,7 +165,7 @@ function locate(
 ): Located {
   const needle = squash(quote).trim();
   if (!needle) return { found: false, occurrences: 0 };
-  const { flat, from } = normalise(text);
+  const { flat, from } = normalised(text);
   const before = squash(prefix).trimEnd();
   const after = squash(suffix).trimStart();
   const found = occurrences(flat, needle, before, after, needsContext);
@@ -155,8 +194,10 @@ function holds(
   flat: string,
   needle: string,
 ): boolean {
-  const atStart = flat.slice(0, o.at).trim() === "";
-  const atEnd = flat.slice(o.at + needle.length).trim() === "";
+  // Whitespace is collapsed, so at most one space sits at either edge.
+  const atStart = o.at <= (flat.startsWith(" ") ? 1 : 0);
+  const atEnd =
+    o.at + needle.length >= flat.length - (flat.endsWith(" ") ? 1 : 0);
   const prefixHolds = prefix.trim()
     ? o.before >= Math.min(MIN_SHARED_CONTEXT, prefix.length)
     : atStart;

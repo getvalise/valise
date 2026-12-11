@@ -8,6 +8,43 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-11, slice 3 (todo:tdo_09b32685-01cd-4f17-9068-2811cadb5981). The
+  console shipped as the interaction contract describes, with these
+  particulars.
+  - Refs are read-only in the console: a `todo` ref renders as its mention
+    card, a URL as a link, anything else as code. An agent writes them with
+    `save_doc`; an owner who needs to change one asks an agent. The details
+    editors cover title, project and tags.
+  - `doc` joins `itemPath`, so `fetch` of a doc carries `url`, and
+    `save_doc`'s result gains `url`, `/docs/<doc id>` on the caller's
+    origin (ADR-0003, amendment of the same date).
+  - The history modal is `VersionHistory`, as everywhere else in the
+    console: selecting a row shows its note, and "Open revision n" goes to
+    `?revision=n`.
+  - Markers are placed on the server from `anchorQuote` over `docText`. The
+    tint is placed in the browser by running `anchorQuote` again over the
+    page's own text, so the two agree by rule rather than by carried
+    offsets.
+  - `docText` skips whitespace text whose parent is a table, `thead`,
+    `tbody`, `tfoot` or `tr`, because React renders none there. The corpus
+    test in `test/ui/docs.spec.ts` found it. Over the files in
+    `test/ui/fixtures/doc-corpus/` (prose, lists, task lists, a table,
+    code, nested quotes, a to-do mention card, raw HTML, an image and edge
+    cases), it checks that the page's text equals `docText` in Chromium,
+    and that threads opened after the hard structure are tinted by the
+    browser's own `indexText` and `anchorQuote` on exactly their quotes.
+  - `anchorQuote` keeps the normalised form of the last text it was given.
+    Normalising a 98,142-character body again for each of 200 quoted
+    threads took the loader 4.7 to 4.9 seconds; with the cache, the
+    loader takes 27 to 34 ms, over three loads at 1280 and three at 390,
+    in Playwright against `wrangler dev` on a laptop. That is the loader's
+    own time, before rendering, at the open-thread cap. Production has not
+    been measured.
+  - A quote the console's comment form sends is refused with console copy
+    per reason: stale ("The text changed since you opened this page. Reload
+    to comment on the current text."), ambiguous, missing and archived. A
+    stale refusal keeps the comment's body and drops the quote.
+
 - 2026-12-11, slice 2 (todo:tdo_3d9662ad-cb8c-4a7c-b9a0-e160ea1b5fd9). The
   data and MCP half shipped as written, with these particulars.
   - `save_doc`'s result and `fetch` carry no `url` until slice 3 serves

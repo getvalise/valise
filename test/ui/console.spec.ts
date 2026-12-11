@@ -1024,6 +1024,7 @@ test.describe("signed out", () => {
       "/",
       "/todos",
       "/memories",
+      "/docs",
       "/skills",
       "/connections",
       "/hooks",

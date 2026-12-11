@@ -22,6 +22,7 @@ type Page = { to: string; label: string; icon: IconName };
 const WORKSPACE_PAGES: Page[] = [
   { to: "/todos", label: "To-dos", icon: "todos" },
   { to: "/memories", label: "Memories", icon: "memory" },
+  { to: "/docs", label: "Docs", icon: "file" },
   { to: "/skills", label: "Skills", icon: "skills" },
   { to: "/library", label: "Library", icon: "library" },
   { to: "/activity", label: "Activity", icon: "activity" },

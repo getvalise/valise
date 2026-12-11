@@ -21,6 +21,7 @@ const password =
 const PAGES = [
   ["02-todos", "/todos"],
   ["03-memories", "/memories"],
+  ["03-docs", "/docs"],
   ["04-skills", "/skills"],
   ["05-connections", "/connections"],
   ["06-workbench-components", "/workbench?tab=components"],
