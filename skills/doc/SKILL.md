@@ -49,8 +49,9 @@ copying them in.
    A question for the next agent rather than the owner stays in the text
    without a thread.
 
-4. End your reply with these two lines, the doc's console page from the
-   `url` that `save_doc` returned, and the resume prompt with the doc's id:
+4. End your reply with these two lines, after any other call you make:
+   the doc's console page from the `url` that `save_doc` returned, and the
+   resume prompt with the doc's id:
 
    ```
    Doc: <url>
