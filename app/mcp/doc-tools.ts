@@ -15,7 +15,11 @@ import type { TenantStore } from "~/store/tenant.server";
  * discussing it are two intents, so they are two tools; reading one is
  * `fetch`, finding one is `search`.
  */
-export function registerDocTools(server: McpServer, store: TenantStore) {
+export function registerDocTools(
+  server: McpServer,
+  store: TenantStore,
+  origin?: string | null,
+) {
   server.registerTool(
     "save_doc",
     {
@@ -59,6 +63,7 @@ export function registerDocTools(server: McpServer, store: TenantStore) {
           created: saved.created,
           revision: saved.doc.revision,
           open_threads: open.length,
+          ...(origin ? { url: `${origin}/docs/${saved.doc.docId}` } : {}),
           ...(saved.doc.archivedAt === null ? {} : { archived: true }),
           ...(saved.detached.length
             ? {

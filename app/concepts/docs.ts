@@ -5,6 +5,7 @@
  */
 import { byline } from "~/concepts/agent-names";
 import { anchorQuote, docText, newAnchor } from "~/concepts/doc-text";
+import { everyTagSql } from "~/concepts/list-filters";
 import type { Provenance } from "~/concepts/memories";
 import {
   applySpanPatch,
@@ -69,12 +70,28 @@ export type DocThread = {
   anchored: boolean | null;
   /** Where the quote sits in the text read against, when anchored. */
   start: number | null;
+  end: number | null;
   comments: DocComment[];
   olderComments: number;
 };
 
 /** A refusal whose message says what to send instead. */
-export class DocRefused extends Error {}
+export class DocRefused extends Error {
+  constructor(
+    message: string,
+    /** What the console words for itself; MCP sends the message. */
+    readonly reason?:
+      | "conflict"
+      | "stale"
+      | "ambiguous"
+      | "missing"
+      | "archived",
+    /** The doc's current revision, for a conflict or a stale quote. */
+    readonly revision?: number,
+  ) {
+    super(message);
+  }
+}
 
 const DOC_ID = /^(?:doc:)?(doc_[0-9a-f-]{36})$/;
 
@@ -93,11 +110,14 @@ const other = (author: DocAuthor): DocAuthor =>
 const archivedRefusal = (docId: string) =>
   new DocRefused(
     `${docRef(docId)} is archived. Restore it with save_doc archived: false first.`,
+    "archived",
   );
 
 const conflict = (docId: string, revision: number) =>
   new DocRefused(
     `${docRef(docId)} is at revision ${revision}, not the expected one. Fetch it, merge your change into the current body, and save with expected_revision ${revision}.`,
+    "conflict",
+    revision,
   );
 
 type DocRow = {
@@ -686,6 +706,8 @@ export async function commentDoc(
     if (input.revision !== undefined && input.revision !== doc.revision)
       throw new DocRefused(
         `${docRef(docId)} is at revision ${doc.revision}. Fetch it and quote the current text.`,
+        "stale",
+        doc.revision,
       );
     if (input.quote.length > DOC_QUOTE_MAX)
       throw new DocRefused(
@@ -701,6 +723,7 @@ export async function commentDoc(
         made.reason === "missing"
           ? `The quote is not in ${docRef(docId)} as it reads. Quote a phrase of plain words from one paragraph, without markdown syntax such as **, \`, [ ]( ) or #.`
           : `The quote appears ${made.occurrences} times in ${docRef(docId)}. Quote a longer phrase, or send prefix or suffix with the words just before or after it.`,
+        made.reason,
       );
     anchor = { quote: made.quote, prefix: made.prefix, suffix: made.suffix };
   }
@@ -946,6 +969,7 @@ async function withComments(
       updatedAt: row.updated_at,
       anchored: row.quote ? at !== null : null,
       start: at?.start ?? null,
+      end: at?.end ?? null,
       comments: shown,
       olderComments: comments.length - shown.length,
     };
@@ -1147,4 +1171,189 @@ export async function docSearchFacts(
       { revision: row.revision, open_threads: row.open_threads },
     ]),
   );
+}
+
+/** A row of the console's list: the doc without its body, and its waits. */
+export type DocListRow = Omit<Doc, "body" | "refs"> & {
+  waitingOnOwner: number;
+  waitingOnAgent: number;
+};
+
+export const DOC_LIST_PAGE = 30;
+/** The most docs "Waiting on you" shows; past this, the list below has them. */
+const DOC_WAITING_MAX = 50;
+
+export type DocListQuery = {
+  archived: boolean;
+  sort: "created" | "updated";
+  project?: string;
+  /** Every one of these, as the other lists filter tags. */
+  tags?: string[];
+  /** Only these docs, in this order: a search's hits. Disables paging. */
+  ids?: string[];
+  /** The last row of the page before, as `docCursor` wrote it. */
+  after?: string;
+};
+
+const LIST_COLUMNS = `d.doc_id, d.title, d.revision, d.project, d.tags_json,
+  d.created_at, d.updated_at, d.archived_at,
+  (SELECT COUNT(*) FROM doc_threads t WHERE t.doc_id = d.doc_id
+     AND t.state = 'open' AND t.waiting_on = 'owner') AS waiting_owner,
+  (SELECT COUNT(*) FROM doc_threads t WHERE t.doc_id = d.doc_id
+     AND t.state = 'open' AND t.waiting_on = 'agent') AS waiting_agent`;
+
+type ListRow = Omit<DocRow, "body" | "refs_json"> & {
+  waiting_owner: number;
+  waiting_agent: number;
+};
+
+function listRowOf(row: ListRow): DocListRow {
+  const {
+    body: _body,
+    refs: _refs,
+    ...doc
+  } = docOf({
+    ...row,
+    body: "",
+    refs_json: "[]",
+  });
+  return {
+    ...doc,
+    waitingOnOwner: row.waiting_owner,
+    waitingOnAgent: row.waiting_agent,
+  };
+}
+
+/**
+ * Live docs with a thread waiting on the owner, by their latest thread
+ * activity: the list's first group. One query on the thread index.
+ */
+export async function waitingDocs(
+  db: D1Database,
+  userId: string,
+): Promise<DocListRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT ${LIST_COLUMNS}
+         FROM (SELECT doc_id, MAX(updated_at) AS at FROM doc_threads
+                WHERE user_id = ? AND state = 'open' AND waiting_on = 'owner'
+                GROUP BY doc_id) w
+         JOIN docs d ON d.doc_id = w.doc_id AND d.user_id = ?
+        WHERE d.archived_at IS NULL
+        ORDER BY w.at DESC, d.doc_id DESC LIMIT ?`,
+    )
+    .bind(userId, userId, DOC_WAITING_MAX)
+    .all<ListRow>();
+  return results.map(listRowOf);
+}
+
+/** A page boundary as a URL value: the sort column's time and the id. */
+export function docCursor(row: DocListRow, sort: DocListQuery["sort"]): string {
+  return `${sort === "updated" ? row.updatedAt : row.createdAt}.${row.docId}`;
+}
+
+const CURSOR = /^(\d+)\.(doc_[0-9a-f-]{36})$/;
+
+/**
+ * Thirty docs, newest first by `created_at` (or `updated_at`), after the
+ * cursor, so a row does not move while the owner pages (P4). With `ids`,
+ * those docs in the order given, unpaged.
+ */
+export async function listDocs(
+  db: D1Database,
+  userId: string,
+  query: DocListQuery,
+): Promise<{ rows: DocListRow[]; next: string | null }> {
+  const where = [
+    "d.user_id = ?",
+    query.archived ? "d.archived_at IS NOT NULL" : "d.archived_at IS NULL",
+  ];
+  const values: (string | number)[] = [userId];
+  if (query.project) {
+    where.push("d.project = ?");
+    values.push(query.project);
+  }
+  if (query.tags?.length) {
+    where.push(everyTagSql("d.tags_json"));
+    values.push(JSON.stringify(query.tags));
+  }
+  if (query.ids) {
+    if (!query.ids.length) return { rows: [], next: null };
+    where.push(`d.doc_id IN (${query.ids.map(() => "?").join(", ")})`);
+    values.push(...query.ids);
+    const { results } = await db
+      .prepare(
+        `SELECT ${LIST_COLUMNS} FROM docs d WHERE ${where.join(" AND ")}`,
+      )
+      .bind(...values)
+      .all<ListRow>();
+    const order = new Map(query.ids.map((id, i) => [id, i]));
+    return {
+      rows: results
+        .map(listRowOf)
+        .sort((a, b) => (order.get(a.docId) ?? 0) - (order.get(b.docId) ?? 0)),
+      next: null,
+    };
+  }
+  const column = query.sort === "updated" ? "d.updated_at" : "d.created_at";
+  const after = query.after?.match(CURSOR);
+  if (after) {
+    where.push(`(${column} < ? OR (${column} = ? AND d.doc_id < ?))`);
+    values.push(Number(after[1]), Number(after[1]), after[2]);
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT ${LIST_COLUMNS} FROM docs d WHERE ${where.join(" AND ")}
+        ORDER BY ${column} DESC, d.doc_id DESC LIMIT ?`,
+    )
+    .bind(...values, DOC_LIST_PAGE + 1)
+    .all<ListRow>();
+  const rows = results.slice(0, DOC_LIST_PAGE).map(listRowOf);
+  return {
+    rows,
+    next:
+      results.length > DOC_LIST_PAGE
+        ? docCursor(rows[rows.length - 1], query.sort)
+        : null,
+  };
+}
+
+/** Revisions newest first, for the history modal: no bodies. */
+export async function docRevisions(
+  db: D1Database,
+  userId: string,
+  docId: string,
+): Promise<
+  {
+    revision: number;
+    note: string;
+    author: DocAuthor;
+    by: string;
+    createdAt: number;
+  }[]
+> {
+  const { results } = await db
+    .prepare(
+      `SELECT revision, note, author, source_agent, source_client,
+              source_session, created_at
+         FROM doc_revisions WHERE doc_id = ? AND user_id = ?
+        ORDER BY revision DESC`,
+    )
+    .bind(docId, userId)
+    .all<{
+      revision: number;
+      note: string;
+      author: DocAuthor;
+      source_agent: string | null;
+      source_client: string | null;
+      source_session: string | null;
+      created_at: number;
+    }>();
+  return results.map((row) => ({
+    revision: row.revision,
+    note: row.note,
+    author: row.author,
+    by: row.author === "owner" ? "You" : byline(row.source_agent, null),
+    createdAt: row.created_at,
+  }));
 }

@@ -19,13 +19,16 @@ import {
   squash,
 } from "~/features/library/text-quote";
 
-type HastNode = {
+export type HastNode = {
   type: string;
   tagName?: string;
   value?: string;
   properties?: Record<string, unknown>;
   children?: HastNode[];
 };
+
+/** A text or raw node, where its text starts, and its ancestors, root first. */
+export type HastSegment = { node: HastNode; start: number; path: HastNode[] };
 
 const processor = unified()
   .use(remarkParse)
@@ -34,34 +37,48 @@ const processor = unified()
   .use(remarkRehype, { allowDangerousHtml: true });
 
 /**
- * The text the console's reader shows for `markdown`, as `indexText` reads
- * it from the page: text nodes in order, a line break between blocks. Raw
- * HTML counts as its literal text, because the reader prints it rather than
- * rendering it. A `todo:` mention is drawn as a card, so it is skipped, as
- * `data-quote-skip` skips it in the browser.
+ * A rendered tree's text as `indexText` reads it from the page: text nodes
+ * in order, a line break between blocks. Raw HTML counts as its literal
+ * text, because react-markdown prints it rather than rendering it. A `todo:`
+ * mention is drawn as a card, so it is skipped, as `data-quote-skip` skips
+ * it in the browser. `docText` and the reader's markers both read it, so
+ * there is one rule for where text is.
  */
-export function docText(markdown: string): string {
-  const tree = processor.runSync(processor.parse(markdown)) as HastNode;
+export function hastText(tree: HastNode): {
+  text: string;
+  segments: HastSegment[];
+} {
   let text = "";
+  const segments: HastSegment[] = [];
   let block: HastNode | null = null;
-  const walk = (node: HastNode, owner: HastNode): void => {
+  const walk = (node: HastNode, owner: HastNode, path: HastNode[]): void => {
     if (node.type === "text" || node.type === "raw") {
       if (!node.value) return;
       if (block !== null && owner !== block && !/\s$/.test(text)) text += "\n";
       block = owner;
+      segments.push({ node, start: text.length, path });
       text += node.value;
       return;
     }
     if (node.type === "element" && node.properties?.dataMention !== undefined)
       return;
+    if (node.type === "element" && node.properties?.dataQuoteSkip !== undefined)
+      return;
     const next =
       node.type === "element" && BLOCK.test((node.tagName ?? "").toUpperCase())
         ? node
         : owner;
-    for (const child of node.children ?? []) walk(child, next);
+    const inside = [...path, node];
+    for (const child of node.children ?? []) walk(child, next, inside);
   };
-  walk(tree, tree);
-  return text;
+  walk(tree, tree, []);
+  return { text, segments };
+}
+
+/** The text the console's reader shows for `markdown`. */
+export function docText(markdown: string): string {
+  return hastText(processor.runSync(processor.parse(markdown)) as HastNode)
+    .text;
 }
 
 /** Context a surviving occurrence must share for a thread to stay on it. */

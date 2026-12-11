@@ -54,6 +54,9 @@ export function TodoMentionCard({ id }: { id: string }) {
   return (
     <Link
       className="todo-mention"
+      // A card, not text: a quote taken from the page leaves it out, as
+      // docText does. ADR-0029.
+      data-quote-skip=""
       data-state={mention?.state}
       preventScrollReset
       title={mention ? `${mention.title} (${mention.state})` : id}

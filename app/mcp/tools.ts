@@ -288,7 +288,7 @@ export async function createServer(
   registerAttachmentResources(server, store.files);
   registerAssetTools(server, store.library, caller.origin);
   registerSourceTools(server, store);
-  registerDocTools(server, store);
+  registerDocTools(server, store, caller.origin);
   await registerSkillTools(server, store, caller.method === "tools/list");
 
   server.registerTool(

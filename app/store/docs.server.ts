@@ -6,13 +6,17 @@ import {
   type DocChange,
   type DocCommentInput,
   type DocDraft,
+  type DocListQuery,
+  docRevisions,
   docSearchFacts,
   docTranscripts,
+  listDocs,
   openThreads,
   readDoc,
   resolvedThreads,
   revisionBody,
   updateDoc,
+  waitingDocs,
 } from "~/concepts/docs";
 import type { Provenance } from "~/concepts/memories";
 
@@ -51,5 +55,8 @@ export function docStore(
       revisionBody(db, userId, docId, revision),
     transcripts: (docId: string) => docTranscripts(db, userId, docId),
     searchFacts: (docIds: string[]) => docSearchFacts(db, userId, docIds),
+    waiting: () => waitingDocs(db, userId),
+    list: (query: DocListQuery) => listDocs(db, userId, query),
+    revisions: (docId: string) => docRevisions(db, userId, docId),
   });
 }
