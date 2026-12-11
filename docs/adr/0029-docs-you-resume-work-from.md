@@ -60,7 +60,8 @@ Four tables. Every row carries `user_id`, as `source_highlights` does.
 - `docs`: `doc_id` (`doc_` and a UUIDv7), `user_id`, `title`, `body` (the
   head revision's markdown), `revision` (the head number), `project`,
   `tags_json`, `refs_json`, `source_agent`, `source_client`,
-  `source_session`, `created_at`, `updated_at`, `archived_at`. Index
+  `source_session`, `created_at`, `updated_at`, `archived_at`. Indexes
+  `(user_id, archived_at, created_at)` and
   `(user_id, archived_at, updated_at)`.
 - `doc_revisions`, append-only: `revision_id`, `doc_id`, `user_id`,
   `revision` (1, 2, …), `body`, `note` (one line on what changed; empty for
@@ -78,9 +79,10 @@ Four tables. Every row carries `user_id`, as `source_highlights` does.
 - `doc_comments`, append-only: `comment_id` (`dcm_` and a UUIDv7),
   `thread_id`, `doc_id`, `user_id`, `author` (`owner` or `agent`), `body`
   (markdown), `source_agent`, `source_client`, `source_session`,
-  `source_session_name`, `created_at`. Indexes `(thread_id, comment_id)`
-  and `(doc_id, comment_id)`; comments read in `comment_id` order, which is
-  commit order, since UUIDv7 ids sort by time below the second.
+  `source_session_name`, `created_at`. Indexes `(thread_id, created_at)`
+  and `(doc_id, created_at)`; comments read in `(created_at, comment_id)`
+  order, which is when they were written, not a promise about commit order
+  between two requests in the same second.
 
 A revision is a change to the body and nothing else. Title, project, tags
 and refs are the doc's details: they change without a revision and without a
@@ -128,10 +130,12 @@ markdown. The text is defined once, by `docText(markdown)` in
 `remarkTodoMentions`), then `remark-rehype` with raw HTML kept. It walks the
 text nodes with the block rule of `indexText` in
 `app/features/library/text-quote.ts`. A raw HTML node is read as its literal
-text, because react-markdown in the reader shows it that way: the probe below
-found `<day>` in the DOM. A node the reader draws as something other than its
+text, because react-markdown in the reader never turns raw HTML into markup
+and shows it as literal text instead: the probe below found `<day>` in the
+DOM. A node the reader draws as something other than its
 text, such as a `todo:` mention drawn as a to-do card, is skipped by the walk
-and carries `data-quote-skip` in the reader.
+and carries `data-quote-skip` in the reader. `TodoMentionCard` does not
+carry it today; slice 3 adds it.
 
 Two measurements decided this, from a throwaway probe on 2026-12-11 over six
 markdown files in this repository (ADR-0026, `AGENTS.md`, the ADR index and
@@ -209,7 +213,10 @@ Two tools, one intent each, under `docs:write`:
   revision and not after it, with their quotes, so an agent that took a
   passage out sees which comments it orphaned.
 - `comment_doc` discusses a point in a doc. With `quote` (and optional
-  `prefix`, `suffix`) it opens a thread anchored there; with `thread` it
+  `prefix`, `suffix`, and `revision`, the revision the quote was read from)
+  it opens a thread anchored there. A `revision` that is not the head is
+  refused, "doc:… is at revision N. Fetch it and quote the current text.",
+  so a quote read from an older body is never matched against a newer one; with `thread` it
   replies to one; with neither it opens a thread on the whole doc. `resolve:
   true` or `false` with `thread` resolves or reopens it, and the comment
   `body` is then optional. A comment identical to the thread's last comment
@@ -227,8 +234,11 @@ A thread's state moves like this, each step one batch:
 | Reopen without a comment | `open` | the side that did not reopen it |
 | Resolve on a resolved thread, reopen on an open one | unchanged | unchanged |
 
-A reply to a resolved thread reopens it, so an answer that crosses a resolve
-in flight is never filed where nobody looks. The last two rows make a
+D1 applies one batch at a time, so a thread's state is that of the last
+event committed. A reply committed after a resolve reopens the thread, so an
+answer that crosses a resolve in flight is never filed where nobody looks. A
+resolve committed after a reply resolves the thread with that reply in it:
+resolving applies to the thread as it stands. The last two rows make a
 retried resolve or reopen a no-op rather than an error.
 
 Changing the text and discussing it are two intents a model must tell apart,
@@ -246,10 +256,14 @@ Reads use the tools there are:
   `suffix`, `anchored`, `revision`, `waiting_on`, and its ten newest
   comments, oldest first, each `{ author, by, at, body }`, where `by` is the
   console's byline, with `older_comments` counting the rest. `full: true`
-  gives every comment and adds the resolved threads. `doc:doc_…#r-3` fetches
-  revision 3's body with the threads taken from it, the shape `fetch` already
-  uses for a transcript message (`transcript:…#t-12`), so an agent can read a
-  detached thread against its own revision.
+  gives every comment of the open threads and adds the resolved threads,
+  newest first, 50 per page with `next_cursor`, as a to-do's updates page.
+  `doc:doc_…#r-3` fetches revision 3's body with the current threads that
+  were taken from revisions up to 3, anchored against that body, the shape
+  `fetch` already uses for a transcript message (`transcript:…#t-12`), so an
+  agent can read a detached thread in its place. The threads' comments and
+  states are today's; a revision view is the old text, not an old snapshot
+  of the discussion.
 - `search` takes `type: "doc"`; a doc hit's metadata carries `revision` and
   `open_threads`.
 - `get_brief` gains `docs`: docs with open threads, at most five, with
@@ -344,8 +358,11 @@ Place. Docs is a top-level sidebar entry, after To-dos and Memories, at
 reader at `/library/read/<source id>`, because a doc is read start to end
 and a pane is too narrow for its comments.
 
-Default populated view, the list. Every live doc, most recently updated
-first, thirty per page with keyset paging as on Library. A row is the title
+Default populated view, the list. Every live doc, newest first by
+`created_at`, thirty per page with keyset paging as on Library, so a doc
+does not move while the owner works down the list (P4). "Recently updated"
+in the sort menu (`?sort=updated`) orders by `updated_at` instead, the
+choice Activity's transcripts offer between Started and Last active. A row is the title
 (the whole row opens the doc, P13), one meta line, "Revision 4 · Updated
 11 Dec 2026 · valise", and a badge when threads are open: "2 waiting on you"
 or "1 waiting on agent", both when both. Search, project and tag filters are
@@ -400,8 +417,9 @@ Secondary actions.
 - The history line opens the history modal (P14, `?history=1`): revision,
   saved, by, note. Selecting a row opens that revision read-only at
   `/docs/<doc id>?revision=3`, with a line above the body, "Revision 3 of 5 ·
-  Open the current text", and the threads taken from that revision marked
-  against it. That is where a detached thread is read in its place.
+  Open the current text", and the current threads taken from revisions up
+  to 3 marked against it, as `fetch` does with `#r-3`. That is where a
+  detached thread is read in its place.
 - Archive sits at the end of the page; Restore takes its place on an
   archived doc.
 
@@ -435,7 +453,7 @@ Failure states.
 Loading budget. The list is one D1 query: thirty docs with their open-thread
 counts from a grouped subquery on `(doc_id, state)`. A doc is one batch of
 three statements (the doc, its open threads, their comments by
-`(doc_id, comment_id)`), the body rendered on the server, and `docText` and
+`(doc_id, created_at)`), the body rendered on the server, and `docText` and
 `anchorQuote` over the body once for markers and anchored flags. Resolved
 threads load when "n resolved" is opened. A 100,000-character body is the
 worst case, and slice 3 records its server time. The history modal is one
@@ -444,14 +462,16 @@ query when opened; a revision view is one more.
 Evidence boundary. Data integrity: the d1 suite (a revision and its
 projection in one batch; a stale revision refused and nothing written; a
 detail edit with no revision; every row of the thread state table; a reply
-racing a resolve; archive unpublishing and restore republishing; a
+committed after a resolve reopening it, and a resolve after a reply
+resolving it; archive unpublishing and restore republishing; a
 duplicate create and a duplicate comment; tenant isolation on all four
 tables; the brief's query against 200 threads over 40 docs). Retrieval: mcp
 worker tests (`save_doc` create, revise by body and by patch, conflict,
 details, archive and restore, `detached` in the result; `comment_doc` on a
 quote, on the whole doc, reply, resolve with a comment, reopen, a
-markdown-shaped quote found, a quote not found and an ambiguous quote
-refused; `fetch` with and without `full`, and with `#r-n`; `search` with
+markdown-shaped quote found, a quote not found, an ambiguous quote and a
+quote with a stale `revision` refused; `fetch` with and without `full`,
+its resolved-thread paging, and with `#r-n`; `search` with
 `type: doc`; `get_brief`'s `docs` section and its hook line; `save_doc`
 refused on a grant without `docs:write`). Anchoring: unit tests for
 `anchorQuote` (unique, ambiguous, tie, the surviving-duplicate case, context
