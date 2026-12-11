@@ -8,6 +8,38 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-11, slice 4 (todo:tdo_bae72568-3a1f-4ea7-9faa-f87cec3639a7).
+  `skills/doc/SKILL.md` is the built-in `doc` skill, tagged `meta` and
+  `docs` in project `valise`. `scripts/build-plugin-cli.mjs`, the plugin
+  build `npm run plugin:cli` runs, copies it byte for byte to
+  `clients/valise/skills/doc/SKILL.md`, and `test/clients/plugin-cli.test.ts`
+  fails when the copy differs. Plugin 0.15.0 carries it as `/valise:doc`.
+  - Every section heading is written, with "None." under an empty one, so
+    a resuming session finds the shape it expects.
+  - An open question is a paragraph whose first sentence is the question,
+    and that sentence is the thread's quote, so the owner answers it in
+    place. A question for the next agent stays in the text without a
+    thread.
+  - The skill writes a `transcript` ref in no case. It says the doc id in
+    the reply lists the session on the doc when the session's transcript
+    reaches Valise; the ADR's fallback, a `transcript` ref for a session
+    whose transcript does not, is left to the writer, who cannot tell
+    which kind of session it is in.
+  - `save_doc`'s description says to read the doc skill before writing a
+    new doc (ADR-0003, amendment of the same date). Without that sentence,
+    a Claude Sonnet session asked to "write this up in Valise" called
+    `save_doc` directly: its doc had sections, but no threads and no resume
+    prompt. With it, the same prompt loaded `skill_doc`, wrote the five
+    sections, opened a thread on each of the two owner questions, and ended
+    with the link and the resume prompt.
+  - End to end, against `npm run dev` with `claude -p --strict-mcp-config`
+    so nothing reached production: session 1 wrote the doc above; the owner
+    replied to both threads in the console, which put them on the agent; a
+    fresh session given only the resume prompt fetched the doc, answered
+    and resolved both threads with `comment_doc`, and saved revision 2 with
+    `patch` and `expected_revision: 1`, moving the answers into Decisions.
+    The plugin's `/valise:doc` is the same text, checked byte for byte, and
+    was not run separately.
 - 2026-12-11, slice 3 (todo:tdo_09b32685-01cd-4f17-9068-2811cadb5981). The
   console shipped as the interaction contract describes, with these
   particulars.

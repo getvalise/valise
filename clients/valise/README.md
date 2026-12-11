@@ -28,6 +28,12 @@ command picker. Clients decide command spelling and catalog refresh; reconnect
 the MCP server if a newly enabled skill is not listed. Native `@` or `$` skill
 pickers are separate and are not populated by these prompts.
 
+The Claude Code plugin also carries the built-in `doc` skill as `/valise:doc`.
+It writes a doc a later session resumes from: current state, decisions, open
+questions as comment threads, the next step and links, then the doc's console
+page and the resume prompt (ADR-0029). `scripts/build-plugin-cli.mjs` copies it
+from `skills/doc/SKILL.md`, and a test fails when the two differ.
+
 A prompt takes no arguments and loads the current SKILL.md instructions. If
 the skill has supporting files, it includes their resource URIs for on-demand
 reading. It does not install local skills or grant access to tools those

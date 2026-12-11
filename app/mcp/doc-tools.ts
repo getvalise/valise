@@ -26,7 +26,7 @@ export function registerDocTools(
       title: "Save a Valise doc",
       annotations: toolHints("save_doc"),
       description:
-        "Write a doc: a markdown document a later session resumes work from, with the current state, decisions, open questions, the next step and links. Without id it creates one from title and body. With id, a new body, whole or as patch span edits, needs expected_revision, the revision you last fetched; a stale one is refused with the current number, never overwritten. title, project, tags and refs change without a revision. archived: true archives the doc and false restores it. To raise or answer a point instead of changing the text, use comment_doc.",
+        "Write a doc: a markdown document a later session resumes work from, with the current state, decisions, open questions, the next step and links. Without id it creates one from title and body; read the doc skill before writing one, for the sections a later session expects and to open the owner's questions as threads. With id, a new body, whole or as patch span edits, needs expected_revision, the revision you last fetched; a stale one is refused with the current number, never overwritten. title, project, tags and refs change without a revision. archived: true archives the doc and false restores it. To raise or answer a point instead of changing the text, use comment_doc.",
       inputSchema: saveDocInput,
       outputSchema: saveDocOutput,
     },
