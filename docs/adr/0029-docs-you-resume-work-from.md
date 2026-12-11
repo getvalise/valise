@@ -46,10 +46,7 @@ todo:tdo_cdbe109f-f630-4d1c-b9e3-8d47da42a2ae:
 - A repo copy, such as a file under `docs/specs/`, is at most a one-way
   mirror. Valise holds the real copy.
 - `get_brief` lists docs with open comments.
-
-Owner answers of the same day, asked in the session that wrote this record:
-
-- The owner edits the body in the console too, guarded by the same revision
+- The owner edits the body in the console too, under the same revision
   check.
 - Docs are a top-level console section, Docs at `/docs`, not a Library tab.
 - An agent or the owner may resolve a thread. Reopening is the same control.
@@ -58,70 +55,83 @@ Owner answers of the same day, asked in the session that wrote this record:
 
 ### A doc is its own concept
 
-Four tables, every row carrying `user_id`, as `source_highlights` does.
+Four tables. Every row carries `user_id`, as `source_highlights` does.
 
 - `docs`: `doc_id` (`doc_` and a UUIDv7), `user_id`, `title`, `body` (the
-  current revision's markdown), `revision` (the head number), `project`,
+  head revision's markdown), `revision` (the head number), `project`,
   `tags_json`, `refs_json`, `source_agent`, `source_client`,
   `source_session`, `created_at`, `updated_at`, `archived_at`. Index
-  `(user_id, updated_at)`.
+  `(user_id, archived_at, updated_at)`.
 - `doc_revisions`, append-only: `revision_id`, `doc_id`, `user_id`,
-  `revision` (1, 2, …), `title`, `body`, `note` (one line on what changed,
-  empty for the owner's console edits), `author` (`owner` or `agent`),
-  `source_agent`, `source_client`, `source_session`, `created_at`. Unique
+  `revision` (1, 2, …), `body`, `note` (one line on what changed; empty for
+  the owner's console edits), `author` (`owner` or `agent`), `source_agent`,
+  `source_client`, `source_session`, `created_at`. Unique
   `(doc_id, revision)`, which is the conflict guard, as on
   `source_revisions`.
-- `doc_threads`: `thread_id` (`dth_`), `doc_id`, `user_id`, `quote`,
-  `prefix`, `suffix` (all three empty for a comment on the whole doc),
-  `revision` (the revision the quote was taken from), `state` (`open` or
-  `resolved`), `waiting_on` (`agent` or `owner`), `resolved_by` (`owner` or
-  `agent`, null while open), `created_at`, `updated_at`. Index
-  `(user_id, state, updated_at)`.
-- `doc_comments`, append-only: `comment_id` (`dcm_`), `thread_id`,
-  `doc_id`, `user_id`, `author` (`owner` or `agent`), `body` (markdown),
-  `source_agent`, `source_client`, `source_session`, `source_session_name`,
-  `created_at`. Index `(thread_id, created_at)`.
+- `doc_threads`: `thread_id` (`dth_` and a UUIDv7), `doc_id`, `user_id`,
+  `quote`, `prefix`, `suffix` (all three empty for a thread on the whole
+  doc), `revision` (the revision the quote was taken from), `state` (`open`
+  or `resolved`), `waiting_on` (`agent`, `owner`, or null while resolved),
+  `resolved_by` (`owner`, `agent`, or null while open), `created_at`,
+  `updated_at`. Indexes `(doc_id, state)` for the reader and the counts, and
+  `(user_id, state, updated_at)` for the brief.
+- `doc_comments`, append-only: `comment_id` (`dcm_` and a UUIDv7),
+  `thread_id`, `doc_id`, `user_id`, `author` (`owner` or `agent`), `body`
+  (markdown), `source_agent`, `source_client`, `source_session`,
+  `source_session_name`, `created_at`. Indexes `(thread_id, comment_id)`
+  and `(doc_id, comment_id)`; comments read in `comment_id` order, which is
+  commit order, since UUIDv7 ids sort by time below the second.
 
-A thread is waiting on whoever did not write its last comment. A comment
-from the owner sets `waiting_on = 'agent'`; one from an agent sets `owner`.
-The column is written in the same batch as the comment, so the brief reads
-it from one indexed query instead of finding each thread's last comment.
+A revision is a change to the body and nothing else. Title, project, tags
+and refs are the doc's details: they change without a revision and without a
+revision check, last write wins, as a to-do's details do. So renaming a doc
+never turns someone's body edit into a conflict, and the history is a list
+of body versions.
 
 `refs_json` uses the to-do's ref shape, `{ kind, value }` (`TodoRef` in
 `app/concepts/todo-contracts.ts`): `repo`, `branch`, `todo`, `transcript`,
 `url`, or a kind the writer coins. Refs are structured rather than links in
-the body because Herdr needs the repo and branch to choose where a session
+the body because Herdr reads the repo and branch to choose where a session
 starts, and the console renders a `todo:` ref as the to-do's card.
 
-`body` is capped at 100,000 characters, a comment at 16,384, a quote at
-2,000 and its prefix and suffix at 256 each. A doc holds at most 200
-threads. These follow the caps on source notes, `comment_todo` and
-highlights, sized for a design doc of about 15,000 words.
+Caps: a body of 100,000 characters, about 15,000 words; a comment of 16,384,
+as `comment_todo`; a quote of 2,000, with prefix and suffix of 64 each,
+`CONTEXT` in `app/features/library/text-quote.ts`; 200 open threads per doc.
+Resolved threads do not count against the cap.
 
-Every write that changes the body, the title, the tags, a comment or a
-thread's state pairs with the doc's `projectionStatement()` in one
-`db.batch` (ADR-0001). The projection indexes the title, the body and the
-text of open threads' comments, so `search` finds a doc by a question asked
-in a comment. `doc_revisions` and `doc_comments` join the append-only rule
-in `AGENTS.md`. All four tables go into `TABLES` in
-`scripts/recovery-policy.mjs`, parents before children. A doc is deleted
-only from the console, and the delete removes its revisions, threads and
-comments in one batch.
+Every write that changes the body, a detail, a comment or a thread's state
+pairs with the doc's `projectionStatement()` in one `db.batch` (ADR-0001),
+in its in-batch `ProjectionSelect` form, so a comment and a revision that
+commit together cannot project a stale row. `search_docs.body` holds 16 KB.
+A doc's projection packs the title, then the text of open threads' comments
+up to 4 KB, then the body until the cap. A long doc is searchable by its
+title, its open questions and its opening; the rest is reached by `fetch`.
+
+`doc_revisions` and `doc_comments` join the append-only rule in `AGENTS.md`.
+All four tables go into `TABLES` in `scripts/recovery-policy.mjs`, parents
+before children.
+
+Archiving is the only removal. `save_doc` with `archived: true`, or Archive
+in the console, sets `archived_at` and unpublishes the projection in the same
+batch, as `setSourceArchived` does for a source. An archived doc leaves the list,
+`search` and `get_brief`; `fetch` still reads it, and its metadata says
+`archived_at`. `comment_doc` and a body save on an archived doc are refused
+with "doc:… is archived. Restore it with save_doc archived: false first."
+Restore reverses all of it. Deleting a doc for good is an open question.
 
 ### Anchoring
 
 A quote is matched against the doc's text as it reads, not against the
 markdown. The text is defined once, by `docText(markdown)` in
-`app/concepts/doc-text.ts`: the console's own pipeline (`remark-parse`,
-`remark-gfm`, `remark-rehype` with raw HTML kept), walked over its text
-nodes with the block rule of `indexText` in
-`app/features/library/text-quote.ts`, and a raw HTML node read as its text,
-which is how the console shows it. Nodes the reader renders as something
-other than their text, such as a `todo:` mention drawn as a to-do card, are
-skipped by the walk and carry `data-quote-skip` in the reader. Matching is
-`findQuote` from the same file, moved to a module the Worker and the
-browser both import: whitespace collapsed, and among several occurrences
-the one whose surroundings best match the stored prefix and suffix.
+`app/concepts/doc-text.ts`. It runs the reader's own pipeline:
+`remark-parse` with the reader's remark plugins (`remark-gfm` and
+`remarkTodoMentions`), then `remark-rehype` with raw HTML kept. It walks the
+text nodes with the block rule of `indexText` in
+`app/features/library/text-quote.ts`. A raw HTML node is read as its literal
+text, because react-markdown in the reader shows it that way: the probe below
+found `<day>` in the DOM. A node the reader draws as something other than its
+text, such as a `todo:` mention drawn as a to-do card, is skipped by the walk
+and carries `data-quote-skip` in the reader.
 
 Two measurements decided this, from a throwaway probe on 2026-12-11 over six
 markdown files in this repository (ADR-0026, `AGENTS.md`, the ADR index and
@@ -129,88 +139,157 @@ three design docs, 110 KB):
 
 - The server-side walk produced exactly the text the browser's `indexText`
   read from the rendered page in all six, once raw HTML was read as text. A
-  first run without that rule differed on ADR-0026's `"Saved <day>"`.
+  first run without that rule differed on ADR-0026's `"Saved <day>"`. None of
+  the six contained a `todo:` mention, so the mention rule is unmeasured; the
+  corpus test in the evidence boundary includes one.
 - Forty-character windows copied from the markdown source were missing from
   the rendered text in 17 to 60 percent of cases per file, and still in 17 to
   54 percent after rendering the window itself as markdown. A quote taken
   from the source is unreliable; a quote taken from the text is exact.
 
-The owner selects rendered text in the console, so the console's quotes are
-exact by construction. An agent reads markdown from `fetch`, so `comment_doc`
-tries the quote as sent, then the quote rendered as inline markdown, against
-`docText`. If neither is found it is a tool error that changes nothing:
-"The quote is not in doc:… as it reads. Quote a phrase of plain words from
-one paragraph, without markdown syntax such as **, `, [ ]( ) or #."
+`anchorQuote(text, { quote, prefix, suffix })` in the same module decides
+where a thread sits. It is new code beside `findQuote`, whose ranking it
+reuses and whose tie rule it does not:
 
-Whether a thread is anchored is computed at read time from the current body,
-never stored. A thread whose quote is not found, or whose prefix and suffix
-match no occurrence better than another, is detached. It keeps its quote, its
-context and the revision it was taken from, so it can be read against that
-revision in the history. Nothing re-anchors a thread to a changed sentence;
-a detached thread is answered and resolved, or the owner comments again on
-the new text.
+1. Find every occurrence of the quote, whitespace collapsed.
+2. None: detached.
+3. Score each occurrence by the characters its surroundings share with the
+   stored prefix (from the end) and suffix (from the start), as `findQuote`
+   does.
+4. The best occurrence anchors the thread only if its score is strictly
+   higher than every other occurrence's, and it shares at least 16
+   characters, or the whole stored context when that is shorter, with the
+   stored prefix or the stored suffix. Otherwise: detached.
+
+Rule 4 is what keeps a thread off text it was not about. When the sentence it
+was on is deleted and the same phrase survives elsewhere, the survivor's
+surroundings do not match, so the thread detaches instead of moving. When
+someone edits the words right around a quote, the thread may detach too; the
+cost is a comment answered against the revision it came from.
+
+Creating a thread stores what the server matched, not what the caller sent.
+`comment_doc` tries the quote as sent, then the quote rendered as inline
+markdown, against `docText` of the head revision. It needs exactly one
+occurrence, or one that the sent prefix or suffix makes the strict best.
+It then stores the matched text as `quote` and takes `prefix` and `suffix`
+from `docText` around the match, 64 characters each. A console comment goes
+through the same path, so every stored anchor has the same form. The
+refusals change nothing:
+
+- Not found: "The quote is not in doc:… as it reads. Quote a phrase of plain
+  words from one paragraph, without markdown syntax such as **, `, [ ]( )
+  or #."
+- Ambiguous: "The quote appears 3 times in doc:…. Quote a longer phrase, or
+  send prefix or suffix with the words just before or after it."
+
+Whether a thread is anchored is computed at read time from the head body,
+never stored. A detached thread keeps its quote, its context and the
+revision it was taken from, and is read against that revision.
 
 ### MCP
 
 Two tools, one intent each, under `docs:write`:
 
 - `save_doc` writes a doc. Without `id` it creates one from `title`, `body`
-  and optional `project`, `tags`, `refs` and `note`. With `id` it saves a
-  new revision and needs `expected_revision`, the revision the caller last
-  read. The change is `body` (the whole text) or `patch` (1 to 20
-  `{ old_text?, new_text }` span edits, `edit_memory`'s semantics: each
-  `old_text` occurs exactly once, applied in order, all or nothing), plus
-  any of `title`, `project`, `tags`, `refs` and `note`. `archived: true`
-  archives the doc and `archived: false` restores it, the reversible delete
-  the 2026-11-04 parity rule asks for; it needs no revision. A stale
-  revision is refused with the head number: "doc:… is at revision N, not the
-  expected one. Fetch it, merge your change into the current body, and save
-  with expected_revision N." The result carries `id`, `revision`, `url`, the
-  count of open threads, and `detached`: the threads anchored before this
-  revision and not after it, with their quotes, so the agent that took a
+  and optional `project`, `tags`, `refs` and `note`. A create whose title and
+  body match a live doc of the caller's created in the last ten minutes
+  returns that doc with `created: false` and writes nothing, so a retried
+  create is safe, as `save_subject` is. With `id`, a new body needs
+  `expected_revision`, the revision the caller last read, and is either
+  `body` (the whole text) or `patch` (1 to 20 `{ old_text?, new_text }` span
+  edits with `edit_memory`'s semantics: each `old_text` occurs exactly once,
+  applied in order, all or nothing), with an optional `note`. `title`,
+  `project`, `tags` and `refs` change the details and need no revision.
+  `archived: true` archives the doc and `archived: false` restores it, the
+  reversible delete the 2026-11-04 parity rule asks for. A stale revision is
+  refused with the head number: "doc:… is at revision N, not the expected
+  one. Fetch it, merge your change into the current body, and save with
+  expected_revision N." The result carries `id`, `revision`, `url`, the count
+  of open threads, and `detached`: the open threads anchored before this
+  revision and not after it, with their quotes, so an agent that took a
   passage out sees which comments it orphaned.
-- `comment_doc` discusses a point in a doc. With `quote` (and `prefix`,
-  `suffix`) it opens a thread anchored there; with `thread` it replies to
-  one; with neither it opens a thread on the whole doc. `resolve: true` or
-  `false` with `thread` resolves or reopens it, and the comment `body` is
-  then optional. Resolving says what settled it: an agent that resolves a
-  thread its edit answered replies in the same call. The result carries the
-  thread's `id`, `state`, `waiting_on` and whether it is anchored.
+- `comment_doc` discusses a point in a doc. With `quote` (and optional
+  `prefix`, `suffix`) it opens a thread anchored there; with `thread` it
+  replies to one; with neither it opens a thread on the whole doc. `resolve:
+  true` or `false` with `thread` resolves or reopens it, and the comment
+  `body` is then optional. A comment identical to the thread's last comment
+  by the same author is not added twice. The result carries the thread's
+  `id`, `state`, `waiting_on` and whether it is anchored.
+
+A thread's state moves like this, each step one batch:
+
+| Event | `state` | `waiting_on` |
+|---|---|---|
+| The owner opens a thread or replies | `open` | `agent` |
+| An agent opens a thread or replies | `open` | `owner` |
+| A reply to a resolved thread | `open` | as for any reply |
+| Resolve, by either side, with or without a comment | `resolved` | null |
+| Reopen without a comment | `open` | the side that did not reopen it |
+| Resolve on a resolved thread, reopen on an open one | unchanged | unchanged |
+
+A reply to a resolved thread reopens it, so an answer that crosses a resolve
+in flight is never filed where nobody looks. The last two rows make a
+retried resolve or reopen a no-op rather than an error.
 
 Changing the text and discussing it are two intents a model must tell apart,
 so they are two tools, as `update_todo` and `comment_todo` are. A doc needs
-no claim: an edit that loses a race is refused by its revision, and a
-comment never conflicts.
+no claim: an edit that loses a race is refused by its revision, and comments
+append.
 
 Reads use the tools there are:
 
 - `fetch` takes `doc:doc_…`. Its text is the body's markdown. Its metadata
   carries `revision`, `revisions`, `project`, `tags`, `refs`, `url`,
-  `resolved_threads` (a count), and `threads`: every open thread with its
-  `id`, `quote`, `prefix`, `suffix`, `anchored`, `revision`, `waiting_on` and
-  its comments, oldest first, each `{ author, by, at, body }`, where `by` is
-  the console's byline. `full: true` adds the resolved threads.
+  `archived_at` when archived, `resolved_threads` (a count), and `threads`:
+  every open thread, whole-doc threads first, then detached ones, then the
+  rest in document order. A thread carries `id`, `quote`, `prefix`,
+  `suffix`, `anchored`, `revision`, `waiting_on`, and its ten newest
+  comments, oldest first, each `{ author, by, at, body }`, where `by` is the
+  console's byline, with `older_comments` counting the rest. `full: true`
+  gives every comment and adds the resolved threads. `doc:doc_…#r-3` fetches
+  revision 3's body with the threads taken from it, the shape `fetch` already
+  uses for a transcript message (`transcript:…#t-12`), so an agent can read a
+  detached thread against its own revision.
 - `search` takes `type: "doc"`; a doc hit's metadata carries `revision` and
   `open_threads`.
-- `get_brief` gains `docs`: at most five docs with open threads, those with a
-  thread waiting on an agent first, then by latest thread activity. Each row
-  is `{ id, title, open_threads, waiting_on_agent, updated_at }`. With
-  `project`, only that project's docs. One query over `doc_threads`'s
-  `(user_id, state, updated_at)` index, grouped by doc and joined to `docs`
-  for the title. The hook text renders only docs with a thread waiting on an
-  agent, one line each, so the SessionStart text stays short.
+- `get_brief` gains `docs`: docs with open threads, at most five, with
+  `has_more`, like every brief section. Docs with a thread waiting on an
+  agent come first, then by latest thread activity. Each row is `{ id,
+  title, waiting_on_agent, waiting_on_owner, updated_at }`, counts of open
+  threads. With `project`, only that project's docs; archived docs never.
+  One query over the `(user_id, state, updated_at)` index, grouped by doc
+  and joined to `docs`. The hook text renders the same rows as information,
+  one line each, "Doc with open comments: <title> (doc:…), 2 waiting on an
+  agent, 1 on the owner", and gives no instruction to answer them.
+
+The hook text points, and does not assign. Answering threads is work, and
+Valise's to-do lease is the only queue (ADR-0010): a session answers a doc's
+threads when the owner starts it on that doc with the resume prompt, or when
+it holds a to-do whose `doc` ref names the doc. Two sessions that both see
+the line in their brief do not both pick it up.
 
 A to-do points at a doc with a `doc` ref whose value is the `doc:` id. The
 `doc` kind already means "the spec, plan, or ADR it implements", and a doc
 is one; its description in `TODO_REF_KINDS` gains "a repo path or a Valise
 `doc:` id", and the console renders such a ref as a link to the doc.
 
-`docs:read` and `docs:write` join the scope vocabulary and the whole-case
-grant (ADR-0004). Reading a doc through `fetch` and `search` stays under
-`search:read`, the cross-concept read, as for every other concept, so
-existing grants read docs at once. `docs:read` has no tool yet; it is added
-now so a listing tool or the JSON API (ADR-0028) does not cost every client a
-second reconnect.
+### Scopes
+
+`docs:read` and `docs:write` join the vocabulary and the whole-case grant
+(ADR-0004). Reading a doc through `fetch` and `search` stays under
+`search:read`, the cross-concept read, so every existing grant reads docs at
+once. `docs:read` has no tool yet; it ships with `docs:write` so a listing
+tool later does not ask every client to consent a second time.
+
+Two kinds of existing client lack `docs:write`:
+
+- A whole-case grant issued before the scope existed. Its client consents
+  again once, by reconnecting.
+- A client that names its scopes holds exactly what it named
+  (`consentGrant` in `app/auth/scopes.ts`), so reconnecting does not help.
+  The CLI's `WRITE_SCOPES` (`clients/valise-cli/auth.mjs`), which the Mac
+  app's sign-in also asks for, gains `docs:read docs:write`; a console-minted
+  token gets them only when minted with them. Both changes ship in slice 2.
 
 ### The resume contract
 
@@ -221,11 +300,19 @@ and one prompt, the same in every client:
 > agent with comment_doc, then continue from its Next step. Save what
 > changes with save_doc, passing the revision you fetched.
 
-Herdr's mod, the console's Copy resume prompt, and the `doc` skill's own
-closing line all use that text. `fetch` gives the session everything else:
-the body, the open threads with their quotes, and the refs. The `repo` and
-`branch` refs tell Herdr where to start the session; without them it starts
-where it is opened.
+Herdr's mod, the console's Copy resume prompt, and the `doc` skill's closing
+line all use that text. `fetch` gives the session the rest: the body, the
+open threads with their quotes, and the refs. The `repo` and `branch` refs
+tell Herdr where to start the session; without them it starts where it is
+opened.
+
+A doc's transcripts need no field. Claude Code's plugin sends the session id
+as `X-Valise-Session` on every MCP call (`clients/valise/.mcp.json`,
+`scripts/valise-headers.mjs`), so a revision's or comment's
+`source_session` is the session id a transcript is stored under. The console
+and `fetch` list a doc's transcripts by matching those against
+`transcripts.session_id` for the same user. A session from a client that
+sends no such header adds a `transcript` ref instead.
 
 ### The `doc` skill
 
@@ -239,12 +326,11 @@ test fails when the two differ.
 The skill writes a doc from the current conversation in the resume shape: a
 title that names the work, then Current state, Decisions, Open questions,
 Next step and Links, each a `##` heading. Each open question that needs the
-owner also becomes a thread on its own sentence, so the owner can answer it
-in place. Refs carry the repo, the branch, the to-dos the work touched, and
-the transcript when the session knows its id. Asked to update a doc, the
-skill fetches it, answers its threads, and saves with `patch` against the
-revision it fetched. It ends with the doc's console URL and the resume
-prompt.
+owner also becomes a thread on its own sentence, so the owner answers it in
+place. Refs carry the repo, the branch and the to-dos the work touched.
+Asked to update a doc, the skill fetches it, answers its threads, and saves
+with `patch` against the revision it fetched. It ends with the doc's console
+URL and the resume prompt.
 
 ### Interaction contract
 
@@ -266,84 +352,120 @@ or "1 waiting on agent", both when both. Search, project and tag filters are
 GET parameters (P3, P11). Archived docs are behind an Archived filter.
 
 Default populated view, the doc. The title, editable in place (P6), and the
-meta line. Project, tags and refs under it; a `todo:` ref is the to-do's
-card. The body rendered as markdown at reading width, each anchored quote
-highlighted. At 1024 pixels and wider, the threads sit in a column to the
-right of the body in document order, detached threads first; below that
-width they follow the body under "Comments", and each highlight carries a
-numbered marker that links to its thread (`#thread-<id>`), while each thread
-carries "Show in text", which links back. A thread is a card: the quote
-(muted, cut at two lines), its comments with author and time, "+ Reply", and
-Resolve. A detached thread's card reads "No longer in the text · from
-revision 3", and the revision is a link to it in the history. Resolved
-threads are one line under the open ones, "3 resolved", which opens them.
-Then the history line (P14), "5 saved revisions · last 11 Dec 2026", and
-"Resume in a session" with the resume prompt in mono and Copy.
+meta line. Project, tags and refs under it, each with the editor its shape
+calls for (P7, P8); a `todo:` ref is the to-do's card. The body rendered as
+markdown at reading width. At 1024 pixels and wider, the threads sit in a
+column to the right of the body; below that width they follow the body
+under "Comments". Either way they come in `fetch`'s order: whole-doc
+threads, detached threads, then document order.
+
+How a quote is marked. The server renders, for each anchored open thread, a
+numbered marker at the end of its quote: a link to `#thread-<id>` with a
+24-pixel hit area (P10) and `data-quote-skip`, so it never enters
+`docText` or a quote the owner selects. A rehype plugin places it by mapping
+the `anchorQuote` offset back to the text node it falls in, during server
+rendering, so markers and their links work without scripting (P11). After
+hydration the reader tints each quote with the CSS Custom Highlight API, as
+the source reader does (`app/features/library/highlights.tsx`); that tint
+adds no node. Without scripting, a quote carries its marker and no tint.
+
+A thread is a card: the quote (muted, cut at two lines), its comments with
+author and time, "+ Reply", Resolve, and "Show in text", a link to the
+marker. A detached thread's card reads "No longer in the text · from
+revision 3", and the revision links to it. Resolved threads are one line
+under the open ones, "3 resolved", which opens them. Under the threads, the
+history line (P14), "5 saved revisions · last 11 Dec 2026", then the doc's
+transcripts, then "Resume in a session" with the resume prompt in mono and
+Copy.
 
 Primary action. Comment on a passage. Selecting text in the body shows a
-Comment button: next to the selection at 1024 pixels and wider, and in a bar
-fixed to the bottom of the viewport below that, clear of the phone's own
-selection menu. It opens a modal (P15) with the quote and one field; Comment
-posts it. "+ Add comment" under the threads opens the same modal without a
-quote, for a comment on the whole doc.
+Comment button: next to the selection at 1024 pixels and wider, and below
+that in a bar fixed to the bottom of the visual viewport (`visualViewport`),
+clear of the phone's selection menu and its keyboard. It opens the comment
+modal (P15, `?comment=new`) with the quote and one field; Comment posts the
+quote, its context and the revision the page shows. "+ Add comment" under
+the threads opens the same modal without a quote, for the whole doc.
 
-Secondary actions. Reply opens one field in place (P15). Resolve turns the
-card into one line, "Resolved by you · Reopen", where it was (P4, P5), and
-Reopen is the same control (P12). Edit, a pen at the top of the body, puts a
-textarea in the body's box at the body's width and at least its rendered
-height (P6), at 16 pixels so a phone does not zoom, with Save and Cancel in
-a bar fixed to the bottom on a phone. Save posts the body and the revision
-it was opened on, nothing else (P2). Archive sits at the end of the page and
-is reversed by Restore in the same place.
+Secondary actions.
+
+- Reply opens one field in place (P15).
+- Resolve turns the card into one line, "Resolved by you · Reopen", where it
+  was (P4, P5); Reopen is the same control (P12).
+- Edit, a pen at the top of the body, puts a textarea in the body's box at
+  the body's width and at least its rendered height (P6), at 16 pixels so a
+  phone does not zoom. On a phone, Save and Cancel sit in a bar fixed to the
+  bottom of the visual viewport, above the keyboard. Save posts the body and
+  the revision it was opened on, nothing else (P2). Markers and the thread
+  column stay; markers do not move while the owner types.
+- The history line opens the history modal (P14, `?history=1`): revision,
+  saved, by, note. Selecting a row opens that revision read-only at
+  `/docs/<doc id>?revision=3`, with a line above the body, "Revision 3 of 5 ·
+  Open the current text", and the threads taken from that revision marked
+  against it. That is where a detached thread is read in its place.
+- Archive sits at the end of the page; Restore takes its place on an
+  archived doc.
 
 Failure states.
 
 - An agent saved a newer revision while the owner edited: Save is refused,
   the textarea keeps the owner's text, and the alert line reads "Revision 5
   was saved while you edited. Your text is still here; copy it, then open
-  revision 5 and edit again." with a link that opens revision 5 in a new tab.
+  revision 5 and edit again.", with a link that opens revision 5 in a new
+  tab.
 - The owner's edit took the quoted text of open threads out: the save
   succeeds and the alert line reads "This edit took the text of 2 comments
   out; they are listed under Detached."
-- A comment whose quote is no longer in the text, because the body changed
-  after the page loaded: refused with "The text changed since you opened this
+- The body changed after the page loaded, and the selected quote is no
+  longer in the head: refused with "The text changed since you opened this
   page. Reload to comment on the current text.", and the modal keeps the
-  comment.
+  comment. A quote that appears several times and whose 64 characters of
+  context do not tell them apart: refused with "This passage appears more
+  than once. Select a longer passage.", the modal kept.
+- A selection over 2,000 characters: the Comment button reads "Select up to
+  2,000 characters" and is disabled.
 - An empty comment or reply: the button stays disabled; without scripting
   the post is refused with the field kept.
 - An unknown doc id: 404. An archived doc opens with "Archived" under the
-  title and Restore.
+  title, Restore, and no Edit or comment controls.
 - No docs: "No docs yet. Ask an agent to write one with the doc skill."
-- Without scripting: selection does not work, so "+ Add comment" opens the
-  modal (`?comment=new`) with a quote field to paste into; every other
-  control is a link or a form button.
+- Without scripting, selection does not work, so "+ Add comment" opens the
+  modal with a quote field to paste into; every other control is a link or
+  a form button.
 
 Loading budget. The list is one D1 query: thirty docs with their open-thread
-counts from a grouped subquery on the thread index. A doc is one batch of
-three statements (the doc, its threads, their comments), the body rendered on
-the server, and `docText` over the body once for the anchored flags; a
-100,000-character body is the budget's worst case, and the console slice
-records its time. The history modal is one query when opened.
+counts from a grouped subquery on `(doc_id, state)`. A doc is one batch of
+three statements (the doc, its open threads, their comments by
+`(doc_id, comment_id)`), the body rendered on the server, and `docText` and
+`anchorQuote` over the body once for markers and anchored flags. Resolved
+threads load when "n resolved" is opened. A 100,000-character body is the
+worst case, and slice 3 records its server time. The history modal is one
+query when opened; a revision view is one more.
 
 Evidence boundary. Data integrity: the d1 suite (a revision and its
-projection in one batch; a stale revision refused and nothing written;
-`waiting_on` after each author; resolve and reopen; tenant isolation on all
-four tables; the brief's query against 200 threads over 40 docs). Retrieval:
-mcp worker tests (`save_doc` create, revise by body and by patch, conflict,
-archive and restore, `detached` in the result; `comment_doc` on a quote, on
-the whole doc, reply, resolve with a comment, reopen, a markdown-shaped quote
-found, a quote not found refused; `fetch` with and without `full`; `search`
-with `type: doc`; the `docs` section of `get_brief`; `save_doc` refused on a
-grant without `docs:write`). Anchoring: a Playwright test renders a corpus of
-markdown files in the reader and asserts that `docText` equals `indexText`
-on each, the 2026-12-11 probe kept as a test. Browser usability: a Playwright
-spec on a doc of about 8,000 words with 30 threads, some detached and some
-resolved, at 1280 and 390 pixels: select a passage and comment, reply,
-resolve and reopen, edit the body so a thread detaches, the conflict state,
-and the no-script comment path; screenshots of the list, the doc and the
-comment modal at both widths. Production: the owner writes a doc with the
-`doc` skill from a real session, comments on it from a phone, and a new
-session resumes from it with the resume prompt.
+projection in one batch; a stale revision refused and nothing written; a
+detail edit with no revision; every row of the thread state table; a reply
+racing a resolve; archive unpublishing and restore republishing; a
+duplicate create and a duplicate comment; tenant isolation on all four
+tables; the brief's query against 200 threads over 40 docs). Retrieval: mcp
+worker tests (`save_doc` create, revise by body and by patch, conflict,
+details, archive and restore, `detached` in the result; `comment_doc` on a
+quote, on the whole doc, reply, resolve with a comment, reopen, a
+markdown-shaped quote found, a quote not found and an ambiguous quote
+refused; `fetch` with and without `full`, and with `#r-n`; `search` with
+`type: doc`; `get_brief`'s `docs` section and its hook line; `save_doc`
+refused on a grant without `docs:write`). Anchoring: unit tests for
+`anchorQuote` (unique, ambiguous, tie, the surviving-duplicate case, context
+below 16 characters), and a Playwright test that renders a corpus of
+markdown files, one with `todo:` mentions and raw HTML, in the reader and
+asserts that `docText` equals `indexText` on each. Browser usability: a
+Playwright spec on a doc of about 8,000 words with 30 threads, some detached
+and some resolved, at 1280 and 390 pixels: select a passage and comment,
+reply, resolve and reopen, edit the body so a thread detaches, the conflict
+state, a marker followed to its thread and back, a revision opened from
+the history, and the no-script comment path; screenshots of the list, the
+doc and the comment modal at both widths. Production: the owner writes a
+doc with the `doc` skill from a real session, comments on it from a phone,
+and a new session resumes from it with the resume prompt.
 
 Mocks of the list, the doc with its threads, and the comment modal, at 1280
 and 390 pixels, go in `docs/design/evidence/2026-12-11-docs/` before the
@@ -352,15 +474,17 @@ console is built.
 ### Slices
 
 Each slice is a child to-do of todo:tdo_cdbe109f-f630-4d1c-b9e3-8d47da42a2ae
-and its own pull request, in this order:
+and its own pull request:
 
 1. This record.
-2. Tables, migration, `docText`, `save_doc`, `comment_doc`, `fetch`,
-   `search`, the brief section, the scopes, the recovery policy, and the
-   append-only rule in `AGENTS.md`.
-3. The console: mocks, then the list and the reader with comments, the
-   editor and the history.
-4. The `doc` skill and its plugin copy.
+2. todo:tdo_3d9662ad-cb8c-4a7c-b9a0-e160ea1b5fd9: tables, migration,
+   `docText` and `anchorQuote`, `save_doc`, `comment_doc`, `fetch`,
+   `search`, the brief section, the scopes and `WRITE_SCOPES`, the recovery
+   policy, and the append-only rule in `AGENTS.md`.
+3. todo:tdo_09b32685-01cd-4f17-9068-2811cadb5981: the console, mocks first,
+   then the list and the reader with comments, the editor and the history.
+4. todo:tdo_bae72568-3a1f-4ea7-9faa-f87cec3639a7: the `doc` skill and its
+   plugin copy.
 
 ## Alternatives considered
 
@@ -370,10 +494,9 @@ and its own pull request, in this order:
   characters and have no threads.
 - A doc as a source of kind `document`. Sources have revisions, markdown
   notes and quote-anchored highlights, which is close. But a source is a
-  saved outside reference, highlights carry a note rather than a thread,
-  have no state and no reply, and are not tied to a revision. Bending
-  highlights into threads would change what every bookmark's highlights
-  mean.
+  saved outside reference, and a highlight carries a note rather than a
+  thread, with no state, no reply and no revision. Bending highlights into
+  threads would change what every bookmark's highlights mean.
 - A doc as a to-do's body with its comments. A to-do is claimable work with
   a lease; its body has no revisions and its comments no anchors. A doc is
   read and discussed, not claimed, and one doc can serve several to-dos.
@@ -382,31 +505,32 @@ and its own pull request, in this order:
 - One `save_doc` tool that also comments. Rejected: changing the text and
   discussing it are two intents, and a model picks between two names better
   than between two argument patterns of one.
+- Reusing `findQuote` unchanged. Rejected: it keeps the first occurrence on
+  a tie and attaches to any surviving occurrence, so a thread would move to
+  text it was not about.
 
 ## Consequences
 
-- A client that consented before `docs:write` existed holds a stored grant
-  without it, so `save_doc` and `comment_doc` are refused as out of scope
-  until the client reconnects and consents again. Reading docs works at once.
-  `fetch`'s id pattern and `search`'s type enum are input schemas a client
-  caches, so a client that cached them rejects `doc:` until it lists tools
-  again (`docs/operations/mcp-catalog-refresh.md`).
-- Two writers share one body. The revision check makes a lost update
+- Two writers share one body. The revision check makes a lost body update
   impossible, at the price that the slower writer merges by hand: an agent
-  by fetching again, the owner by copying the draft.
-- Anchors survive any edit that leaves the quoted sentence alone, and only
-  those. A reworded sentence detaches its thread on purpose; matching a
-  changed sentence approximately would attach a comment to text it was not
-  about.
-- Nothing links a doc's revisions to transcripts on its own. The plugin's
-  MCP connection sends no session header today (`clients/valise/mcp_config.json`),
-  so a revision's `source_session` is not a transcript's session id. The
-  link is a `transcript` ref that the skill writes when it knows the id.
+  by fetching again, the owner by copying the draft. Details are last write
+  wins.
+- Anchors survive any edit that leaves the quoted passage and the words
+  around it alone. A reworded passage detaches its thread on purpose.
+- A client that cached `fetch`'s id pattern or `search`'s type enum rejects
+  `doc:` until it lists tools again (`docs/operations/mcp-catalog-refresh.md`).
+- Search sees the first 16 KB of a doc's projection, so most of a long body
+  is found through its title and open questions rather than its text.
 - Docs are not in the portable library export (`/library/export`) or the
   Mac app's board. Backups carry them.
 
 ## Open questions
 
+- **Deleting a doc for good.** Forced by: a doc the owner wants gone rather
+  than archived, such as one holding something that should not have been
+  written. Kept open by: archive covers every other case, and a delete would
+  be the one exception to the append-only rule for `doc_revisions` and
+  `doc_comments`, as `deleteSource` is for sources.
 - **A page exported from a doc.** Forced by: a doc the owner wants to send to
   someone outside Valise. Kept open by: a single owner, and ADR-0026's
   pages already hosting any HTML file an agent renders.
@@ -419,21 +543,20 @@ and its own pull request, in this order:
   the docs with open threads, `search` with `type: doc` finds the rest, and
   the console lists them all. The candidates are `list_docs` paged like
   `list_sources`, and the JSON API of ADR-0028 under `docs:read`.
-- **Transcript links without a ref.** Forced by: the plugin sending its
-  session id on MCP calls, after which a revision's `source_session` names
-  a transcript. Kept open by: the skill's `transcript` ref.
+- **Searching all of a long doc.** Forced by: a search that misses a doc on
+  words past its first 16 KB. Kept open by: docs written for resuming are
+  short, and `fetch` reads the whole body.
 - **Threads aligned beside their quotes.** Forced by: docs whose threads the
-  owner cannot find in a document-order column. Kept open by: the markers
-  and Show in text links, which work at every width and without scripting.
+  owner cannot find in a document-order column. Kept open by: markers and
+  Show in text, which work at every width and without scripting.
 - **Making an earlier revision current.** Forced by: an agent edit the owner
-  wants undone whole. Kept open by: the history shows every revision, and a
-  save of its text is one call.
+  wants undone whole. Kept open by: `fetch` with `#r-n` reads any revision,
+  and saving its text is one call.
 
 ## Owner decisions this record waits on
 
 1. The body cap of 100,000 characters. Default: yes.
-2. The hook text lists only docs with a thread waiting on an agent, while
-   `get_brief`'s structured `docs` section lists every doc with an open
-   thread. Default: yes.
-3. The Claude Code plugin carries a generated copy of the `doc` skill for
+2. The Claude Code plugin carries a generated copy of the `doc` skill for
    `/valise:doc`. Default: yes.
+3. A doc's title, project, tags and refs change without a revision or a
+   revision check, so the history holds body versions only. Default: yes.
