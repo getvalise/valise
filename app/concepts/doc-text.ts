@@ -64,9 +64,6 @@ export function docText(markdown: string): string {
   return text;
 }
 
-/** At most this many occurrences of a quote are weighed. */
-const MAX_OCCURRENCES = 1000;
-
 /** Context a surviving occurrence must share for a thread to stay on it. */
 export const MIN_SHARED_CONTEXT = 16;
 
@@ -78,31 +75,45 @@ type Located =
 
 /**
  * Every occurrence of the quote in `text`, whitespace collapsed, scored by
- * how much of the stored prefix (from its end) and suffix (from its start)
- * its surroundings share. A prefix stored empty because the quote opened
- * the text counts as wholly shared at the start of the text; a suffix the
- * same at the end.
+ * how much of the prefix (from its end) and suffix (from its start) its
+ * surroundings share. The space between the quote and its context is not
+ * compared, so "We use" and "We use " both identify "We use the cache".
+ * With `edges`, a prefix stored empty because the quote opened the text
+ * scores one where the occurrence still opens it, and a suffix the same at
+ * the end, so a copy of the opening words pasted later does not tie.
  */
 function occurrences(
   flat: string,
   needle: string,
   prefix: string,
   suffix: string,
+  edges: boolean,
 ): Occurrence[] {
   const found: Occurrence[] = [];
   for (
     let at = flat.indexOf(needle);
-    at >= 0 && found.length < MAX_OCCURRENCES;
+    at >= 0;
     at = flat.indexOf(needle, at + 1)
   ) {
     const end = at + needle.length;
+    const head = flat[at - 1] === " " ? at - 1 : at;
+    const tail = flat[end] === " " ? end + 1 : end;
+    // Whitespace is collapsed: at most one space sits before or after.
+    const opens = head === 0;
+    const closes = tail >= flat.length;
     found.push({
       at,
-      before: sharedTail(
-        flat.slice(Math.max(0, at - prefix.length), at),
-        prefix,
-      ),
-      after: sharedHead(flat.slice(end, end + suffix.length), suffix),
+      before:
+        prefix === ""
+          ? Number(edges && opens)
+          : sharedTail(
+              flat.slice(Math.max(0, head - prefix.length), head),
+              prefix,
+            ),
+      after:
+        suffix === ""
+          ? Number(edges && closes)
+          : sharedHead(flat.slice(tail, tail + suffix.length), suffix),
     });
   }
   return found;
@@ -116,9 +127,9 @@ function locate(
   const needle = squash(quote).trim();
   if (!needle) return { found: false, occurrences: 0 };
   const { flat, from } = normalise(text);
-  const before = squash(prefix);
-  const after = squash(suffix);
-  const found = occurrences(flat, needle, before, after);
+  const before = squash(prefix).trimEnd();
+  const after = squash(suffix).trimStart();
+  const found = occurrences(flat, needle, before, after, needsContext);
   if (!found.length) return { found: false, occurrences: 0 };
   const score = (o: Occurrence) => o.before + o.after;
   const best = found.reduce((a, b) => (score(b) > score(a) ? b : a));
@@ -191,14 +202,21 @@ export function newAnchor(text: string, sent: Quote): NewAnchor {
     if (located.found) {
       const from = located.start;
       const to = located.end;
-      return {
-        ok: true,
+      const stored = {
         quote: text.slice(from, to),
         prefix: squash(text.slice(Math.max(0, from - CONTEXT * 2), from)).slice(
           -CONTEXT,
         ),
         suffix: squash(text.slice(to, to + CONTEXT * 2)).slice(0, CONTEXT),
       };
+      // Sent context longer than what is stored can single out a passage
+      // the stored 64 characters cannot. Such a thread would be detached
+      // from its first read, so it is refused as ambiguous instead.
+      if (anchorQuote(text, stored)?.start !== from) {
+        ambiguous = Math.max(ambiguous, 2);
+        continue;
+      }
+      return { ok: true, ...stored };
     }
     ambiguous = Math.max(ambiguous, located.occurrences);
   }

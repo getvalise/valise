@@ -28,11 +28,17 @@ export function applySpanPatch(
     name,
     reread,
     whenEmpty,
+    trimEdges = true,
   }: {
     /** What the body is, as the refusals name it: "the core memory". */
     name: string;
     /** How to read it again: "get_brief or fetch". */
     reread: string;
+    /**
+     * Trim the result's ends. A doc keeps them: leading spaces can make
+     * its first block an indented code block.
+     */
+    trimEdges?: boolean;
     /** The refusal when the edits would leave nothing. */
     whenEmpty: string;
   },
@@ -71,7 +77,7 @@ export function applySpanPatch(
     }
     text = text.slice(0, from) + edit.new_text + text.slice(end);
   });
-  text = text.trim();
-  if (text === "") throw new SpanPatchRefused(whenEmpty);
+  if (trimEdges) text = text.trim();
+  if (text.trim() === "") throw new SpanPatchRefused(whenEmpty);
   return text;
 }

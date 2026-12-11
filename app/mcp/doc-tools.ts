@@ -212,14 +212,12 @@ export async function fetchDoc(
       };
     offset = Number(page.cursor);
   }
+  const upTo = revision === doc.revision ? undefined : revision;
   const [open, resolvedCount, transcripts, resolved] = await Promise.all([
-    docs.openThreads(docId, body, {
-      all: page.full,
-      upTo: revision === doc.revision ? undefined : revision,
-    }),
-    docs.resolvedCount(docId),
+    docs.openThreads(docId, body, { all: page.full, upTo }),
+    docs.resolvedCount(docId, upTo),
     docs.transcripts(docId),
-    page.full ? docs.resolvedThreads(docId, body, offset) : null,
+    page.full ? docs.resolvedThreads(docId, body, offset, upTo) : null,
   ]);
   const id =
     revision === doc.revision

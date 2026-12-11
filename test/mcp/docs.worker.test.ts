@@ -1,6 +1,12 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { commentDoc, createDoc, readDoc } from "~/concepts/docs";
+import {
+  commentDoc,
+  createDoc,
+  DocRefused,
+  readDoc,
+  updateDoc,
+} from "~/concepts/docs";
 import { getBriefOutput } from "~/mcp/contracts";
 import { callMcp } from "./fixture-worker";
 
@@ -554,5 +560,140 @@ describe("reading docs", () => {
     expect(brief.docs?.items ?? []).toEqual([]);
     const search = await ok("search", { query: "their text", type: "doc" });
     expect(search.results).toEqual([]);
+  });
+});
+
+describe("races the reads cannot see", () => {
+  const agent = {
+    userId: "local",
+    agent: "test",
+    client: "test",
+    session: null,
+  };
+
+  /** A D1 whose next batch runs just after the doc is archived. */
+  function archivingFirst(docId: string): D1Database {
+    return new Proxy(db, {
+      get(target, key) {
+        if (key === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            await target
+              .prepare("UPDATE docs SET archived_at = 1 WHERE doc_id = ?")
+              .bind(docId)
+              .run();
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
+  it("refuses a body save and writes nothing when an archive lands first", async () => {
+    const id = await newDoc();
+    const docId = id.slice("doc:".length);
+    await expect(
+      updateDoc(
+        archivingFirst(docId),
+        docId,
+        { expectedRevision: 1, body: "Rewritten", title: "Renamed" },
+        "agent",
+        agent,
+      ),
+    ).rejects.toThrow(
+      new DocRefused(
+        `${id} is archived. Restore it with save_doc archived: false first.`,
+      ),
+    );
+    const doc = await readDoc(db, "local", docId);
+    expect(doc).toMatchObject({ revision: 1, body: BODY, title: "Cache plan" });
+    expect(await count("SELECT COUNT(*) AS n FROM doc_revisions")).toBe(1);
+  });
+
+  it("refuses a new thread or a reply and writes nothing when an archive lands first", async () => {
+    const id = await newDoc();
+    const docId = id.slice("doc:".length);
+    const thread = await ok("comment_doc", { id, body: "Before" });
+    await expect(
+      commentDoc(archivingFirst(docId), docId, { body: "New" }, "agent", agent),
+    ).rejects.toThrow(/is archived/);
+    await db.prepare("UPDATE docs SET archived_at = NULL").run();
+    await expect(
+      commentDoc(
+        archivingFirst(docId),
+        docId,
+        { thread: thread.id as string, body: "Reply" },
+        "agent",
+        agent,
+      ),
+    ).rejects.toThrow(/is archived/);
+    expect(await count("SELECT COUNT(*) AS n FROM doc_threads")).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM doc_comments")).toBe(1);
+  });
+
+  it("refuses a body change sent together with a restore", async () => {
+    const id = await newDoc();
+    await ok("save_doc", { id, archived: true });
+    expect(
+      await refused("save_doc", {
+        id,
+        archived: false,
+        expected_revision: 1,
+        body: "New text",
+      }),
+    ).toBe(
+      `${id} is archived. Restore it with save_doc archived: false first.`,
+    );
+    expect((await ok("fetch", { id })).metadata).toHaveProperty("archived_at");
+  });
+});
+
+describe("threads on repeated words", () => {
+  it("opens one thread per passage when the same phrase and comment sit in two places", async () => {
+    const id = await newDoc(
+      "The cache is cold here in the morning.\n\nLater the cache is cold here at night.",
+    );
+    const first = await ok("comment_doc", {
+      id,
+      quote: "the cache is cold here",
+      suffix: " at night",
+      body: "Measured?",
+    });
+    const second = await ok("comment_doc", {
+      id,
+      quote: "The cache is cold here",
+      suffix: " in the morning",
+      body: "Measured?",
+    });
+    expect(second.id).not.toBe(first.id);
+    expect(await count("SELECT COUNT(*) AS n FROM doc_threads")).toBe(2);
+  });
+
+  it("shows a revision view only the resolved threads taken from that revision or earlier", async () => {
+    const id = await newDoc();
+    const old = await ok("comment_doc", { id, body: "From revision 1" });
+    await ok("comment_doc", { id, thread: old.id, resolve: true });
+    await ok("save_doc", { id, expected_revision: 1, body: `${BODY}\nMore.` });
+    const later = await ok("comment_doc", { id, body: "From revision 2" });
+    await ok("comment_doc", { id, thread: later.id, resolve: true });
+    const view = await ok("fetch", { id: `${id}#r-1`, full: true });
+    expect(view.metadata).toMatchObject({ resolved_threads: 1 });
+    expect(
+      (view.metadata?.resolved as { id: string }[]).map((t) => t.id),
+    ).toEqual([old.id]);
+  });
+});
+
+describe("patches keep the edges of a doc", () => {
+  it("leaves a leading indented code block indented", async () => {
+    const id = await newDoc("    const x = 1;\n\nSome text");
+    await ok("save_doc", {
+      id,
+      expected_revision: 1,
+      patch: [{ old_text: "Some", new_text: "Other" }],
+    });
+    expect((await ok("fetch", { id })).text).toContain(
+      "    const x = 1;\n\nOther text",
+    );
   });
 });

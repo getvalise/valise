@@ -39,9 +39,14 @@ export function docStore(
       body: string,
       options?: { all?: boolean; upTo?: number },
     ) => openThreads(db, userId, docId, body, options),
-    resolvedThreads: (docId: string, body: string, offset: number) =>
-      resolvedThreads(db, userId, docId, body, offset),
-    resolvedCount: (docId: string) => countResolvedThreads(db, userId, docId),
+    resolvedThreads: (
+      docId: string,
+      body: string,
+      offset: number,
+      upTo?: number,
+    ) => resolvedThreads(db, userId, docId, body, offset, upTo),
+    resolvedCount: (docId: string, upTo?: number) =>
+      countResolvedThreads(db, userId, docId, upTo),
     revisionBody: (docId: string, revision: number) =>
       revisionBody(db, userId, docId, revision),
     transcripts: (docId: string) => docTranscripts(db, userId, docId),

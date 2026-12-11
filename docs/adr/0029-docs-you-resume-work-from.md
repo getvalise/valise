@@ -22,10 +22,26 @@ and `docs:write`).
   - `type: "doc"` joins `PROJECTED_CONCEPTS`, not `include_library`: a doc
     is the owner's working record, not a library item, and the library
     set's meaning stays what clients cached.
-  - Rule 4 of `anchorQuote` treats a stored prefix that is empty because the
-    quote opened the text as shared only where the occurrence still opens
-    the text, and an empty suffix the same at the end. Otherwise a quote
-    taken from the first words of a doc would follow any copy of itself.
+  - A stored prefix that is empty because the quote opened the text scores
+    one where the occurrence still opens the text, and counts as shared
+    there under rule 4; an empty suffix the same at the end. Otherwise a
+    thread on a doc's first words would tie with any later copy of them.
+  - Context is compared without the space between it and the quote, so a
+    caller's prefix "We use" identifies "We use the cache" as "We use "
+    does. A quote that only the caller's context, longer than the 64
+    characters stored, tells apart is refused as ambiguous, since the stored
+    anchor would be detached on its first read.
+  - A patch keeps the body's leading and trailing whitespace, which
+    `edit_memory` trims, because leading spaces can make a doc's first
+    block an indented code block.
+  - Writes re-check in their batch what they read before it: a body save
+    applies only while the doc is at the revision read and not archived; a
+    comment, a new thread and a reopen apply only while the doc is not
+    archived; a new thread or a reopen only while the doc has fewer than 200
+    open threads. A write that loses gets the refusal it would have had.
+  - The search row's comments are the open threads' comments oldest first,
+    cut to about 4 KB: the character cut is scaled by the text's bytes per
+    character.
   - `remarkTodoMentions` moved to `app/concepts/markdown-mentions.ts` so
     `docText` and the console's renderer import one plugin without React.
     `edit_memory`'s span edits moved to `app/concepts/span-patch.ts`, which

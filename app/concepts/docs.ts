@@ -28,7 +28,7 @@ export const DOC_COMMENTS_SHOWN = 10;
 /** Resolved threads per page of `fetch` with `full`. */
 export const DOC_RESOLVED_PAGE = 50;
 /** Bytes of open threads' comments packed into the search projection. */
-const PROJECTED_COMMENT_CHARS = 4_096;
+const PROJECTED_COMMENT_BYTES = 4_096;
 
 export type DocAuthor = "owner" | "agent";
 
@@ -152,9 +152,17 @@ export async function readDoc(
  * select form. ADR-0001, ADR-0029.
  */
 export function docProjectionSql(where: string): string {
-  const packed = `COALESCE(substr((SELECT group_concat(c.body, char(10))
-      FROM doc_comments c JOIN doc_threads t ON t.thread_id = c.thread_id
-      WHERE c.doc_id = d.doc_id AND t.state = 'open'), 1, ${PROJECTED_COMMENT_CHARS}) || char(10), '')
+  // Open threads' comments, oldest first, cut to about 4 KB: the character
+  // count is scaled by the text's bytes per character, so comments in a
+  // multibyte script cannot crowd the body out of the 16 KB row.
+  const packed = `COALESCE((SELECT substr(g, 1, MIN(${PROJECTED_COMMENT_BYTES},
+        ${PROJECTED_COMMENT_BYTES} * length(g) / MAX(1, length(CAST(g AS BLOB))))) || char(10)
+      FROM (SELECT group_concat(body, char(10)) AS g
+        FROM (SELECT c.body FROM doc_comments c
+                JOIN doc_threads t ON t.thread_id = c.thread_id
+               WHERE c.doc_id = d.doc_id AND t.state = 'open'
+               ORDER BY c.created_at, c.comment_id))
+      WHERE g IS NOT NULL), '')
     || d.body`;
   const byte = (back: number) =>
     `hex(substr(CAST(p.packed AS BLOB), ${MAX_BODY_BYTES - back}, 1))`;
@@ -302,7 +310,8 @@ function revisionInsert(
     .prepare(
       `INSERT INTO doc_revisions (revision_id, doc_id, user_id, revision, body, note,
          author, source_agent, source_client, source_session, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM docs WHERE doc_id = ? AND user_id = ? AND revision = ?)`,
     )
     .bind(
       `drv_${uuid7()}`,
@@ -316,6 +325,9 @@ function revisionInsert(
       provenance.client,
       provenance.session,
       now,
+      docId,
+      provenance.userId,
+      revision,
     );
 }
 
@@ -352,11 +364,10 @@ export async function updateDoc(
     throw new DocRefused(`No doc exists for ${docRef(docId)}.`);
   if (change.body !== undefined && change.patch !== undefined)
     throw new DocRefused("Send body or patch, not both.");
-  const archived = change.archived ?? head.archivedAt !== null;
-
   let body: string | null = null;
   if (change.body !== undefined || change.patch !== undefined) {
-    if (archived) throw archivedRefusal(docId);
+    // Restoring is its own call, even when this one also sends archived: false.
+    if (head.archivedAt !== null) throw archivedRefusal(docId);
     if (change.expectedRevision === undefined)
       throw new DocRefused(
         `Pass expected_revision ${head.revision} to change the body of ${docRef(docId)}.`,
@@ -370,6 +381,7 @@ export async function updateDoc(
           name: docRef(docId),
           reread: "fetch",
           whenEmpty: `The patch would leave ${docRef(docId)} empty.`,
+          trimEdges: false,
         });
     } catch (error) {
       if (error instanceof SpanPatchRefused)
@@ -412,11 +424,12 @@ export async function updateDoc(
       db
         .prepare(
           `UPDATE docs SET body = ?, revision = ?, updated_at = ?
-            WHERE doc_id = ? AND user_id = ? AND revision = ?`,
+            WHERE doc_id = ? AND user_id = ? AND revision = ? AND archived_at IS NULL`,
         )
         .bind(body, revision, now, docId, userId, head.revision),
-      // Unique (doc_id, revision): a save that lost the race fails here and
-      // the whole batch rolls back.
+      // Written only when the head moved to this revision above, so a save
+      // that lost to an archive writes nothing. Unique (doc_id, revision):
+      // one that lost to another save fails here and the batch rolls back.
       revisionInsert(
         db,
         docId,
@@ -431,12 +444,13 @@ export async function updateDoc(
   }
   if (sets.length) {
     set("updated_at", now);
+    // With a body, the details ride on it: applied only if it was.
     statements.push(
       db
         .prepare(
-          `UPDATE docs SET ${sets.join(", ")} WHERE doc_id = ? AND user_id = ?`,
+          `UPDATE docs SET ${sets.join(", ")} WHERE doc_id = ? AND user_id = ?${body === null ? "" : " AND revision = ?"}`,
         )
-        .bind(...values, docId, userId),
+        .bind(...values, docId, userId, ...(body === null ? [] : [revision])),
     );
   }
   statements.push(...docProjection(db, userId, docId));
@@ -452,6 +466,11 @@ export async function updateDoc(
   }
   const doc = await readDoc(db, userId, docId);
   if (doc === null) throw new Error("the saved doc did not persist");
+  if (body !== null && doc.revision !== revision) {
+    // Archived or saved by someone else between the read and the batch.
+    if (doc.archivedAt !== null) throw archivedRefusal(docId);
+    throw conflict(docId, doc.revision);
+  }
   const detached =
     body === null
       ? []
@@ -613,13 +632,26 @@ export async function commentDoc(
     if (state === "open" && thread.state === "resolved")
       await checkOpenThreads(db, userId, docId);
     const commentId = comment === null ? null : `dcm_${uuid7()}`;
-    await db.batch([
+    const reopening = state === "open" && thread.state === "resolved";
+    const [updated] = await db.batch([
+      // Guarded in the batch, so an archive or a full doc that landed after
+      // the reads above wins: nothing is written.
       db
         .prepare(
           `UPDATE doc_threads SET state = ?, waiting_on = ?, resolved_by = ?, updated_at = ?
-            WHERE thread_id = ? AND user_id = ?`,
+            WHERE thread_id = ? AND user_id = ? AND ${LIVE_DOC}${reopening ? ` AND ${ROOM_FOR_THREAD}` : ""}`,
         )
-        .bind(state, waitingOn, resolvedBy, now, thread.thread_id, userId),
+        .bind(
+          state,
+          waitingOn,
+          resolvedBy,
+          now,
+          thread.thread_id,
+          userId,
+          docId,
+          userId,
+          ...(reopening ? [docId, userId] : []),
+        ),
       ...(commentId === null || comment === null
         ? []
         : [
@@ -636,6 +668,7 @@ export async function commentDoc(
           ]),
       ...docProjection(db, userId, docId),
     ]);
+    if (!updated.meta.changes) throw await refusalAfterRace(db, userId, docId);
     return {
       threadId: thread.thread_id,
       commentId,
@@ -676,13 +709,21 @@ export async function commentDoc(
   const twin = await db
     .prepare(
       `SELECT t.thread_id FROM doc_threads t
-        WHERE t.doc_id = ? AND t.user_id = ? AND t.state = 'open' AND t.quote = ?
+        WHERE t.doc_id = ? AND t.user_id = ? AND t.state = 'open'
+          AND t.quote = ? AND t.prefix = ? AND t.suffix = ?
           AND (SELECT c.body || char(0) || c.author FROM doc_comments c
                 WHERE c.thread_id = t.thread_id
                 ORDER BY c.created_at DESC, c.comment_id DESC LIMIT 1) = ?
         LIMIT 1`,
     )
-    .bind(docId, userId, anchor.quote, `${body}\u0000${author}`)
+    .bind(
+      docId,
+      userId,
+      anchor.quote,
+      anchor.prefix,
+      anchor.suffix,
+      `${body}\u0000${author}`,
+    )
     .first<{ thread_id: string }>();
   if (twin)
     return {
@@ -696,12 +737,13 @@ export async function commentDoc(
   await checkOpenThreads(db, userId, docId);
   const threadId = `dth_${uuid7()}`;
   const commentId = `dcm_${uuid7()}`;
-  await db.batch([
+  const [inserted] = await db.batch([
     db
       .prepare(
         `INSERT INTO doc_threads (thread_id, doc_id, user_id, quote, prefix, suffix,
            revision, state, waiting_on, resolved_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, NULL, ?, ?)`,
+         SELECT ?, ?, ?, ?, ?, ?, ?, 'open', ?, NULL, ?, ?
+          WHERE ${LIVE_DOC} AND ${ROOM_FOR_THREAD}`,
       )
       .bind(
         threadId,
@@ -714,6 +756,10 @@ export async function commentDoc(
         other(author),
         now,
         now,
+        docId,
+        userId,
+        docId,
+        userId,
       ),
     commentInsert(
       db,
@@ -727,6 +773,7 @@ export async function commentDoc(
     ),
     ...docProjection(db, userId, docId),
   ]);
+  if (!inserted.meta.changes) throw await refusalAfterRace(db, userId, docId);
   return {
     threadId,
     commentId,
@@ -735,6 +782,32 @@ export async function commentDoc(
     anchored: anchor.quote ? true : null,
   };
 }
+
+/** The doc is the caller's and live; binds doc id, then user id. */
+const LIVE_DOC = `EXISTS (SELECT 1 FROM docs
+  WHERE doc_id = ? AND user_id = ? AND archived_at IS NULL)`;
+
+/** The doc holds fewer open threads than its cap; binds doc id, user id. */
+const ROOM_FOR_THREAD = `(SELECT COUNT(*) FROM doc_threads
+  WHERE doc_id = ? AND user_id = ? AND state = 'open') < ${DOC_OPEN_THREAD_MAX}`;
+
+/** Why a guarded write wrote nothing: archived meanwhile, or the doc is full. */
+async function refusalAfterRace(
+  db: D1Database,
+  userId: string,
+  docId: string,
+): Promise<DocRefused> {
+  const doc = await readDoc(db, userId, docId);
+  if (doc === null)
+    return new DocRefused(`No doc exists for ${docRef(docId)}.`);
+  if (doc.archivedAt !== null) return archivedRefusal(docId);
+  return fullRefusal(docId);
+}
+
+const fullRefusal = (docId: string) =>
+  new DocRefused(
+    `${docRef(docId)} has ${DOC_OPEN_THREAD_MAX} open threads, the most it holds. Resolve some before opening another.`,
+  );
 
 async function checkOpenThreads(
   db: D1Database,
@@ -748,10 +821,7 @@ async function checkOpenThreads(
     )
     .bind(docId, userId)
     .first<{ n: number }>();
-  if ((row?.n ?? 0) >= DOC_OPEN_THREAD_MAX)
-    throw new DocRefused(
-      `${docRef(docId)} has ${DOC_OPEN_THREAD_MAX} open threads, the most it holds. Resolve some before opening another.`,
-    );
+  if ((row?.n ?? 0) >= DOC_OPEN_THREAD_MAX) throw fullRefusal(docId);
 }
 
 async function lastComment(
@@ -781,7 +851,9 @@ function commentInsert(
     .prepare(
       `INSERT INTO doc_comments (comment_id, thread_id, doc_id, user_id, author, body,
          source_agent, source_client, source_session, source_session_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM doc_threads WHERE thread_id = ? AND user_id = ?)
+          AND ${LIVE_DOC}`,
     )
     .bind(
       commentId,
@@ -795,6 +867,10 @@ function commentInsert(
       provenance.session,
       provenance.sessionName ?? null,
       now,
+      threadId,
+      provenance.userId,
+      docId,
+      provenance.userId,
     );
 }
 
@@ -919,14 +995,21 @@ export async function resolvedThreads(
   docId: string,
   body: string,
   offset: number,
+  upTo?: number,
 ): Promise<{ threads: DocThread[]; next: number | null }> {
   const { results } = await db
     .prepare(
       `SELECT ${THREAD_COLUMNS} FROM doc_threads
-        WHERE doc_id = ? AND user_id = ? AND state = 'resolved'
+        WHERE doc_id = ? AND user_id = ? AND state = 'resolved' AND revision <= ?
         ORDER BY updated_at DESC, thread_id DESC LIMIT ? OFFSET ?`,
     )
-    .bind(docId, userId, DOC_RESOLVED_PAGE + 1, offset)
+    .bind(
+      docId,
+      userId,
+      upTo ?? Number.MAX_SAFE_INTEGER,
+      DOC_RESOLVED_PAGE + 1,
+      offset,
+    )
     .all<ThreadRow>();
   const page = results.slice(0, DOC_RESOLVED_PAGE);
   return {
@@ -940,13 +1023,14 @@ export async function countResolvedThreads(
   db: D1Database,
   userId: string,
   docId: string,
+  upTo?: number,
 ): Promise<number> {
   const row = await db
     .prepare(
       `SELECT COUNT(*) AS n FROM doc_threads
-        WHERE doc_id = ? AND user_id = ? AND state = 'resolved'`,
+        WHERE doc_id = ? AND user_id = ? AND state = 'resolved' AND revision <= ?`,
     )
-    .bind(docId, userId)
+    .bind(docId, userId, upTo ?? Number.MAX_SAFE_INTEGER)
     .first<{ n: number }>();
   return row?.n ?? 0;
 }

@@ -133,3 +133,51 @@ describe("newAnchor", () => {
     });
   });
 });
+
+describe("review findings", () => {
+  const two =
+    "We use the cache for reads.\n\nLater we flush the cache for writes.";
+
+  it("takes context sent without the space next to the quote", () => {
+    for (const context of [
+      { prefix: "We use" },
+      { prefix: "We use " },
+      { suffix: "for reads" },
+      { suffix: " for reads" },
+    ])
+      expect(
+        newAnchor(docText(two), {
+          quote: "the cache",
+          prefix: "",
+          suffix: "",
+          ...context,
+        }),
+      ).toMatchObject({ ok: true, prefix: "We use " });
+  });
+
+  it("keeps a thread on the opening words when they are pasted again later", () => {
+    const before = docText("Summary of work so far.");
+    const made = newAnchor(before, {
+      quote: "Summary of work",
+      prefix: "",
+      suffix: "",
+    });
+    if (!made.ok) throw new Error("expected an anchor");
+    const after = docText("Summary of work so far.\n\nSummary of work so far.");
+    expect(anchorQuote(after, made)).toEqual({ start: 0, end: 15 });
+  });
+
+  it("refuses context longer than what is stored when only it tells passages apart", () => {
+    const filler = "x".repeat(70);
+    const text = docText(
+      `alpha ${filler} the cache ${filler}\n\nbeta ${filler} the cache ${filler}`,
+    );
+    expect(
+      newAnchor(text, {
+        quote: "the cache",
+        prefix: `beta ${filler}`,
+        suffix: "",
+      }),
+    ).toMatchObject({ ok: false, reason: "ambiguous" });
+  });
+});
