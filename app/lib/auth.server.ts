@@ -285,6 +285,8 @@ const SCOPE_SENTENCES: Record<McpScope, string> = {
     "Upload files and change their titles, descriptions and expiry, never their bytes.",
   "sources:read": "Export your library of sources and their history.",
   "sources:write": "Save bookmarks, notes and file references as sources.",
+  "docs:read": "Read your docs.",
+  "docs:write": "Write docs and comment on them.",
   "transcripts:read": "Read the session transcripts your machines sent.",
   "transcripts:write": "Send session transcripts from this machine.",
   "hooks:exec":

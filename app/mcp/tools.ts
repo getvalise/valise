@@ -112,6 +112,7 @@ import {
   updateTodoInput,
   updateTodoOutput,
 } from "~/mcp/contracts";
+import { fetchDoc, registerDocTools } from "~/mcp/doc-tools";
 import nudges from "~/mcp/nudges.json";
 import { RERANK_META } from "~/mcp/observe";
 import { registerSkillPrompts } from "~/mcp/prompts";
@@ -287,6 +288,7 @@ export async function createServer(
   registerAttachmentResources(server, store.files);
   registerAssetTools(server, store.library, caller.origin);
   registerSourceTools(server, store);
+  registerDocTools(server, store);
   await registerSkillTools(server, store, caller.method === "tools/list");
 
   server.registerTool(
@@ -405,7 +407,7 @@ export async function createServer(
       title: "Get bounded Valise orientation",
       annotations: toolHints("get_brief"),
       description:
-        "Orient a new session without hooks or guessed search keywords: the project's core memory and the global one, which hold what every session should know first, then recent projects and rollup IDs, ready work, active claims, blockers, recent completions and changed memories. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
+        "Orient a new session without hooks or guessed search keywords: the project's core memory and the global one, which hold what every session should know first, then recent projects and rollup IDs, ready work, active claims, blockers, recent completions, changed memories, and docs with open comment threads. Optional project and since (Unix seconds, omit for last 24h). Each section has explicit bounds; fetch listed IDs before acting. For complete task enumeration or completion reports use list_todos. For choosing work or checking whether blockers cleared, use list_ready (include_blocked: true for blockers).",
       inputSchema: getBriefInput,
       outputSchema: getBriefOutput,
     },
@@ -738,6 +740,9 @@ export async function createServer(
           .filter((hit) => hit.concept === "todo")
           .map((hit) => hit.docKey.slice("todo:".length)),
       );
+      const docFacts = await store.docs.searchFacts(
+        hits.filter((hit) => hit.concept === "doc").map((hit) => hit.conceptId),
+      );
       const passages = await store.library.passages(
         hits.map((hit) => hit.docKey),
       );
@@ -773,6 +778,7 @@ export async function createServer(
               statusFields(
                 freshness.get(hit.docKey.slice("todo:".length)) ?? NO_UPDATES,
               )),
+            ...(hit.concept === "doc" && docFacts.get(hit.conceptId)),
           },
         })),
       });
@@ -860,7 +866,7 @@ export async function createServer(
       title: "Fetch a Valise item",
       annotations: toolHints("fetch"),
       description:
-        "Fetch the full authoritative skill, memory, to-do, or subject after search or list_subjects returns its id. Do not guess ids. A to-do leads with its status line; its updates come newest first, ten per page, with next_cursor for older ones. A to-do may carry related_library, one saved page or file that may bear on it: use it only if it changes the answer, citing it; otherwise ignore it. A transcript comes a page of turns at a time, each line tagged [t-<n>]: pass a link to one message (transcript:<id>#t-<n>, or the console URL a person pastes) to read it with five turns either side, and follow prev_cursor or next_cursor only if you need more.",
+        "Fetch the full authoritative skill, memory, to-do, or subject after search or list_subjects returns its id. Do not guess ids. A to-do leads with its status line; its updates come newest first, ten per page, with next_cursor for older ones. A to-do may carry related_library, one saved page or file that may bear on it: use it only if it changes the answer, citing it; otherwise ignore it. A transcript comes a page of turns at a time, each line tagged [t-<n>]: pass a link to one message (transcript:<id>#t-<n>, or the console URL a person pastes) to read it with five turns either side, and follow prev_cursor or next_cursor only if you need more. A doc (doc:doc_…) is its markdown body with its open threads in metadata; doc:<id>#r-<n> reads revision n.",
       inputSchema: fetchInput,
       outputSchema: fetchOutput,
     },
@@ -1524,6 +1530,8 @@ async function fetchDocument(
       return fetchTranscript(store.transcripts, id, page);
     case "subject":
       return fetchSubject(store, id, page.cursor);
+    case "doc":
+      return fetchDoc(store.docs, conceptId, page);
     default:
       return null;
   }

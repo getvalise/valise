@@ -16,7 +16,10 @@ export const TODO_REF_KINDS = [
   ["file", "a repo-relative path, with a line or symbol when it narrows"],
   ["url", "a page that explains the work or prompted it"],
   ["issue", "the ticket or PR this came from"],
-  ["doc", "the spec, plan, or ADR it implements"],
+  [
+    "doc",
+    "the spec, plan, or ADR it implements: a repo path or a Valise `doc:` id",
+  ],
 ] as const;
 
 export type TodoRef = { kind: string; value: string };

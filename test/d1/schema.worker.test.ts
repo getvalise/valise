@@ -800,6 +800,7 @@ describe("reindex", () => {
       asset: 0,
       source: 0,
       transcript: 0,
+      doc: 0,
     });
     expect(report.total).toBe(3);
 

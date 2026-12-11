@@ -140,6 +140,12 @@ describe("MCP scopes", () => {
       "sources:write",
     ],
     ["list_sources", {}, "sources:read"],
+    ["save_doc", { title: "Scope", body: "Scope test." }, "docs:write"],
+    [
+      "comment_doc",
+      { id: "doc:doc_00000000-0000-0000-0000-000000000000", body: "Scope" },
+      "docs:write",
+    ],
   ] as const)("requires %s", async (name, args, scope) => {
     const deniedToken = await bearerFor(
       MCP_SCOPES.find((candidate) => candidate !== scope) ?? "search:read",
@@ -190,6 +196,10 @@ function callTool(
         "content-type": "application/json",
         host: "localhost",
         "mcp-protocol-version": "2025-11-25",
+        // As clients send it: each tool its own limiter bucket, so this
+        // table does not exhaust one shared bucket of 60 a minute.
+        "mcp-method": "tools/call",
+        "mcp-name": name,
       },
       body: JSON.stringify({
         jsonrpc: "2.0",

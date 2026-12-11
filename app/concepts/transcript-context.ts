@@ -129,7 +129,7 @@ export async function transcriptContext(
   transcript: Pick<Transcript, "transcriptId" | "title" | "cwd">,
   turns: readonly TranscriptTurn[],
 ): Promise<TranscriptContext> {
-  const MENTION = /todo:tdo_|memory:mem_|subject:sub_/;
+  const MENTION = /todo:tdo_|memory:mem_|subject:sub_|doc:doc_/;
   const FILE_TOOL =
     /^(Read|Edit|MultiEdit|Write|NotebookEdit|Skill)$|^mcp_.*skill_|get_skill$/;
   const outlineRows: OutlineEntry[] = turns

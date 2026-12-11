@@ -66,6 +66,7 @@ const empty: BriefRows = {
   completed: page([]),
   cores: { project: null, global: null },
   jobs: [],
+  docs: [],
 };
 
 function core(project: string | null, text: string) {
@@ -101,6 +102,45 @@ describe("briefWindow", () => {
   });
 });
 
+// ADR-0029: docs with open threads, at most five, as information only.
+describe("the docs section", () => {
+  const doc = (n: number, agent: number, owner: number) => ({
+    doc_id: `doc_${n}`,
+    title: `Doc ${n}`,
+    waiting_on_agent: agent,
+    waiting_on_owner: owner,
+    updated_at: NOW - n,
+  });
+
+  it("bounds the rows, says when more exist, and renders one line each", () => {
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => doc(n, n % 2, 1));
+    const brief = selectBrief({ ...empty, docs: rows }, window);
+    expect(brief.docs.items.map((row) => row.id)).toEqual([
+      "doc:doc_1",
+      "doc:doc_2",
+      "doc:doc_3",
+      "doc:doc_4",
+      "doc:doc_5",
+    ]);
+    expect(brief.docs.has_more).toBe(true);
+    const text = renderStartupBrief(brief);
+    expect(text).toContain(
+      "Doc with open comments: Doc 1 (doc:doc_1), 1 waiting on an agent, 1 on the owner",
+    );
+    expect(text).toContain(
+      "Doc with open comments: Doc 2 (doc:doc_2), 1 waiting on the owner",
+    );
+    expect(text).not.toMatch(/answer|reply to/i);
+  });
+
+  it("makes a brief worth sending on its own", () => {
+    const brief = selectBrief({ ...empty, docs: [doc(1, 2, 0)] }, window);
+    expect(renderStartupBrief(brief)).toContain(
+      "Doc with open comments: Doc 1 (doc:doc_1), 2 waiting on an agent",
+    );
+  });
+});
+
 describe("selectBrief", () => {
   it("is empty, with nothing omitted, for an empty store, and renders no text", () => {
     const brief = selectBrief(empty, window);
@@ -116,6 +156,7 @@ describe("selectBrief", () => {
       brief.blocked,
       brief.completed,
       brief.changed_memories,
+      brief.docs,
     ]) {
       expect(part.items).toEqual([]);
       expect(part.has_more).toBe(false);

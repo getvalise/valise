@@ -1,3 +1,8 @@
+import {
+  applySpanPatch,
+  type SpanPatch,
+  SpanPatchRefused,
+} from "~/concepts/span-patch";
 import { byline } from "./agent-names";
 
 /**
@@ -33,65 +38,25 @@ function coreName(project: string | null): string {
 }
 
 /** One span edit: replace `old_text`'s one occurrence, or append without it. */
-export type CorePatch = { old_text?: string; new_text: string };
+export type CorePatch = SpanPatch;
 
-function occurrences(text: string, part: string): number[] {
-  const found: number[] = [];
-  for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1))
-    found.push(at);
-  return found;
-}
-
-/**
- * Applies span edits in order. `old_text` must occur exactly once in the body
- * as the earlier edits left it; `new_text: ""` removes it, and a whole line
- * removed takes its line break with it. Without `old_text`, `new_text` is
- * appended as a new line. Any edit that cannot apply refuses the whole list.
- */
+/** `applySpanPatch` worded for the core memory, refusing as `CoreMemoryError`. */
 export function applyCorePatch(
   body: string,
   patch: readonly CorePatch[],
 ): string {
-  let text = body;
-  patch.forEach((edit, index) => {
-    const label = `patch[${index}]`;
-    if (edit.old_text === undefined || edit.old_text === "") {
-      if (edit.new_text.trim() === "")
-        throw new CoreMemoryError(
-          `${label} has neither old_text nor new_text; send the line to add as new_text.`,
-        );
-      const trimmed = text.replace(/\s+$/, "");
-      text = trimmed ? `${trimmed}\n${edit.new_text}` : edit.new_text;
-      return;
-    }
-    const found = occurrences(text, edit.old_text);
-    if (found.length === 0)
-      throw new CoreMemoryError(
-        `${label}.old_text does not occur in the core memory${index > 0 ? " as the earlier edits left it" : ""}. Read it again with get_brief or fetch and copy the text exactly.`,
-      );
-    if (found.length > 1)
-      throw new CoreMemoryError(
-        `${label}.old_text occurs ${found.length} times in the core memory; include more of the surrounding text so it occurs once.`,
-      );
-    const start = found[0];
-    let end = start + edit.old_text.length;
-    let from = start;
-    if (edit.new_text === "") {
-      const lineStart = start === 0 || text[start - 1] === "\n";
-      const lineEnd = end === text.length || text[end] === "\n";
-      if (lineStart && lineEnd) {
-        if (end < text.length) end += 1;
-        else if (from > 0) from -= 1;
-      }
-    }
-    text = text.slice(0, from) + edit.new_text + text.slice(end);
-  });
-  text = text.trim();
-  if (text === "")
-    throw new CoreMemoryError(
-      "The patch would leave the core memory empty. A person can archive it in the console.",
-    );
-  return text;
+  try {
+    return applySpanPatch(body, patch, {
+      name: "the core memory",
+      reread: "get_brief or fetch",
+      whenEmpty:
+        "The patch would leave the core memory empty. A person can archive it in the console.",
+    });
+  } catch (error) {
+    if (error instanceof SpanPatchRefused)
+      throw new CoreMemoryError(error.message);
+    throw error;
+  }
 }
 
 /** A body version and when it began, newest first, for line ages. */

@@ -7,7 +7,7 @@
  * selection that crosses paragraphs, still matches. ADR-0015, 2026-12-03.
  */
 
-const BLOCK =
+export const BLOCK =
   /^(P|LI|H[1-6]|BLOCKQUOTE|PRE|TD|TH|DT|DD|FIGCAPTION|DIV|SECTION|ARTICLE|TR|UL|OL|TABLE|HR|BR)$/;
 
 /** How much context is kept either side; matches HIGHLIGHT_CONTEXT_MAX. */
@@ -104,7 +104,7 @@ export function indexText(root: QuoteNode): TextIndex {
 export const squash = (value: string) => value.replace(/\s+/g, " ");
 
 /** The text with whitespace runs as one space, and where each char came from. */
-function normalise(text: string): { flat: string; from: number[] } {
+export function normalise(text: string): { flat: string; from: number[] } {
   let flat = "";
   const from: number[] = [];
   for (let i = 0; i < text.length; i++) {
@@ -116,7 +116,7 @@ function normalise(text: string): { flat: string; from: number[] } {
   return { flat, from };
 }
 
-function sharedTail(a: string, b: string): number {
+export function sharedTail(a: string, b: string): number {
   let n = 0;
   while (
     n < a.length &&
@@ -127,7 +127,7 @@ function sharedTail(a: string, b: string): number {
   return n;
 }
 
-function sharedHead(a: string, b: string): number {
+export function sharedHead(a: string, b: string): number {
   let n = 0;
   while (n < a.length && n < b.length && a[n] === b[n]) n++;
   return n;

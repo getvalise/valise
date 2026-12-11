@@ -11,6 +11,7 @@ import { parseAssetUri } from "~/mcp/asset-tools";
 import { parseAttachmentUri } from "~/mcp/attachment-resources";
 import {
   claimTodoInput,
+  commentDocInput,
   commentTodoInput,
   completeTodoInput,
   createTodoInput,
@@ -32,6 +33,7 @@ import {
   proposeHookInput,
   publishSkillInput,
   readSkillFileInput,
+  saveDocInput,
   saveMemoryInput,
   saveSourceInput,
   saveSubjectInput,
@@ -116,6 +118,8 @@ const toolRequirements = {
   get_asset_download: { schema: getAssetDownloadInput, scope: "assets:read" },
   save_source: { schema: saveSourceInput, scope: "sources:write" },
   list_sources: { schema: listSourcesInput, scope: "sources:read" },
+  save_doc: { schema: saveDocInput, scope: "docs:write" },
+  comment_doc: { schema: commentDocInput, scope: "docs:write" },
 } as const satisfies Record<
   string,
   {

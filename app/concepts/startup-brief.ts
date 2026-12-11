@@ -1,6 +1,7 @@
 import { unofferedMemorySql } from "~/search/memory-source";
 import { readTodayTag } from "./board";
 import { type CoreMemory, readCores } from "./core-memory";
+import { type BriefDocRow, briefDocRows } from "./docs";
 import { awaitingApproval } from "./hook-runnables";
 import { briefHookRunLines } from "./hook-runs";
 import { type JobAlert, jobAlerts, jobAlertText } from "./job-health";
@@ -10,6 +11,7 @@ import { queryTodos } from "./todo-query";
 export const BRIEF_PROJECTS = 3;
 export const BRIEF_TODOS = 5;
 export const BRIEF_MEMORIES = 3;
+export const BRIEF_DOCS = 5;
 export const MAX_TITLE_LENGTH = 160;
 export const MAX_STARTUP_BRIEF_LENGTH = 7800;
 export const BRIEF_WINDOW_SECONDS = 86_400;
@@ -45,6 +47,8 @@ export type BriefRows = {
   cores: { project: CoreMemory | null; global: CoreMemory | null };
   /** Unattended jobs that stopped: the account's, and the system's for the owner. */
   jobs: JobAlert[];
+  /** Live docs with open threads. ADR-0029. */
+  docs: BriefDocRow[];
 };
 
 export type BriefWindow = {
@@ -80,10 +84,19 @@ export async function loadBriefRows(
 ): Promise<BriefRows> {
   const { now, since, project } = window;
   const todoProject = project ?? undefined;
-  const [projects, memories, ready, claimed, blocked, completed, cores, jobs] =
-    await Promise.all([
-      db
-        .prepare(`WITH activity AS (
+  const [
+    projects,
+    memories,
+    ready,
+    claimed,
+    blocked,
+    completed,
+    cores,
+    jobs,
+    docs,
+  ] = await Promise.all([
+    db
+      .prepare(`WITH activity AS (
         SELECT project, updated_at AS at FROM todos WHERE user_id = ?1
         UNION ALL
         SELECT t.project, u.created_at FROM todo_updates u JOIN todos t USING(todo_id) WHERE t.user_id = ?1
@@ -111,62 +124,60 @@ export async function loadBriefRows(
       SELECT picked.*, (
         SELECT tags_json FROM memories WHERE user_id = ?1 AND memory_id = picked.rollup_id
       ) AS rollup_tags_json FROM picked ORDER BY active_at DESC, project`)
-        .bind(userId, project, BRIEF_PROJECTS + 1, now)
-        .all<ProjectRow & { rollup_tags_json: string | null }>(),
-      db
-        .prepare(`SELECT memory_id, substr(COALESCE(title, body), 1, 500) AS title,
+      .bind(userId, project, BRIEF_PROJECTS + 1, now)
+      .all<ProjectRow & { rollup_tags_json: string | null }>(),
+    db
+      .prepare(`SELECT memory_id, substr(COALESCE(title, body), 1, 500) AS title,
                        project, updated_at, memory_type
                   FROM memories m
                  WHERE user_id = ?1 AND deleted_at IS NULL AND updated_at >= ?2 AND updated_at <= ?3
                    AND (?4 IS NULL OR project = ?4)
                    AND NOT ${unofferedMemorySql("m", "?3")}
                  ORDER BY updated_at DESC, memory_id LIMIT ?5`)
-        .bind(userId, since, now, project, BRIEF_MEMORIES + 1)
-        .all<MemoryRow>(),
-      // The board's Today column first; its tag is one small read, run
-      // beside the other sections rather than before them.
-      readTodayTag(db, userId, project ?? null).then((today) =>
-        queryTodos(
-          db,
-          userId,
-          { project: todoProject, state: "pending", limit: BRIEF_TODOS },
-          now,
-          {
-            readyOnly: true,
-            sampleBy: "activity",
-            todayTag: today?.toLowerCase() ?? null,
-          },
-        ),
-      ),
+      .bind(userId, since, now, project, BRIEF_MEMORIES + 1)
+      .all<MemoryRow>(),
+    // The board's Today column first; its tag is one small read, run
+    // beside the other sections rather than before them.
+    readTodayTag(db, userId, project ?? null).then((today) =>
       queryTodos(
         db,
         userId,
-        { project: todoProject, state: "claimed", limit: BRIEF_TODOS },
+        { project: todoProject, state: "pending", limit: BRIEF_TODOS },
         now,
-        { sampleBy: "activity" },
-      ),
-      queryTodos(
-        db,
-        userId,
-        { project: todoProject, limit: BRIEF_TODOS },
-        now,
-        { effectiveBlockedOnly: true, sampleBy: "activity" },
-      ),
-      queryTodos(
-        db,
-        userId,
         {
-          project: todoProject,
-          state: "done",
-          completed_since: since,
-          limit: BRIEF_TODOS,
+          readyOnly: true,
+          sampleBy: "activity",
+          todayTag: today?.toLowerCase() ?? null,
         },
-        now,
-        { sampleBy: "completion" },
       ),
-      readCores(db, userId, project),
-      jobAlerts(db, userId, { now }),
-    ]);
+    ),
+    queryTodos(
+      db,
+      userId,
+      { project: todoProject, state: "claimed", limit: BRIEF_TODOS },
+      now,
+      { sampleBy: "activity" },
+    ),
+    queryTodos(db, userId, { project: todoProject, limit: BRIEF_TODOS }, now, {
+      effectiveBlockedOnly: true,
+      sampleBy: "activity",
+    }),
+    queryTodos(
+      db,
+      userId,
+      {
+        project: todoProject,
+        state: "done",
+        completed_since: since,
+        limit: BRIEF_TODOS,
+      },
+      now,
+      { sampleBy: "completion" },
+    ),
+    readCores(db, userId, project),
+    jobAlerts(db, userId, { now }),
+    briefDocRows(db, userId, project, BRIEF_DOCS + 1),
+  ]);
   // Facets only for the bounded selected projects, never every rollup. They
   // ride on the projects read, so the brief waits on no second round trip.
   const selected = new Set(selectedRollupIds(projects.results));
@@ -189,6 +200,7 @@ export async function loadBriefRows(
     completed,
     cores,
     jobs,
+    docs,
   };
 }
 
@@ -270,6 +282,19 @@ export function selectBrief(rows: BriefRows, window: BriefWindow) {
           type: memory_type,
           ...row,
         })),
+    },
+    // Information, not assignment: answering threads is work a session
+    // takes when started on the doc or holding a to-do that names it.
+    docs: {
+      limit: BRIEF_DOCS,
+      has_more: rows.docs.length > BRIEF_DOCS,
+      items: rows.docs.slice(0, BRIEF_DOCS).map((row) => ({
+        id: `doc:${row.doc_id}`,
+        title: cut(row.title),
+        waiting_on_agent: row.waiting_on_agent,
+        waiting_on_owner: row.waiting_on_owner,
+        updated_at: row.updated_at,
+      })),
     },
   };
 }
@@ -426,6 +451,18 @@ export async function readStartupBrief(
     : text.slice(0, text.lastIndexOf("\n", MAX_STARTUP_BRIEF_LENGTH - 1));
 }
 
+function docWaiting(doc: {
+  waiting_on_agent: number;
+  waiting_on_owner: number;
+}): string {
+  const agent = `${doc.waiting_on_agent} waiting on an agent`;
+  const owner = `${doc.waiting_on_owner} on the owner`;
+  if (!doc.waiting_on_owner) return agent;
+  if (!doc.waiting_on_agent)
+    return `${doc.waiting_on_owner} waiting on the owner`;
+  return `${agent}, ${owner}`;
+}
+
 /** The brief as hook text; each to-do's status follows its line. */
 export function renderStartupBrief(brief: ProjectBrief): string {
   // The global core alone does not make a project's brief worth sending, so
@@ -435,6 +472,7 @@ export function renderStartupBrief(brief: ProjectBrief): string {
     !brief.stopped_jobs.length &&
     !brief.projects.items.length &&
     !brief.changed_memories.items.length &&
+    !brief.docs.items.length &&
     !brief.core.project &&
     !(brief.project === null && brief.core.global) &&
     ![brief.ready, brief.claimed, brief.blocked, brief.completed].some(
@@ -489,6 +527,10 @@ export function renderStartupBrief(brief: ProjectBrief): string {
     `Changed memories (up to ${brief.changed_memories.limit}${brief.changed_memories.has_more ? "; more omitted" : ""}):`,
     ...brief.changed_memories.items.map((row) => `- ${row.id} ${row.title}`),
   );
+  for (const doc of brief.docs.items)
+    lines.push(
+      `Doc with open comments: ${doc.title} (${doc.id}), ${docWaiting(doc)}`,
+    );
   const text = lines.join("\n");
   if (text.length <= MAX_STARTUP_BRIEF_LENGTH) return text;
   const note =

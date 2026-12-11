@@ -24,7 +24,7 @@ export type Concept = "skill" | "memory" | "todo";
  * with console lists and facets; assets and sources join the projection
  * without joining those. ADR-0015.
  */
-export type SearchConcept = Concept | "asset" | "source" | "transcript";
+export type SearchConcept = Concept | "asset" | "source" | "transcript" | "doc";
 
 // --- Skills -----------------------------------------------------------------
 
@@ -1357,6 +1357,130 @@ export const sourceHighlights = sqliteTable(
       "source_highlight_quote",
       sql`length(${table.quote}) BETWEEN 1 AND 20000`,
     ),
+  ],
+);
+
+// --- Docs -------------------------------------------------------------------
+
+/**
+ * A markdown document work resumes from, with its head body. A revision is
+ * a body change; title, project, tags and refs are details that change
+ * without one. Archiving is the only removal. ADR-0029.
+ */
+export const docs = sqliteTable(
+  "docs",
+  {
+    docId: text("doc_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    revision: integer("revision").notNull(),
+    project: text("project"),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    refsJson: text("refs_json").notNull().default("[]"),
+    sourceAgent: text("source_agent").notNull(),
+    sourceClient: text("source_client").notNull(),
+    sourceSession: text("source_session"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    archivedAt: integer("archived_at"),
+  },
+  (table) => [
+    index("docs_user_created").on(
+      table.userId,
+      table.archivedAt,
+      table.createdAt,
+    ),
+    index("docs_user_updated").on(
+      table.userId,
+      table.archivedAt,
+      table.updatedAt,
+    ),
+  ],
+);
+
+/**
+ * Every body a doc has had, append-only. Unique `(doc_id, revision)` is the
+ * conflict guard: of two saves from the same head, one commits.
+ */
+export const docRevisions = sqliteTable(
+  "doc_revisions",
+  {
+    revisionId: text("revision_id").primaryKey(),
+    docId: text("doc_id")
+      .notNull()
+      .references(() => docs.docId),
+    userId: text("user_id").notNull(),
+    revision: integer("revision").notNull(),
+    body: text("body").notNull(),
+    note: text("note").notNull().default(""),
+    author: text("author", { enum: ["owner", "agent"] }).notNull(),
+    sourceAgent: text("source_agent").notNull(),
+    sourceClient: text("source_client").notNull(),
+    sourceSession: text("source_session"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("doc_revisions_doc_revision").on(table.docId, table.revision),
+  ],
+);
+
+/**
+ * A discussion on a doc: on a quote of its text as it reads, or on the
+ * whole doc when the quote is empty. Whether the quote still anchors is
+ * computed when read, never stored. ADR-0029, "Anchoring".
+ */
+export const docThreads = sqliteTable(
+  "doc_threads",
+  {
+    threadId: text("thread_id").primaryKey(),
+    docId: text("doc_id")
+      .notNull()
+      .references(() => docs.docId),
+    userId: text("user_id").notNull(),
+    quote: text("quote").notNull().default(""),
+    prefix: text("prefix").notNull().default(""),
+    suffix: text("suffix").notNull().default(""),
+    revision: integer("revision").notNull(),
+    state: text("state", { enum: ["open", "resolved"] }).notNull(),
+    waitingOn: text("waiting_on", { enum: ["agent", "owner"] }),
+    resolvedBy: text("resolved_by", { enum: ["owner", "agent"] }),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("doc_threads_doc_state").on(table.docId, table.state),
+    index("doc_threads_user_state").on(
+      table.userId,
+      table.state,
+      table.updatedAt,
+    ),
+  ],
+);
+
+/** A comment in a thread, append-only. */
+export const docComments = sqliteTable(
+  "doc_comments",
+  {
+    commentId: text("comment_id").primaryKey(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => docThreads.threadId),
+    docId: text("doc_id")
+      .notNull()
+      .references(() => docs.docId),
+    userId: text("user_id").notNull(),
+    author: text("author", { enum: ["owner", "agent"] }).notNull(),
+    body: text("body").notNull(),
+    sourceAgent: text("source_agent").notNull(),
+    sourceClient: text("source_client").notNull(),
+    sourceSession: text("source_session"),
+    sourceSessionName: text("source_session_name"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("doc_comments_thread").on(table.threadId, table.createdAt),
+    index("doc_comments_doc").on(table.docId, table.createdAt),
   ],
 );
 

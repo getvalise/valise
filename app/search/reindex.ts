@@ -1,4 +1,5 @@
 import { assetSearchStatements } from "~/concepts/assets";
+import { docProjectionSql } from "~/concepts/docs";
 import { ARTICLE_TEXT_SQL } from "~/concepts/source-articles";
 import { sourceSearchStatements } from "~/concepts/source-search";
 import { readTranscriptTurns, type Transcript } from "~/concepts/transcripts";
@@ -50,6 +51,7 @@ export const SEARCH_CONCEPTS: SearchConcept[] = [
 export const PROJECTED_CONCEPTS: SearchConcept[] = [
   ...SEARCH_CONCEPTS,
   "transcript",
+  "doc",
 ];
 
 /**
@@ -76,6 +78,7 @@ const zeroCounts = (): Record<SearchConcept, number> => ({
   asset: 0,
   source: 0,
   transcript: 0,
+  doc: 0,
 });
 
 /** Rows read per round trip. Personal scale, so one page is usually enough. */
@@ -169,7 +172,40 @@ async function readConcept(
       return readSources(db);
     case "transcript":
       return readTranscripts(env);
+    case "doc":
+      return readDocs(db);
   }
+}
+
+/** Live docs as `docProjectionSql` packs them; each archived one unpublished. */
+async function readDocs(db: D1Database): Promise<(ProjectionRow | null)[]> {
+  const [live, archived] = await Promise.all([
+    db.prepare(`${docProjectionSql("1")} ORDER BY p.doc_id`).all<{
+      doc_key: string;
+      user_id: string;
+      concept_id: string;
+      project: string | null;
+      title: string;
+      body: string | null;
+      tags: string | null;
+      updated_at: number;
+    }>(),
+    db
+      .prepare("SELECT doc_id FROM docs WHERE archived_at IS NOT NULL")
+      .all<{ doc_id: string }>(),
+  ]);
+  const rows: ProjectionRow[] = live.results.map((row) => ({
+    docKey: row.doc_key,
+    userId: row.user_id,
+    concept: "doc",
+    conceptId: row.concept_id,
+    project: row.project,
+    title: row.title,
+    body: row.body ?? "",
+    tags: row.tags ?? "",
+    updatedAt: row.updated_at,
+  }));
+  return [...rows, ...(archived.results ?? []).map(() => null)];
 }
 
 async function readTranscripts(env: ReindexEnv) {

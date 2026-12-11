@@ -51,6 +51,9 @@ export const TOOL_HINTS = {
   claim_todo: ADD,
   complete_todo: ADD,
   comment_todo: ADD,
+  comment_doc: ADD,
+  // A body save replaces text, and archived: true takes a doc out of search.
+  save_doc: CHANGE,
   save_memory: ADD,
   save_subject: ADD,
   // skill_versions is append-only: a publish is a new version.

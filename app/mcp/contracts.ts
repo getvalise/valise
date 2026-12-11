@@ -63,6 +63,7 @@ const conceptSchema = z.enum([
   "asset",
   "source",
   "transcript",
+  "doc",
 ]);
 
 const memoryTypeGuide = MEMORY_TYPES.map(
@@ -173,6 +174,9 @@ export const searchOutput = z.looseObject({
         // schema clients cached before these existed (ADR-0003).
         status: z.string().nullable().optional(),
         status_at: z.number().nullable().optional(),
+        // Doc hits only (ADR-0029).
+        revision: z.number().optional(),
+        open_threads: z.number().optional(),
         // Asset passage hits only: where in the file the snippet comes from.
         passage: z
           .looseObject({
@@ -194,13 +198,13 @@ export const fetchInput = z.object({
     .string()
     .trim()
     .regex(
-      /^(?:(skill|memory|todo|asset|source|subject|transcript):[^:\s]+|https?:\/\/\S+\/activity\/transcripts\?\S+)$/,
+      /^(?:(skill|memory|todo|asset|source|subject|transcript|doc):[^:\s]+|https?:\/\/\S+\/activity\/transcripts\?\S+)$/,
     ),
   full: z
     .boolean()
     .optional()
     .describe(
-      "To-dos only: give every update on the page its full body. By default only the newest three carry their body and older ones a one-line summary.",
+      "To-dos: give every update on the page its full body; by default only the newest three carry their body and older ones a one-line summary. Docs: every comment of the open threads, and the resolved threads, 50 per page.",
     ),
   cursor: z
     .string()
@@ -209,7 +213,7 @@ export const fetchInput = z.object({
     .max(200)
     .optional()
     .describe(
-      "To-dos, subjects and transcripts: next_cursor (or a transcript's prev_cursor) from the preceding fetch, for the next page of older updates, subject members or turns.",
+      "To-dos, subjects, transcripts and docs: next_cursor (or a transcript's prev_cursor) from the preceding fetch, for the next page of older updates, subject members, turns or resolved threads.",
     ),
   limit: z
     .number()
@@ -909,6 +913,22 @@ export const getBriefOutput = z.looseObject({
       }),
     ),
   }),
+  // Docs with open comment threads (ADR-0029). Optional for cached clients.
+  docs: z
+    .looseObject({
+      limit: z.number(),
+      has_more: z.boolean(),
+      items: z.array(
+        z.looseObject({
+          id: z.string(),
+          title: z.string(),
+          waiting_on_agent: z.number(),
+          waiting_on_owner: z.number(),
+          updated_at: z.number(),
+        }),
+      ),
+    })
+    .optional(),
 });
 
 export const claimTodoInput = z.object({
@@ -1875,4 +1895,155 @@ export const listSourcesOutput = z.looseObject({
       archived_at: z.number().optional(),
     }),
   ),
+});
+
+const docIdArg = z
+  .string()
+  .trim()
+  .regex(/^doc:doc_[0-9a-f-]{36}$/)
+  .describe("The doc, as doc:doc_….");
+
+/** ADR-0029. Caps: body 100,000 characters, comment 16,384, quote 2,000. */
+export const saveDocInput = z.object({
+  id: docIdArg
+    .optional()
+    .describe("Omit to create a doc. Pass it to change one."),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe("Required to create: names the work. With id, renames the doc."),
+  body: z
+    .string()
+    .min(1)
+    .max(100_000)
+    .optional()
+    .describe(
+      "Markdown. Required to create. With id, replaces the whole body and needs expected_revision.",
+    ),
+  patch: z
+    .array(
+      z.object({
+        old_text: z
+          .string()
+          .min(1)
+          .max(20_000)
+          .optional()
+          .describe(
+            "Markdown that occurs exactly once in the body as it stands, copied exactly. Omit to append new_text as a new line.",
+          ),
+        new_text: z
+          .string()
+          .max(20_000)
+          .describe("What replaces old_text; empty removes it."),
+      }),
+    )
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      "With id, instead of body: span edits applied in order, all or nothing. Needs expected_revision.",
+    ),
+  expected_revision: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "With body or patch: the revision you last read. A stale one is refused with the current number, never overwritten.",
+    ),
+  note: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .describe(
+      "One line on what this body change does, kept with the revision.",
+    ),
+  project: z.string().trim().min(1).max(200).nullable().optional(),
+  tags: writeTags.optional(),
+  refs: todoRefs
+    .optional()
+    .describe(
+      "What a later session needs to resume: the repo, the branch, related to-dos as todo:… ids, a transcript when it was not found from the session. Replaces the list.",
+    ),
+  archived: z
+    .boolean()
+    .optional()
+    .describe(
+      "true archives the doc: it leaves search and the brief, and takes no edits or comments. false restores it.",
+    ),
+});
+
+export const saveDocOutput = z.looseObject({
+  id: z.string(),
+  created: z.boolean(),
+  revision: z.number(),
+  open_threads: z.number(),
+  archived: z.boolean().optional(),
+  // Open threads whose quote this save took out of the text.
+  detached: z
+    .array(z.looseObject({ thread: z.string(), quote: z.string() }))
+    .optional(),
+});
+
+export const commentDocInput = z.object({
+  id: docIdArg,
+  body: z
+    .string()
+    .trim()
+    .min(1)
+    .max(16_384)
+    .optional()
+    .describe("The comment, in markdown. Optional only with resolve."),
+  quote: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2_000)
+    .optional()
+    .describe(
+      "Opens a thread on this passage: words copied from the doc as it reads, not its markdown, from one paragraph. Omit both quote and thread to comment on the whole doc.",
+    ),
+  prefix: z
+    .string()
+    .max(256)
+    .optional()
+    .describe(
+      "With quote: the words just before it, when the quote occurs more than once.",
+    ),
+  suffix: z
+    .string()
+    .max(256)
+    .optional()
+    .describe("With quote: the words just after it."),
+  revision: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "With quote: the revision you read it from. Refused unless it is still the current one.",
+    ),
+  thread: z
+    .string()
+    .trim()
+    .regex(/^dth_[0-9a-f-]{36}$/)
+    .optional()
+    .describe("Reply to, resolve or reopen this thread, by its id from fetch."),
+  resolve: z
+    .boolean()
+    .optional()
+    .describe("With thread: true resolves it, false reopens it."),
+});
+
+export const commentDocOutput = z.looseObject({
+  id: z.string(),
+  comment_id: z.string().nullable(),
+  state: z.enum(["open", "resolved"]),
+  waiting_on: z.enum(["agent", "owner"]).nullable(),
+  // Null for a thread on the whole doc.
+  anchored: z.boolean().nullable(),
 });
