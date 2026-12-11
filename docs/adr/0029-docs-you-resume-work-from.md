@@ -155,6 +155,9 @@ three design docs, 110 KB):
 where a thread sits. It is new code beside `findQuote`, whose ranking it
 reuses and whose tie rule it does not:
 
+A thread with an empty quote is on the whole doc; it is never detached and
+`anchorQuote` is not called for it. For any other thread:
+
 1. Find every occurrence of the quote, whitespace collapsed.
 2. None: detached.
 3. Score each occurrence by the characters its surroundings share with the
@@ -320,13 +323,16 @@ open threads with their quotes, and the refs. The `repo` and `branch` refs
 tell Herdr where to start the session; without them it starts where it is
 opened.
 
-A doc's transcripts need no field. Claude Code's plugin sends the session id
-as `X-Valise-Session` on every MCP call (`clients/valise/.mcp.json`,
-`scripts/valise-headers.mjs`), so a revision's or comment's
-`source_session` is the session id a transcript is stored under. The console
-and `fetch` list a doc's transcripts by matching those against
-`transcripts.session_id` for the same user. A session from a client that
-sends no such header adds a `transcript` ref instead.
+A doc's transcripts need no field. A transcript records every Valise id its
+turns name in `transcript_mentions`, indexed on `ref`; `ITEM_ID` in
+`app/concepts/transcript-view.ts` gains `doc:doc_…` beside to-do, memory and
+subject ids. The `doc` skill's closing lines name the doc's id, so the
+session that wrote a doc mentions it, and so does every session that fetched
+or edited it. `fetch` metadata carries `transcripts`, the ten most recent
+transcripts that mention the doc, `{ id, title, client, last_at }`, and the
+console lists the same. Only sessions whose transcripts reach Valise, through
+the CLI or the Mac app, are listed; for any other, the writer adds a
+`transcript` ref.
 
 ### The `doc` skill
 
@@ -341,7 +347,8 @@ The skill writes a doc from the current conversation in the resume shape: a
 title that names the work, then Current state, Decisions, Open questions,
 Next step and Links, each a `##` heading. Each open question that needs the
 owner also becomes a thread on its own sentence, so the owner answers it in
-place. Refs carry the repo, the branch and the to-dos the work touched.
+place. Refs carry the repo, the branch and the to-dos the work touched; the
+transcript is found from the mention, not from a ref.
 Asked to update a doc, the skill fetches it, answers its threads, and saves
 with `patch` against the revision it fetched. It ends with the doc's console
 URL and the resume prompt.
@@ -358,8 +365,10 @@ Place. Docs is a top-level sidebar entry, after To-dos and Memories, at
 reader at `/library/read/<source id>`, because a doc is read start to end
 and a pane is too narrow for its comments.
 
-Default populated view, the list. Every live doc, newest first by
-`created_at`, thirty per page with keyset paging as on Library, so a doc
+Default populated view, the list. First, under "Waiting on you", every live
+doc with a thread waiting on the owner, by its latest thread activity; this
+group is read once per load and answers job 2 before any scrolling. Then,
+under "All docs", every live doc, newest first by `created_at`, thirty per page with keyset paging as on Library, so a doc
 does not move while the owner works down the list (P4). "Recently updated"
 in the sort menu (`?sort=updated`) orders by `updated_at` instead, the
 choice Activity's transcripts offer between Started and Last active. A row is the title
@@ -412,8 +421,9 @@ Secondary actions.
   the body's width and at least its rendered height (P6), at 16 pixels so a
   phone does not zoom. On a phone, Save and Cancel sit in a bar fixed to the
   bottom of the visual viewport, above the keyboard. Save posts the body and
-  the revision it was opened on, nothing else (P2). Markers and the thread
-  column stay; markers do not move while the owner types.
+  the revision it was opened on, nothing else (P2). The thread column stays;
+  markers sit in the rendered body, so they return when the edit is saved or
+  cancelled.
 - The history line opens the history modal (P14, `?history=1`): revision,
   saved, by, note. Selecting a row opens that revision read-only at
   `/docs/<doc id>?revision=3`, with a line above the body, "Revision 3 of 5 ·
@@ -433,10 +443,11 @@ Failure states.
 - The owner's edit took the quoted text of open threads out: the save
   succeeds and the alert line reads "This edit took the text of 2 comments
   out; they are listed under Detached."
-- The body changed after the page loaded, and the selected quote is no
-  longer in the head: refused with "The text changed since you opened this
-  page. Reload to comment on the current text.", and the modal keeps the
-  comment. A quote that appears several times and whose 64 characters of
+- A revision was saved after the page loaded: a quoted comment posts the
+  page's revision, which is no longer the head, so it is refused with "The
+  text changed since you opened this page. Reload to comment on the current
+  text." The comment is kept in the browser's session storage for this doc
+  and is back in the modal after the reload; the selection is not. A quote that appears several times and whose 64 characters of
   context do not tell them apart: refused with "This passage appears more
   than once. Select a longer passage.", the modal kept.
 - A selection over 2,000 characters: the Comment button reads "Select up to
@@ -450,11 +461,13 @@ Failure states.
   modal with a quote field to paste into; every other control is a link or
   a form button.
 
-Loading budget. The list is one D1 query: thirty docs with their open-thread
+Loading budget. The list is two D1 queries: the "Waiting on you" group over
+the `(user_id, state, updated_at)` thread index, and thirty docs with their open-thread
 counts from a grouped subquery on `(doc_id, state)`. A doc is one batch of
 three statements (the doc, its open threads, their comments by
 `(doc_id, created_at)`), the body rendered on the server, and `docText` and
-`anchorQuote` over the body once for markers and anchored flags. Resolved
+`anchorQuote` over the body once for markers and anchored flags. The
+transcripts line is one more query on `transcript_mentions_ref`, ten rows. Resolved
 threads load when "n resolved" is opened. A 100,000-character body is the
 worst case, and slice 3 records its server time. The history modal is one
 query when opened; a revision view is one more.
@@ -471,7 +484,8 @@ details, archive and restore, `detached` in the result; `comment_doc` on a
 quote, on the whole doc, reply, resolve with a comment, reopen, a
 markdown-shaped quote found, a quote not found, an ambiguous quote and a
 quote with a stale `revision` refused; `fetch` with and without `full`,
-its resolved-thread paging, and with `#r-n`; `search` with
+its resolved-thread paging, its `transcripts` from a transcript that
+mentions the doc, and with `#r-n`; `search` with
 `type: doc`; `get_brief`'s `docs` section and its hook line; `save_doc`
 refused on a grant without `docs:write`). Anchoring: unit tests for
 `anchorQuote` (unique, ambiguous, tie, the surviving-duplicate case, context
