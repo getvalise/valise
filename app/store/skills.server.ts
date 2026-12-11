@@ -69,6 +69,8 @@ export function skillStore(
     usage: (names: string[]) => readSkillUsage(db, userId, names),
     /** The skills `tools/list` serves as their own tool, most loaded first. */
     toolNames: () => rankSkillTools(db, userId),
+    /** Every enabled skill in that order; the first `SKILL_TOOL_LIMIT` are tools. */
+    ranked: () => rankSkillTools(db, userId, -1),
     upstream: (names: string[]) => readUpstream(db, userId, names),
     previewAdd: (body: string) => previewSkillAdd(db, userId, body),
     reviewEdit: (name: string, body: string) =>
