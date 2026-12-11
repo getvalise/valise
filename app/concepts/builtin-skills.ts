@@ -3,6 +3,7 @@ import { sha256Hex } from "~/r2/bundles";
 import { capBody, docKey } from "~/search/project";
 import { projectionStatement } from "~/search/write";
 import captureThis from "../../skills/capture-this/SKILL.md?raw";
+import doc from "../../skills/doc/SKILL.md?raw";
 import runnableHooks from "../../skills/runnable-hooks/SKILL.md?raw";
 
 /**
@@ -27,6 +28,13 @@ export const BUILTIN_SKILLS: BuiltinSkill[] = [
     body: captureThis,
     project: "valise",
     tags: ["meta", "memories"],
+  },
+  {
+    // Writes a doc a later session resumes from (ADR-0029).
+    name: "doc",
+    body: doc,
+    project: "valise",
+    tags: ["meta", "docs"],
   },
   {
     // Read before propose_hook (ADR-0023).

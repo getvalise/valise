@@ -13,9 +13,13 @@ import path from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 
 const ROOT = path.resolve(__dirname, "../..");
-const { OUT, bundle } = (await import(
+const { OUT, SKILL_COPIES, bundle } = (await import(
   path.join(ROOT, "scripts/build-plugin-cli.mjs")
-)) as { OUT: string; bundle: () => Promise<string> };
+)) as {
+  OUT: string;
+  SKILL_COPIES: [string, string][];
+  bundle: () => Promise<string>;
+};
 const { exposeCli } = (await import(
   path.join(ROOT, "clients/valise/scripts/valise-hook.mjs")
 )) as { exposeCli: (envFile: string | undefined, dir: string) => boolean };
@@ -36,6 +40,14 @@ describe("the CLI bundled into the plugin", () => {
       encoding: "utf8",
     });
     expect(JSON.parse(out)).toMatchObject({ signed_in: false });
+  });
+});
+
+describe("the built-in skills the plugin carries", () => {
+  test.each(SKILL_COPIES)("%s is copied to %s unchanged", (source, copy) => {
+    expect(readFileSync(path.join(ROOT, copy), "utf8")).toBe(
+      readFileSync(path.join(ROOT, source), "utf8"),
+    );
   });
 });
 

@@ -8,6 +8,23 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-11, slice 4 (todo:tdo_bae72568-3a1f-4ea7-9faa-f87cec3639a7).
+  `skills/doc/SKILL.md` is the built-in `doc` skill, tagged `meta` and
+  `docs` in project `valise`. `scripts/build-plugin-cli.mjs`, the plugin
+  build `npm run plugin:cli` runs, copies it byte for byte to
+  `clients/valise/skills/doc/SKILL.md`, and `test/clients/plugin-cli.test.ts`
+  fails when the copy differs. Plugin 0.15.0 carries it as `/valise:doc`.
+  - Every section heading is written, with "None." under an empty one, so
+    a resuming session finds the shape it expects.
+  - An open question is a paragraph whose first sentence is the question,
+    and that sentence is the thread's quote, so the owner answers it in
+    place. A question for the next agent stays in the text without a
+    thread.
+  - The skill writes a `transcript` ref in no case. It says the doc id in
+    the reply lists the session on the doc when the session's transcript
+    reaches Valise; the ADR's fallback, a `transcript` ref for a session
+    whose transcript does not, is left to the writer, who cannot tell
+    which kind of session it is in.
 - 2026-12-11, slice 3 (todo:tdo_09b32685-01cd-4f17-9068-2811cadb5981). The
   console shipped as the interaction contract describes, with these
   particulars.
