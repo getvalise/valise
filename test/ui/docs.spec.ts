@@ -82,18 +82,58 @@ const painted = (page: Page) =>
     `[...(CSS.highlights.get("valise-doc-quote") ?? [])].map((range) => range.toString())`,
   ) as Promise<string[]>;
 
+/**
+ * Per corpus file, passages after its hard structure (a table, a mention
+ * card, raw HTML, an image, a hard break) to open threads on. The tint is
+ * placed by the app's own `indexText` and `anchorQuote` in the browser, so
+ * its strings equalling these quotes proves the two texts agree there.
+ */
+const CORPUS_QUOTES: Record<string, string[]> = {
+  "01-prose.md": ["at the median", "and line two", "after two spaces"],
+  "02-structure.md": ["A nested quote", "40 ms", "Closing paragraph"],
+  "03-mentions-html.md": [
+    "and it blocks the release",
+    "A block of raw HTML",
+    "then text after it",
+  ],
+  "04-edges.md": ["Heading right after", "second line", "a dash — here"],
+};
+
 test.describe("the server's text is the page's", () => {
   for (const file of readdirSync(CORPUS).filter((name) => name.endsWith(".md")))
     test(`docText equals indexText for ${file}`, async ({ page, request }) => {
-      const markdown = readFileSync(join(CORPUS, file), "utf8");
+      const todo = await mcp<{ id: string }>(request, "create_todo", {
+        title: "Ship the cache",
+        project: "docs-corpus",
+      });
+      const markdown = readFileSync(join(CORPUS, file), "utf8").replaceAll(
+        "{{TODO}}",
+        todo.id,
+      );
       const doc = await saveDoc(
         request,
         `Corpus ${file} ${crypto.randomUUID()}`,
         markdown,
       );
+      const quotes = CORPUS_QUOTES[file] ?? [];
+      for (const quote of quotes)
+        await mcp(request, "comment_doc", {
+          id: doc.id,
+          quote,
+          revision: 1,
+          body: `On ${quote}`,
+        });
       await goto(page, `/docs/${doc.docId}`);
       await expect(page.locator("[data-doc-body]")).toBeVisible();
+      if (markdown.includes(todo.id))
+        await expect(
+          page.locator("[data-doc-body] .todo-mention"),
+        ).toContainText("Ship the cache");
+      await expect(page.locator(".doc-marker")).toHaveCount(quotes.length);
       expect(await pageText(page)).toBe(docText(markdown));
+      await expect
+        .poll(async () => (await painted(page)).sort())
+        .toEqual([...quotes].sort());
     });
 });
 
@@ -168,7 +208,16 @@ for (const [name, viewport] of [
     await expect(threads.locator("> li")).toHaveCount(27);
     await expect(threads.getByText("No longer in the text")).toHaveCount(2);
     await expect(page.locator(".doc-marker")).toHaveCount(25);
-    await expect.poll(async () => (await painted(page)).length).toBe(25);
+    // The open, anchored threads are paragraphs 24 to 168: 6 to 18 are
+    // resolved, 174 and 180 detached.
+    const open = Array.from(
+      { length: 25 },
+      (_, n) => `Paragraph ${(n + 4) * 6} opens here`,
+    );
+    await expect
+      .poll(async () => (await painted(page)).sort())
+      .toEqual([...open].sort());
+    expect(await pageText(page)).toBe(docText(doc.body));
     await expect(page.getByRole("link", { name: "3 resolved" })).toBeVisible();
     // Detached threads come before the anchored ones, as fetch orders them.
     await expect(threads.locator("> li").first()).toContainText(
@@ -285,32 +334,47 @@ for (const [name, viewport] of [
     await expect(page.locator(".doc-marker")).toHaveCount(27);
   });
 
-test("a 100,000-character doc renders, and its server time is recorded", async ({
-  page,
-  request,
-}, testInfo) => {
-  const paragraph = `${"A sentence about the cache and the brief. ".repeat(12)}\n\n`;
-  const body = paragraph.repeat(Math.floor(99_000 / paragraph.length));
-  const doc = await saveDoc(
+for (const [name, viewport] of [
+  ["desktop", { width: 1280, height: 900 }],
+  ["mobile", { width: 390, height: 844 }],
+] as const)
+  test(`a 100,000-character doc with 200 quoted threads renders, and its server time is recorded, at ${name} width`, async ({
+    page,
     request,
-    `Big ${crypto.randomUUID().slice(0, 8)}`,
-    body,
-  );
-  for (let n = 0; n < 10; n++)
-    await mcp(request, "comment_doc", {
-      id: doc.id,
-      body: `Whole-doc note ${n}`,
-    });
-  const started = Date.now();
-  const response = await page.goto(`/docs/${doc.docId}`);
-  const elapsed = Date.now() - started;
-  expect(response?.ok()).toBe(true);
-  testInfo.annotations.push({
-    type: "server time",
-    description: `${body.length} characters: document response in ${elapsed} ms`,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize(viewport);
+    const filler = "A sentence about the cache and the brief. ".repeat(11);
+    const paragraphs: string[] = [];
+    for (let n = 1; paragraphs.join("\n\n").length < 98_000; n++)
+      paragraphs.push(`Section ${n} begins. ${filler}`);
+    const body = paragraphs.join("\n\n");
+    const doc = await saveDoc(
+      request,
+      `Big ${crypto.randomUUID().slice(0, 8)}`,
+      body,
+    );
+    // 200 open threads is the cap; each quotes a different paragraph.
+    for (let n = 1; n <= 200; n++)
+      await mcp(request, "comment_doc", {
+        id: doc.id,
+        quote: `Section ${n} begins`,
+        revision: 1,
+        body: `Note ${n}`,
+      });
+    const times: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      await goto(page, `/docs/${doc.docId}`);
+      times.push(
+        Number(await page.locator(".doc-page").getAttribute("data-server-ms")),
+      );
+    }
+    await expect(page.locator(".doc-marker")).toHaveCount(200);
+    await expect.poll(async () => (await painted(page)).length).toBe(200);
+    const line = `${body.length} characters, 200 quoted threads: loader ${times.join(", ")} ms at ${name} width`;
+    testInfo.annotations.push({ type: "server time", description: line });
+    console.log(`docs: ${line}`);
   });
-  console.log(`docs: ${body.length}-character doc served in ${elapsed} ms`);
-});
 
 test.describe("without scripting", () => {
   test.use({ javaScriptEnabled: false });

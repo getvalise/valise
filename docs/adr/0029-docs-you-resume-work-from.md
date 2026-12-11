@@ -27,13 +27,19 @@ and `docs:write`).
     offsets.
   - `docText` skips whitespace text whose parent is a table, `thead`,
     `tbody`, `tfoot` or `tr`, because React renders none there. The corpus
-    test in `test/ui/docs.spec.ts`, over the files in
-    `test/ui/fixtures/doc-corpus/`, found it: prose, lists, task lists, a
-    table, code, nested quotes, a to-do mention, raw HTML, an image and
-    edge cases each equal `indexText` in Chromium.
-  - Server time: a 98,670-character body with 10 open threads was served in
-    196 to 252 ms across three runs, to Playwright against `wrangler dev`
-    on a laptop. Production has not been measured.
+    test in `test/ui/docs.spec.ts` found it. Over the files in
+    `test/ui/fixtures/doc-corpus/` (prose, lists, task lists, a table,
+    code, nested quotes, a to-do mention card, raw HTML, an image and edge
+    cases), it checks that the page's text equals `docText` in Chromium,
+    and that threads opened after the hard structure are tinted by the
+    browser's own `indexText` and `anchorQuote` on exactly their quotes.
+  - `anchorQuote` keeps the normalised form of the last text it was given.
+    Normalising a 98,142-character body again for each of 200 quoted
+    threads took the loader 4.7 to 4.9 seconds; with the cache, the
+    loader takes 27 to 34 ms, over three loads at 1280 and three at 390,
+    in Playwright against `wrangler dev` on a laptop. That is the loader's
+    own time, before rendering, at the open-thread cap. Production has not
+    been measured.
   - A quote the console's comment form sends is refused with console copy
     per reason: stale ("The text changed since you opened this page. Reload
     to comment on the current text."), ambiguous, missing and archived. A

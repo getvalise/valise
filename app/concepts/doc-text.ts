@@ -147,6 +147,17 @@ function occurrences(
   return found;
 }
 
+/**
+ * `normalise` of the last text asked about. A page places every thread of a
+ * doc against one text, and normalising 100,000 characters for each of 200
+ * threads cost 4.8 seconds.
+ */
+let last: { text: string; flat: string; from: number[] } | null = null;
+function normalised(text: string): { flat: string; from: number[] } {
+  if (last?.text !== text) last = { text, ...normalise(text) };
+  return last;
+}
+
 function locate(
   text: string,
   { quote, prefix, suffix }: Quote,
@@ -154,7 +165,7 @@ function locate(
 ): Located {
   const needle = squash(quote).trim();
   if (!needle) return { found: false, occurrences: 0 };
-  const { flat, from } = normalise(text);
+  const { flat, from } = normalised(text);
   const before = squash(prefix).trimEnd();
   const after = squash(suffix).trimStart();
   const found = occurrences(flat, needle, before, after, needsContext);
@@ -183,8 +194,10 @@ function holds(
   flat: string,
   needle: string,
 ): boolean {
-  const atStart = flat.slice(0, o.at).trim() === "";
-  const atEnd = flat.slice(o.at + needle.length).trim() === "";
+  // Whitespace is collapsed, so at most one space sits at either edge.
+  const atStart = o.at <= (flat.startsWith(" ") ? 1 : 0);
+  const atEnd =
+    o.at + needle.length >= flat.length - (flat.endsWith(" ") ? 1 : 0);
   const prefixHolds = prefix.trim()
     ? o.before >= Math.min(MIN_SHARED_CONTEXT, prefix.length)
     : atStart;

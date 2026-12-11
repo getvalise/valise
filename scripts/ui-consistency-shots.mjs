@@ -100,6 +100,7 @@ try {
     for (const [name, path] of [
       ["todos", "/todos"],
       ["memories", "/memories"],
+      ["docs", "/docs"],
       ["skills", "/skills"],
       ["connections", "/connections"],
       ["hooks", "/hooks"],

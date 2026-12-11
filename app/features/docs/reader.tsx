@@ -3,6 +3,7 @@ import { Form, Link, useFetcher, useLocation, useNavigate } from "react-router";
 import { useHydrated, ViaFetcher } from "~/components/editable";
 import { Markdown } from "~/components/markdown";
 import { Modal } from "~/components/modal";
+import { MentionTitles } from "~/components/todo-mention";
 import { Button } from "~/components/ui/button";
 import { anchorQuote } from "~/concepts/doc-text";
 import type { DocThread } from "~/concepts/docs";
@@ -286,7 +287,11 @@ export function DocBody({
     <div className="doc-body relative" data-doc-body ref={root}>
       {children}
       <ReaderBody label="Doc text">
-        <Markdown plugins={[[rehypeDocMarkers, { markers }]]}>{body}</Markdown>
+        <MentionTitles text={body}>
+          <Markdown plugins={[[rehypeDocMarkers, { markers }]]}>
+            {body}
+          </Markdown>
+        </MentionTitles>
       </ReaderBody>
       {offer && offer.wide ? (
         <div

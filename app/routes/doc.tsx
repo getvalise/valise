@@ -315,7 +315,7 @@ export default function DocPage({
 
   return (
     <ApplicationShell title="Docs" lede={<Link to="/docs">All docs</Link>}>
-      <div className="doc-page">
+      <div className="doc-page" data-server-ms={loaderData.serverMs}>
         <article className="doc-article">
           <header className="doc-header grid gap-2 *:m-0">
             {readOnly ? (
