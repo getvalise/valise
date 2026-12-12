@@ -65,8 +65,9 @@ const USAGE = `valise: the Valise command line.
   valise logout                  forget the sign-in
   valise install [--origin URL]  sign in if needed, send existing sessions, then watch for new ones at login (macOS)
   valise uninstall               stop watching
-  valise import [--client claude-code|codex|opencode]   send every session once
-  valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
+  valise import [--client claude-code|codex|opencode|antigravity]
+                                 send every session once
+  valise import --from DIR [--client claude-code|codex|antigravity|claude-ai|chatgpt]
                                  send the sessions in copies or exports that Valise does not hold yet
   valise watch [--log]           send sessions as they are written; what the login agent runs.
                                  --log appends output to the log file, for an agent that cannot name it
@@ -108,6 +109,7 @@ const NAMES = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  antigravity: "Antigravity",
   "claude-ai": "Claude",
   chatgpt: "ChatGPT",
 };
@@ -309,7 +311,7 @@ async function main() {
         step: done,
       });
       notice([
-        "Every Claude Code, Codex and OpenCode session on this machine now goes to Valise,",
+        "Every Claude Code, Codex, OpenCode and Antigravity session on this machine now goes to Valise,",
         "in any directory: your messages, assistant text, thinking, system prompts,",
         "tool names and tool errors. Successful tool output stays on this machine.",
         `Stop with ${bold("valise uninstall")}. Log: ${result.log}`,

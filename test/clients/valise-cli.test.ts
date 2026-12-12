@@ -468,6 +468,118 @@ describe("distillation", () => {
       ["api_error", null, "provider.invalid-request: model unknown"],
     ]);
     expect(open.turns[0].at).toBe(1792595159);
+  });
+
+  it("distills Antigravity transcripts (human requests, thinking, tool calls, errors, system)", async () => {
+    const { distillAntigravity } = await cli("distill.mjs");
+    const lines = [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-12T14:13:40Z",
+        content:
+          "<USER_REQUEST>\nConnect Linear MCP\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-12T15:13:40+01:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nModel changed\n</USER_SETTINGS_CHANGE>",
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-12T14:13:42Z",
+        model: "gemini-4-neon-medium",
+        thinking: "Read the customization skill first.",
+        content: "Checking the MCP docs.",
+        tool_calls: [
+          {
+            name: "read_file",
+            args: { Path: '"/Users/me/SKILL.md"' },
+          },
+          {
+            name: "call_mcp_tool",
+            args: { ServerName: "valise", ToolName: "list_todos" },
+          },
+        ],
+      },
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "ERROR",
+        error: "permission denied",
+        created_at: "2026-12-12T14:13:43Z",
+        content: "Encountered error in step execution: permission denied",
+      },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: "2026-12-12T14:13:44Z",
+        content: '{"todos":[]}',
+      },
+      {
+        step_index: 4,
+        source: "SYSTEM",
+        type: "ERROR_MESSAGE",
+        status: "DONE",
+        error: "API error (attempt 1): Error 429",
+        created_at: "2026-12-12T14:13:45Z",
+      },
+      {
+        step_index: 5,
+        source: "SYSTEM",
+        type: "CHECKPOINT",
+        status: "DONE",
+        created_at: "2026-12-12T14:13:46Z",
+        content: "# Resuming from a compaction",
+      },
+      {
+        step_index: 6,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        created_at: "2026-12-12T14:13:47Z",
+        content: "Important notice",
+      },
+      {
+        step_index: 7,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        created_at: "2026-12-12T14:13:48Z",
+        content: "Important notice",
+      },
+      "not json",
+    ].map((r) => (typeof r === "string" ? r : JSON.stringify(r)));
+
+    const result = distillAntigravity(lines);
+    expect(result.model).toBe("gemini-4-neon-medium");
+    expect(
+      result.turns.map(
+        (t: { kind: string; tool_name: string | null; text: string }) => [
+          t.kind,
+          t.tool_name,
+          t.text,
+        ],
+      ),
+    ).toEqual([
+      ["human", null, "Connect Linear MCP"],
+      ["thinking", null, "Read the customization skill first."],
+      ["assistant", null, "Checking the MCP docs."],
+      ["tool_call", "read_file", "path: /Users/me/SKILL.md"],
+      ["tool_call", "call_mcp_tool", "valise/list_todos"],
+      ["tool_error", "read_file", "permission denied"],
+      ["api_error", null, "API error (attempt 1): Error 429"],
+      ["system", "Checkpoint", "# Resuming from a compaction"],
+      ["system", "System message", "Important notice"],
+    ]);
+    expect(result.turns[0].at).toBe(Date.parse("2026-12-12T14:13:40Z") / 1000);
+  });
+
+  it("keeps Codex turns alongside OpenCode", async () => {
+    const { distillCodex } = await cli("distill.mjs");
 
     const codex = distillCodex([
       JSON.stringify({
@@ -792,6 +904,83 @@ describe("sender", () => {
     expect(repoName(dir)).toBeNull();
     expect(repoName(path.join(dir, "gone"))).toBeNull();
   });
+
+  it("discovers and imports Antigravity sessions with workspace cwd and archive layout", async () => {
+    const { antigravitySessions, archiveSessions, createSender, runImport } =
+      await cli("import.mjs");
+    const { DatabaseSync } = await import("node:sqlite");
+    const dir = mkdtempSync(path.join(tmpdir(), "valise-agy-"));
+    const root = path.join(dir, "antigravity-cli");
+    const id1 = "0f982007-fd39-459c-890e-780b4bda2896";
+    const id2 = "43f432e2-acc6-4f51-8be1-b66d2dd955e5";
+    const logs1 = path.join(root, "brain", id1, ".system_generated", "logs");
+    const logs2 = path.join(root, "brain", id2, ".system_generated", "logs");
+    mkdirSync(logs1, { recursive: true });
+    mkdirSync(logs2, { recursive: true });
+    writeFileSync(
+      path.join(logs1, "transcript.jsonl"),
+      `${JSON.stringify({ type: "USER_INPUT", content: "compact copy" })}\n`,
+    );
+    writeFileSync(
+      path.join(logs1, "transcript_full.jsonl"),
+      `${JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nfull copy\n</USER_REQUEST>" })}\n`,
+    );
+    writeFileSync(
+      path.join(logs2, "transcript.jsonl"),
+      `${JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\ncompact only\n</USER_REQUEST>" })}\n`,
+    );
+    const db = new DatabaseSync(path.join(root, "conversation_summaries.db"));
+    db.exec(
+      "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL)",
+    );
+    db.prepare(
+      "INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?, ?)",
+    ).run(id1, JSON.stringify(["file:///w/valise"]));
+    db.close();
+
+    const found = await antigravitySessions([root]);
+    expect(found).toHaveLength(2);
+    const s1 = found.find((s: { sessionId: string }) => s.sessionId === id1);
+    const s2 = found.find((s: { sessionId: string }) => s.sessionId === id2);
+    expect(s1).toMatchObject({
+      client: "antigravity",
+      cwd: "/w/valise",
+      file: path.join(logs1, "transcript_full.jsonl"),
+    });
+    expect(s2).toMatchObject({
+      client: "antigravity",
+      cwd: null,
+      file: path.join(logs2, "transcript.jsonl"),
+    });
+
+    const valise = fakeValise();
+    const sender = createSender({
+      config: { device: "laptop" },
+      api: valise.api,
+      stateFile: path.join(dir, "sent.json"),
+      repo: (cwd: string) => (cwd === "/w/valise" ? "valise" : null),
+      log: () => {},
+    });
+    const report = await runImport({
+      sender,
+      clients: ["antigravity"],
+      roots: { antigravity: [root] },
+    });
+    expect(report).toMatchObject({ found: 2, sent: 2, failed: 0 });
+    expect(valise.posts.find((p) => p.session_id === id1)).toMatchObject({
+      client: "antigravity",
+      cwd: "/w/valise",
+      project: "valise",
+    });
+    expect(valise.held.get(id1)?.[0]).toMatchObject({ text: "full copy" });
+    expect(valise.held.get(id2)?.[0]).toMatchObject({ text: "compact only" });
+
+    const archived = archiveSessions(root);
+    expect(archived).toHaveLength(2);
+    expect(
+      archived.find((s: { sessionId: string }) => s.sessionId === id1)?.file,
+    ).toBe(path.join(logs1, "transcript_full.jsonl"));
+  });
 });
 
 describe("watch", () => {
@@ -816,6 +1005,20 @@ describe("watch", () => {
       client: "codex",
       sessionId: "rollout-1",
     });
+    expect(
+      sessionForFile(
+        "antigravity",
+        "/a/brain",
+        `${ID}/.system_generated/logs/transcript_full.jsonl`,
+      ),
+    ).toEqual({
+      client: "antigravity",
+      file: `/a/brain/${ID}/.system_generated/logs/transcript_full.jsonl`,
+      sessionId: ID,
+    });
+    expect(
+      sessionForFile("antigravity", "/a/brain", `${ID}/scratch/notes.jsonl`),
+    ).toBeNull();
   });
 
   it("sends existing sessions at start and a new one once its file is written", async () => {
@@ -838,6 +1041,7 @@ describe("watch", () => {
         claude,
         codex: path.join(dir, "none"),
         opencode: path.join(dir, "none.db"),
+        antigravity: [],
       },
       debounceMs: 50,
       // The pass that catches events the OS dropped. macOS drops or delays
@@ -1923,6 +2127,7 @@ describe("status for the Mac app", () => {
         claude: path.join(dir, "none"),
         codex: path.join(dir, "none"),
         opencode: path.join(dir, "none.db"),
+        antigravity: [],
       },
       heartbeat,
       log: () => {},
@@ -1959,6 +2164,7 @@ describe("status for the Mac app", () => {
         claude: path.join(dir, "projects"),
         codex: path.join(dir, "none"),
         opencode: path.join(dir, "none.db"),
+        antigravity: [],
       },
       heartbeat,
       sweepMs: 20,

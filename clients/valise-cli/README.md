@@ -1,8 +1,8 @@
 # valise-cli
 
 The Valise command line. It sends the conversations this machine holds from
-Claude Code, Codex and OpenCode to Valise: every existing session once, then
-each new one as its client writes it. It also files to-dos, memories,
+Claude Code, Codex, OpenCode and Antigravity to Valise: every existing session
+once, then each new one as its client writes it. It also files to-dos, memories,
 bookmarks and files from a shell, including on a machine with no browser.
 ADR-0022 is the decision behind it.
 
@@ -108,9 +108,10 @@ longest common prefix.
 4. Waits for the watcher to write a fresh heartbeat before it reports it
    started.
 
-`valise watch` watches `~/.claude/projects`, `~/.codex/sessions` and
+`valise watch` watches `~/.claude/projects`, `~/.codex/sessions`,
 OpenCode's SQLite file (`$XDG_DATA_HOME/opencode/opencode.db`, or
-`$OPENCODE_DB`). A changed session file is sent once it has been quiet for
+`$OPENCODE_DB`), and Antigravity's transcripts (`~/.gemini/antigravity-cli/brain`
+and `~/.gemini/antigravity/brain`). A changed session file is sent once it has been quiet for
 3 s; a change to OpenCode's file sends OpenCode's sessions. A full pass runs
 at start and every 10 minutes, which catches what the OS did not report and
 retries what failed. Six sessions are sent at a time; against a fake with
@@ -149,7 +150,7 @@ committed; after changing anything here, run `npm run plugin:cli`, or
 
 ## Import
 
-`valise import [--client claude-code|codex|opencode]` sends every session
+`valise import [--client claude-code|codex|opencode|antigravity]` sends every session
 once, with the same progress line, without installing anything. A session
 Valise already holds in full is skipped. On the Mac that took the
 1,123-session figure above, the readers distilled 1,006 Claude Code
@@ -157,9 +158,9 @@ sessions, 116 OpenCode sessions (594 turns) and one Codex session (21
 turns). The Codex reader was then checked against 1,874 rollouts from an
 archive (2026-03 to 2026-11).
 
-`valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]`
+`valise import --from DIR [--client claude-code|codex|antigravity|claude-ai|chatgpt]`
 sends the sessions in a directory of copies or exports. Any layout works:
-a copy of `~/.claude/projects` or `~/.codex/sessions`, dated folders of
+a copy of `~/.claude/projects`, `~/.codex/sessions` or `~/.gemini/antigravity-cli`, dated folders of
 session files, a claude.ai account export (`conversations.json`, or one
 `conversation.json` per chat), or a ChatGPT `conversations.json`. Files are
 read by name and, for JSON, by shape. Compressed files (`.zst`, `.zip`) are

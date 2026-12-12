@@ -1,8 +1,14 @@
-import { watch, writeFileSync } from "node:fs";
+import { existsSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { configDir } from "./config.mjs";
-import { CLIENTS, openCodeDbPath, runImport } from "./import.mjs";
+import {
+  antigravityCwd,
+  antigravityRoots,
+  CLIENTS,
+  openCodeDbPath,
+  runImport,
+} from "./import.mjs";
 
 /**
  * Sends sessions as their clients write them. Claude Code and Codex append
@@ -20,7 +26,7 @@ export function heartbeatPath() {
   return path.join(configDir(), "watch.json");
 }
 
-/** The Claude Code or Codex session a changed file is, or null. */
+/** The Claude Code, Codex or Antigravity session a changed file is, or null. */
 export function sessionForFile(client, root, name) {
   if (!name?.endsWith(".jsonl")) return null;
   const parts = name.split(path.sep);
@@ -29,6 +35,25 @@ export function sessionForFile(client, root, name) {
   if (client === "claude-code") {
     if (parts.length !== 2) return null;
     if (!/^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/.test(base)) return null;
+  }
+  if (client === "antigravity") {
+    if (
+      parts.length !== 4 ||
+      parts[1] !== ".system_generated" ||
+      parts[2] !== "logs" ||
+      (base !== "transcript_full.jsonl" && base !== "transcript.jsonl")
+    )
+      return null;
+    const logsDir = path.join(root, parts[0], ".system_generated", "logs");
+    const full = path.join(logsDir, "transcript_full.jsonl");
+    return {
+      client,
+      file:
+        base === "transcript_full.jsonl" || existsSync(full)
+          ? full
+          : path.join(logsDir, base),
+      sessionId: parts[0],
+    };
   }
   return {
     client,
@@ -50,6 +75,14 @@ export function watchSessions({
     roots.claude ?? path.join(homedir(), ".claude", "projects");
   const codexRoot = roots.codex ?? path.join(homedir(), ".codex", "sessions");
   const openCodeDb = roots.opencode ?? openCodeDbPath();
+  const agyRoots =
+    roots.antigravity === undefined
+      ? antigravityRoots()
+      : Array.isArray(roots.antigravity)
+        ? roots.antigravity
+        : roots.antigravity
+          ? [roots.antigravity]
+          : [];
   const beat = {
     pid: process.pid,
     started_at: Date.now(),
@@ -116,6 +149,12 @@ export function watchSessions({
           const session = sessionForFile(client, root, name);
           if (!session) return;
           later(session.file, async () => {
+            if (client === "antigravity" && !session.cwd) {
+              session.cwd = await antigravityCwd(
+                path.dirname(root),
+                session.sessionId,
+              );
+            }
             record(await sender.send(session));
             sender.save();
             writeBeat();
@@ -130,6 +169,8 @@ export function watchSessions({
   };
   watchTree("claude-code", claudeRoot);
   watchTree("codex", codexRoot);
+  for (const agyRoot of agyRoots)
+    watchTree("antigravity", path.join(agyRoot, "brain"));
   try {
     watchers.push(
       watch(path.dirname(openCodeDb), (_event, name) => {
@@ -143,7 +184,7 @@ export function watchSessions({
   const ready = pass();
   const sweep = setInterval(() => pass(), sweepMs);
   log(
-    `valise watch: sending new sessions from ${claudeRoot}, ${codexRoot} and ${openCodeDb}`,
+    `valise watch: sending new sessions from ${claudeRoot}, ${codexRoot}, ${openCodeDb}${agyRoots.length ? ` and ${agyRoots.join(", ")}` : ""}`,
   );
 
   return {
