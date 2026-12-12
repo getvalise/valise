@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import http from "node:http";
-import { readConfig, withConfigLock, writeConfig } from "./config.mjs";
+import {
+  configPath,
+  readConfig,
+  withConfigLock,
+  writeConfig,
+} from "./config.mjs";
 
 /**
  * One OAuth sign-in per machine, the way an MCP client does it: register a
@@ -218,8 +224,12 @@ export async function accessToken(config = readConfig()) {
   return withConfigLock(async () => {
     // What is saved wins over the caller's copy, which can only be older:
     // another process refreshed this grant, or a `valise login` replaced it.
-    // A caller's config that was never saved keeps its own.
+    // A saved file without a sign-in is a `valise logout`, which a refresh
+    // must not undo. Only a caller's config that was never saved, with no
+    // file there at all, keeps its own.
     const saved = readConfig();
+    if (!saved.auth && existsSync(configPath()))
+      throw new SignInNeeded("Not signed in");
     const current = saved.auth ? saved : config;
     if (current.auth.kind !== "token" && !live(current.auth)) {
       if (!current.auth.refresh_token) throw new SignInNeeded("Not signed in");

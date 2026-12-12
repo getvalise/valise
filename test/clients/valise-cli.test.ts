@@ -1162,6 +1162,19 @@ describe("token refresh across processes", () => {
     expect(second.auth.refresh_token).toBe("r1");
   });
 
+  it("does not sign back in a caller whose copy predates a logout", async () => {
+    const server = await rotatingTokenServer(0);
+    process.env.VALISE_HOME = expiredHome(server.origin);
+    const { accessToken, logout, SignInNeeded } = await cli("auth.mjs");
+    const { readConfig } = await cli("config.mjs");
+    const before = readConfig();
+    await logout();
+    await expect(accessToken(before)).rejects.toThrow(SignInNeeded);
+    server.close();
+    expect(server.spent).toEqual([]);
+    expect(readConfig().auth).toBeNull();
+  });
+
   it("takes over a lock whose process is gone, and waits for one whose process is alive", async () => {
     const server = await rotatingTokenServer(0);
     const home = expiredHome(server.origin);

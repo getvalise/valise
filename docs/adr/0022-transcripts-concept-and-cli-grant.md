@@ -418,7 +418,8 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   polls every 50 ms and removes a lock whose process is gone or that is
   older than 30 s, and a refresh gives up after 20 s so a slow one releases
   before that. `login`, `login --token` and `logout` write under the same
-  lock. `writeConfig` writes a temporary file and renames it over cli.json,
+  lock, and a refresh that finds cli.json saved without a sign-in fails with
+  "Not signed in" instead of saving its own. `writeConfig` writes a temporary file and renames it over cli.json,
   so no reader sees half a file. No dependency was added. Not covered: two
   waiters that find the same dead lock within one poll can both take it.
 
