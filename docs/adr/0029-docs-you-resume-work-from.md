@@ -436,7 +436,9 @@ tool later does not ask every client to consent a second time.
 Two kinds of existing client lack `docs:write`:
 
 - A whole-case grant issued before the scope existed. Its client consents
-  again once, by reconnecting.
+  again once, by reconnecting. Superseded on 2026-12-12 (ADR-0004
+  amendment): a whole-case grant is read with today's whole case, so it
+  holds `docs:write` without reconnecting.
 - A client that names its scopes holds exactly what it named
   (`consentGrant` in `app/auth/scopes.ts`), so reconnecting does not help.
   The CLI's `WRITE_SCOPES` (`clients/valise-cli/auth.mjs`), which the Mac

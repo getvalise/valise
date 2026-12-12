@@ -1,4 +1,9 @@
-import { isMcpScope, type McpScope, normalizeMcpScopes } from "~/auth/scopes";
+import {
+  grantedScopes,
+  isMcpScope,
+  type McpScope,
+  normalizeMcpScopes,
+} from "~/auth/scopes";
 import type { Provenance } from "~/concepts/memories";
 import type { BearerTokenRecord } from "~/concepts/tokens";
 
@@ -52,7 +57,9 @@ export function mcpPrincipal(ctx: ExecutionContext): McpPrincipal | null {
     kind: "oauth",
     userId,
     clientId: stringField(auth, "clientId") ?? "oauth-client",
-    scopes,
+    // The grant as stored, widened to today's whole case when it was a
+    // whole-case consent; a bearer token keeps exactly what it was minted with.
+    scopes: grantedScopes(scopes),
     chromeExtensionId: stringField(props, "chromeExtensionId"),
   };
 }

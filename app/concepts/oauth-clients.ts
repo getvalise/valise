@@ -3,6 +3,7 @@ import type {
   GrantSummary,
   ListResult,
 } from "@cloudflare/workers-oauth-provider";
+import { grantedScopes, isMcpScope } from "~/auth/scopes";
 import { type OAuthEnv, oauthManagementApi } from "../../workers/oauth";
 
 export type OAuthConnection = {
@@ -74,7 +75,15 @@ function connection(
     clientId,
     clientName: client?.clientName ?? clientId,
     redirectUris: client?.redirectUris ?? [],
-    scopes: [...new Set(grants.flatMap((grant) => grant.scope))].sort(),
+    // What the client can do now, not what its consent stored: a whole-case
+    // grant covers scopes added since.
+    scopes: [
+      ...new Set(
+        grants.flatMap((grant) =>
+          grantedScopes(grant.scope.filter(isMcpScope)),
+        ),
+      ),
+    ].sort(),
     connectedAt: Math.max(...grants.map((grant) => grant.createdAt)),
   };
 }
