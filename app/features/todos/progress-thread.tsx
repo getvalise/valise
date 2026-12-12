@@ -2,10 +2,10 @@ import { useContext, useRef, useState } from "react";
 import { Link, useActionData, useFetcher, useSearchParams } from "react-router";
 import { useLanded, ViaFetcher } from "~/components/editable";
 import { Markdown } from "~/components/markdown";
-import { TodoMentions } from "~/components/todo-mention";
+import { Mentions } from "~/components/mention";
 import { authorLabel } from "~/concepts/agent-names";
+import { withMentionTitles } from "~/concepts/mentions";
 import { statusEntry } from "~/concepts/todo-activity";
-import { withMentionTitles } from "~/concepts/todo-mentions";
 import { type ConsoleTodo, type TodoUpdate } from "~/concepts/todos";
 
 export function TodoProgressThread({
@@ -42,7 +42,7 @@ export function StatusLine({
   /** Leave the line out when it is the blocker a BlockedLine already shows. */
   omitBlocked?: boolean;
 }) {
-  const mentions = useContext(TodoMentions);
+  const mentions = useContext(Mentions);
   const entry = statusEntry(updates);
   if (!entry?.summary) return null;
   if (omitBlocked && entry.kind === "blocked") return null;

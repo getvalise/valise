@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
-import { remarkTodoMentions } from "~/concepts/markdown-mentions";
+import { remarkMentions } from "~/concepts/markdown-mentions";
 import {
   BLOCK,
   CONTEXT,
@@ -35,7 +35,7 @@ export type HastSegment = { node: HastNode; start: number; path: HastNode[] };
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
-  .use(remarkTodoMentions)
+  .use(remarkMentions)
   .use(remarkRehype, { allowDangerousHtml: true });
 
 /**

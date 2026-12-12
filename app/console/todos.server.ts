@@ -2,9 +2,9 @@ import { data, redirect } from "react-router";
 import { editTarget } from "~/components/editable";
 import type { Attachment } from "~/concepts/attachments";
 import { filtersFromRequest, listHref } from "~/concepts/list-filters";
+import { mentionedIds } from "~/concepts/mentions";
 import { infiniteWindow } from "~/concepts/pagination";
 import { parseQuickAdd, withColumnTag } from "~/concepts/quick-add";
-import { mentionedTodoIds } from "~/concepts/todo-mentions";
 import { emptyTodoRelations } from "~/concepts/todo-relations";
 import type { ConsoleTodo } from "~/concepts/todos";
 import {
@@ -83,7 +83,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
       { title: todo.title, state: todo.state },
     ]),
   );
-  const mentioned = mentionedTodoIds([
+  const mentioned = mentionedIds([
     ...[...todos, ...(detail ? [detail] : [])].flatMap((todo) => [
       todo.body,
       todo.blockedOn ?? "",
@@ -97,7 +97,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
         return known ? [[id, known]] : [];
       }),
     ),
-    ...(await todosStore.mentions(mentioned.filter((id) => !listed.has(id)))),
+    ...(await actor.store.mentions(mentioned.filter((id) => !listed.has(id)))),
   };
   const enrich = (todo: ConsoleTodo) => ({
     ...todo,

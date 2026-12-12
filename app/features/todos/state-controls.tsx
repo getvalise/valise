@@ -2,9 +2,9 @@ import { type FormEvent, useContext } from "react";
 import { Link } from "react-router";
 import { editKey, useEditMode, ViaFetcher } from "~/components/editable";
 import { Icon } from "~/components/icon";
-import { TodoMentions } from "~/components/todo-mention";
+import { Mentions } from "~/components/mention";
 import { type ListFilters, listHref } from "~/concepts/list-filters";
-import { withMentionTitles } from "~/concepts/todo-mentions";
+import { withMentionTitles } from "~/concepts/mentions";
 import { type ConsoleTodo } from "~/concepts/todos";
 import type { RowForm } from "./types";
 
@@ -82,7 +82,7 @@ export function BlockedLine({
   note: string | undefined;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
-  const mentions = useContext(TodoMentions);
+  const mentions = useContext(Mentions);
   return (
     <RowForm
       action={back ?? listHref("/todos", filters)}

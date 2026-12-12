@@ -106,10 +106,16 @@ test.describe("the server's text is the page's", () => {
         title: "Ship the cache",
         project: "docs-corpus",
       });
-      const markdown = readFileSync(join(CORPUS, file), "utf8").replaceAll(
-        "{{TODO}}",
-        todo.id,
-      );
+      const memory = await mcp<{ id: string }>(request, "save_memory", {
+        type: "decision",
+        title: "Cache before ranking",
+        body: "The cache ships before the ranking change.",
+        project: "docs-corpus",
+        tags: ["mentions"],
+      });
+      const markdown = readFileSync(join(CORPUS, file), "utf8")
+        .replaceAll("{{TODO}}", todo.id)
+        .replaceAll("{{MEMORY}}", memory.id);
       const doc = await saveDoc(
         request,
         `Corpus ${file} ${crypto.randomUUID()}`,
@@ -127,14 +133,61 @@ test.describe("the server's text is the page's", () => {
       await expect(page.locator("[data-doc-body]")).toBeVisible();
       if (markdown.includes(todo.id))
         await expect(
-          page.locator("[data-doc-body] .todo-mention"),
+          page.locator('[data-doc-body] .mention[data-kind="todo"]'),
         ).toContainText("Ship the cache");
+      if (markdown.includes(memory.id)) {
+        const cards = page.locator(
+          '[data-doc-body] .mention[data-kind="memory"]',
+        );
+        await expect(cards).toHaveCount(2);
+        await expect(cards.first()).toContainText("Cache before ranking");
+        await expect(cards.first()).toContainText("decision");
+        await expect(cards.first()).toHaveAttribute(
+          "href",
+          `/memories?open=${encodeURIComponent(memory.id)}`,
+        );
+      }
       await expect(page.locator(".doc-marker")).toHaveCount(quotes.length);
       expect(await pageText(page)).toBe(docText(markdown));
       await expect
         .poll(async () => (await painted(page)).sort())
         .toEqual([...quotes].sort());
     });
+});
+
+// A card's title is one unbreakable run; the doc narrows it to the column
+// and truncates the title rather than the page scrolling sideways.
+test("mention cards with long titles fit the doc at phone width", async ({
+  page,
+  request,
+}) => {
+  const run = crypto.randomUUID().slice(0, 8);
+  const todo = await mcp<{ id: string }>(request, "create_todo", {
+    title: `Gate hook searches on the server, once per error per session, at most three per session, and record each refusal ${run}`,
+    project: `docs-fit-${run}`,
+  });
+  const memory = await mcp<{ id: string }>(request, "save_memory", {
+    type: "decision",
+    title: `Search reranks the word-search top fifty with a model chosen on price at equal recall, and memory bodies may leave Cloudflare ${run}`,
+    body: "Chosen on price at equal recall.",
+    project: `docs-fit-${run}`,
+    tags: ["mentions"],
+  });
+  const doc = await saveDoc(
+    request,
+    `Fit ${run}`,
+    `## Plan\n\n- ${todo.id}, because of ${memory.id}\n- ${memory.id}\n`,
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goto(page, `/docs/${doc.docId}`);
+  const cards = page.locator("[data-doc-body] a.mention");
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(1)).toContainText("Search reranks");
+  const [scroll, client] = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    document.documentElement.clientWidth,
+  ]);
+  expect(scroll).toBeLessThanOrEqual(client);
 });
 
 /** About 8,000 words: 200 paragraphs, each opening with a unique phrase. */

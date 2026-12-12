@@ -508,35 +508,43 @@ same chips inside the box, a repeated `?tag=` each, and a row must carry every
 one. Backspace in the empty box selects the last chip, and a second press
 removes it.
 
-A to-do named in prose has the shape of a to-do, not of its id. Agents paste
-`todo:tdo_…` into bodies, comments and blockers because that is what every MCP
-tool returns, and a UUID tells a person nothing. Jira and Confluence draw a
+A to-do or memory named in prose has the shape of the thing, not of its id.
+Agents paste `todo:tdo_…` and `memory:mem_…` into bodies, comments, blockers
+and docs because that is what every MCP tool returns, and a UUID tells a
+person nothing. Jira and Confluence draw a
 pasted issue key as a link carrying the issue's title and status, and that is
-the model. Owner's request of 2026-11-08; the contract:
+the model. Owner's request of 2026-11-08, extended to memories on
+2026-12-12 so a plan doc can link the memories behind it; the contract:
 
-- Job: see which to-do a body points at, and open it, without copying an id.
+- Job: see which to-do or memory a body points at, and open it, without
+  copying an id.
 - Default view: in Markdown (a body, a sub-task, an update) each id in text,
-  or alone in inline code, is a one-line card: the to-do icon, the title, the
-  state; done is struck through. A paragraph keeps its line height. In plain
+  or alone in inline code, is a one-line card: the to-do or memory icon, the
+  title, and a to-do's state or a memory's type; a done to-do and an archived
+  memory are struck through. A memory with no title shows its body's first
+  line. A paragraph keeps its line height. In plain
   text (the row preview, the status line, a blocker) the id reads as the
   title, because a row is already a link and cannot hold another (P13).
-- Primary action: the card is a link to `/todos?open=…`, the pane in place.
+- Primary action: the card is a link to `/todos?open=…` or
+  `/memories?open=…`, the pane in place.
 - Disclosed: the full title and state in the tooltip; a long title truncates.
 - Failure: an id the reader does not own, or a deleted to-do, is still a card,
-  "To-do 1a2b3c4d", and still links; nothing is dropped from the text.
+  "To-do 1a2b3c4d" or "Memory 1a2b3c4d", and still links; nothing is dropped
+  from the text.
 - Loading budget: `/todos` titles every id its loaded bodies, updates and
   blockers name in its loader, one query capped at 100
-  (`app/concepts/todo-mentions.ts`), because its row previews need them.
-  Everywhere else (a memory's or skill's pane, a to-do opened outside the
-  loaded list) `MentionTitles` asks `/todos/mentions` for the ids its page
+  (`app/concepts/mentions.ts`), because its row previews need them.
+  Everywhere else (a memory's, skill's or doc's pane, a to-do opened outside
+  the loaded list) `MentionTitles` asks `/mentions` for the ids its page
   did not title, once, after the Markdown is on screen; a page that never
   opens a pane pays nothing. Until the titles land a card names its short id
   at the same height.
 - Width: a card never widens its pane. `.prose` has no minimum width, so a
   grid or flex parent narrows the paragraph and the title truncates.
 - Evidence: `test/ui/todos.spec.ts`, "a to-do id in a body is a card", "a
-  to-do card with a long title fits the pane", and "a memory pane fetches the
-  titles".
+  to-do card with a long title fits the pane", "a memory pane fetches the
+  titles", and "a memory id in a to-do body is a card";
+  `test/ui/docs.spec.ts`, the corpus, for a doc naming both.
 
 ## P8. An empty value is the control that fills it
 

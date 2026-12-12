@@ -30,8 +30,9 @@ copying them in.
    - `## Next step`. The first thing the next session does, concrete enough
      to start without asking. A command only if the user or a tool gave it;
      never invent one.
-   - `## Links`. Files, pull requests, URLs and to-dos. Write a to-do as its
-     id, `todo:tdo_…`, so the console renders it as a card.
+   - `## Links`. Files, pull requests, URLs, to-dos and memories. Write a
+     to-do as its id, `todo:tdo_…`, and a memory as its id,
+     `memory:mem_…`, so the console renders each as a card.
 
    The title names the work, not the session: "Cache plan for the brief",
    not "Session notes".

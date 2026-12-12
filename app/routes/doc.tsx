@@ -1,7 +1,7 @@
 import { data, Form, Link, redirect, useNavigate } from "react-router";
 import { Editable, editKey, openField } from "~/components/editable";
+import { MentionCard } from "~/components/mention";
 import { TagInput, TagSet } from "~/components/tag-input";
-import { TodoMentionCard } from "~/components/todo-mention";
 import { ApplicationShell, ProjectChip, TagRow } from "~/components/ui";
 import { Button } from "~/components/ui/button";
 import { VersionHistory } from "~/components/version-history";
@@ -394,7 +394,7 @@ export default function DocPage({
               <ul className="doc-refs" aria-label="Refs">
                 {todoRefs.map((ref) => (
                   <li key={ref.value}>
-                    <TodoMentionCard id={ref.value} />
+                    <MentionCard id={ref.value} />
                   </li>
                 ))}
                 {otherRefs.map((ref) => (

@@ -3,7 +3,7 @@
  * doc's text as the server reads it is the text the reader draws. A plain
  * module: the Worker imports it without React. ADR-0029.
  */
-import { TODO_MENTION } from "~/concepts/todo-mentions";
+import { MENTION, mentionHref } from "~/concepts/mentions";
 
 export type MdastNode = {
   type: string;
@@ -13,28 +13,28 @@ export type MdastNode = {
   children?: MdastNode[];
 };
 
-/** A link the renderer above draws as a to-do's card. */
+/** A link the renderer draws as a to-do's or memory's card. */
 function mentionNode(id: string): MdastNode {
   return {
     type: "link",
-    url: `/todos?open=${encodeURIComponent(id)}`,
+    url: mentionHref(id),
     data: { hProperties: { dataMention: id } },
     children: [{ type: "text", value: id }],
   };
 }
 
 /**
- * `todo:tdo_…` in running text, or alone in inline code as agents often
+ * `todo:tdo_…` or `memory:mem_…` in running text, or alone in inline code as agents often
  * write it, becomes a mention. Inside a link the id is that link's text and
  * stays it; fenced code is code.
  */
-export function remarkTodoMentions() {
+export function remarkMentions() {
   return (tree: MdastNode): void => {
     const visit = (node: MdastNode): void => {
       if (!node.children || node.type === "link") return;
       node.children = node.children.flatMap((child) => {
         if (child.type === "inlineCode" && child.value) {
-          const whole = child.value.match(TODO_MENTION);
+          const whole = child.value.match(MENTION);
           return whole?.[0] === child.value
             ? [mentionNode(child.value)]
             : [child];
@@ -45,7 +45,7 @@ export function remarkTodoMentions() {
         }
         const parts: MdastNode[] = [];
         let at = 0;
-        for (const match of child.value.matchAll(TODO_MENTION)) {
+        for (const match of child.value.matchAll(MENTION)) {
           const start = match.index ?? 0;
           if (start > at) {
             parts.push({ type: "text", value: child.value.slice(at, start) });

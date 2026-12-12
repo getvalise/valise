@@ -57,7 +57,7 @@ public func mentionedTodoID(_ url: URL) -> String? {
   return String(url.absoluteString.dropFirst(todoLinkScheme.count + 1))
 }
 
-/// The console's `TODO_MENTION` (`app/concepts/todo-mentions.ts`). A
+/// The to-do half of the console's `MENTION` (`app/concepts/mentions.ts`). A
 /// `Regex` is not `Sendable`, so each use builds its own.
 private var mentionPattern: Regex<AnyRegexOutput> {
   try! Regex(#"\btodo:tdo_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#)

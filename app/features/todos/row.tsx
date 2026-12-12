@@ -2,11 +2,11 @@ import { useContext } from "react";
 import { Link } from "react-router";
 import { ViaFetcher } from "~/components/editable";
 import { Icon } from "~/components/icon";
-import { TodoMentions } from "~/components/todo-mention";
+import { Mentions } from "~/components/mention";
 import { Pill, ProjectChip } from "~/components/ui";
 import { type Attachment } from "~/concepts/attachments";
+import { withMentionTitles } from "~/concepts/mentions";
 import { listTaskItems } from "~/concepts/task-list";
-import { withMentionTitles } from "~/concepts/todo-mentions";
 import { type ConsoleTodo, type TodoUpdate } from "~/concepts/todos";
 import { SubtaskToggle } from "./checklist";
 import { StatusLine } from "./progress-thread";
@@ -47,7 +47,7 @@ export function TodoRow({
     blockNote,
     shown,
   } = view;
-  const mentions = useContext(TodoMentions);
+  const mentions = useContext(Mentions);
   return (
     <>
       <div className="todo-head">

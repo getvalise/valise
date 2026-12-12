@@ -1,6 +1,6 @@
 {
   "name": "valise",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "The Valise connector for Claude Code: skills, memories, and to-dos over MCP, with session headers and hooks that nudge capture and recall.",
   "author": {
     "name": "getvalise",
