@@ -183,10 +183,9 @@ test("mention cards with long titles fit the doc at phone width", async ({
   const cards = page.locator("[data-doc-body] a.mention");
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(1)).toContainText("Search reranks");
-  const [scroll, client] = await page.evaluate(() => [
-    document.documentElement.scrollWidth,
-    document.documentElement.clientWidth,
-  ]);
+  const [scroll, client] = await page
+    .locator("html")
+    .evaluate((el: any) => [el.scrollWidth, el.clientWidth] as const);
   expect(scroll).toBeLessThanOrEqual(client);
 });
 
