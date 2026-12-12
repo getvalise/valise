@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
   ensureDevVars,
   freePort,
   isFreshState,
+  migrate,
   migrateArgs,
   parseArgs,
   serveArgs,
@@ -107,6 +109,30 @@ test("migrations target the store and config the dev server uses", () => {
     "wrangler.staging.jsonc",
   ]);
   assert.equal(migrateArgs({}, "/repo")[7], "/repo/.wrangler/state");
+});
+
+/** Runs `script` in place of Wrangler, with the options `migrate` chose. */
+function instead(script) {
+  return (command, _args, options) =>
+    spawnSync(command, ["-e", script], options);
+}
+
+test("a new store's migration output fits, however long", () => {
+  // 91 migrations printed 1.85 MB; spawnSync's default buffer is 1 MiB.
+  const loud = instead("process.stdout.write('x'.repeat(4 * 1024 * 1024))");
+  assert.equal(migrate({}, loud), "applied local migrations");
+  const quiet = instead("console.log('No migrations to apply!')");
+  assert.equal(migrate({}, quiet), "local D1 is up to date");
+});
+
+test("a failed migration throws with Wrangler's exit status", (t) => {
+  t.mock.method(process.stderr, "write", () => true);
+  const failing = instead("console.error('no such table'); process.exit(3)");
+  assert.throws(() => migrate({}, failing), /failed with status 3/);
+  assert.match(
+    process.stderr.write.mock.calls[0].arguments[0],
+    /no such table/,
+  );
 });
 
 test("--tailnet is ours; everything else passes through", () => {
