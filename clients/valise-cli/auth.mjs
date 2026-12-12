@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import http from "node:http";
-import { readConfig, writeConfig } from "./config.mjs";
+import {
+  configPath,
+  readConfig,
+  withConfigLock,
+  writeConfig,
+} from "./config.mjs";
 
 /**
  * One OAuth sign-in per machine, the way an MCP client does it: register a
@@ -111,7 +117,7 @@ export async function login({
       expires_at: Date.now() + (token.expires_in ?? 3600) * 1000,
       scope: token.scope ?? scopes,
     };
-    const file = writeConfig(config);
+    const file = await withConfigLock(() => writeConfig(config));
     return {
       file,
       scope: config.auth.scope,
@@ -173,40 +179,83 @@ export async function loginWithToken({ origin, token, fetcher = fetch } = {}) {
       `${base}/mcp answered ${response.status}; the token was not saved. Try again.`,
     );
   config.auth = { kind: "token", access_token: value, scope: null };
-  const file = writeConfig(config);
+  const file = await withConfigLock(() => writeConfig(config));
   return { file, device: config.device, origin: base };
 }
 
 export function logout() {
-  const config = readConfig();
-  config.auth = null;
-  return writeConfig(config);
+  return withConfigLock(() => {
+    const config = readConfig();
+    config.auth = null;
+    return writeConfig(config);
+  });
 }
 
-/** A live access token, refreshed when within a minute of expiry. */
+/**
+ * A refresh that has no answer by now fails, so the lock it holds is released
+ * before `LOCK_STALE_MS` lets another process take it and refresh too.
+ */
+const REFRESH_TIMEOUT_MS = 20_000;
+
+const live = (auth) =>
+  Boolean(auth?.access_token) && auth.expires_at - Date.now() > 60_000;
+
+/**
+ * A live access token, refreshed when within a minute of expiry.
+ *
+ * The server rotates the refresh token on every use and keeps only the one
+ * before it valid (workers-oauth-provider, `previousRefreshTokenId`). Two
+ * processes that both spend refresh token A get B and C; C's arrival ends B,
+ * and if the process holding B writes cli.json last, the machine is signed
+ * out. So the refresh runs under `withConfigLock`: take the lock, read
+ * cli.json again, use the token another process put there while this one
+ * waited, and refresh only if it is still near expiry. The token still live
+ * is returned without the lock. `login`, `loginWithToken` and `logout` write
+ * under the same lock, so a refresh in flight cannot put the grant it started
+ * with back over theirs.
+ *
+ * `config` is updated in place either way; callers read `config.auth` after.
+ */
 export async function accessToken(config = readConfig()) {
   const auth = config.auth;
   if (auth?.kind === "token" && auth.access_token) return auth.access_token;
   if (!auth?.refresh_token) throw new SignInNeeded("Not signed in");
-  if (auth.access_token && auth.expires_at - Date.now() > 60_000) {
-    return auth.access_token;
-  }
-  const base = config.origin.replace(/\/+$/, "");
-  const token = await exchange(base, {
-    grant_type: "refresh_token",
-    refresh_token: auth.refresh_token,
-    client_id: auth.client_id,
-    resource: `${base}/mcp`,
+  if (live(auth)) return auth.access_token;
+  return withConfigLock(async () => {
+    // What is saved wins over the caller's copy, which can only be older:
+    // another process refreshed this grant, or a `valise login` replaced it.
+    // A saved file without a sign-in is a `valise logout`, which a refresh
+    // must not undo. Only a caller's config that was never saved, with no
+    // file there at all, keeps its own.
+    const saved = readConfig();
+    if (!saved.auth && existsSync(configPath()))
+      throw new SignInNeeded("Not signed in");
+    const current = saved.auth ? saved : config;
+    if (current.auth.kind !== "token" && !live(current.auth)) {
+      if (!current.auth.refresh_token) throw new SignInNeeded("Not signed in");
+      const base = current.origin.replace(/\/+$/, "");
+      const token = await exchange(
+        base,
+        {
+          grant_type: "refresh_token",
+          refresh_token: current.auth.refresh_token,
+          client_id: current.auth.client_id,
+          resource: `${base}/mcp`,
+        },
+        { timeoutMs: REFRESH_TIMEOUT_MS },
+      );
+      current.auth = {
+        ...current.auth,
+        access_token: token.access_token,
+        refresh_token: token.refresh_token ?? current.auth.refresh_token,
+        expires_at: Date.now() + (token.expires_in ?? 3600) * 1000,
+        scope: token.scope ?? current.auth.scope,
+      };
+      writeConfig(current);
+    }
+    config.auth = current.auth;
+    return config.auth.access_token;
   });
-  config.auth = {
-    ...auth,
-    access_token: token.access_token,
-    refresh_token: token.refresh_token ?? auth.refresh_token,
-    expires_at: Date.now() + (token.expires_in ?? 3600) * 1000,
-    scope: token.scope ?? auth.scope,
-  };
-  writeConfig(config);
-  return config.auth.access_token;
 }
 
 async function registerClient(base, redirectUri, name) {
@@ -227,17 +276,21 @@ async function registerClient(base, redirectUri, name) {
   return response.json();
 }
 
-async function exchange(base, form) {
+async function exchange(base, form, { timeoutMs } = {}) {
   const response = await fetch(`${base}/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),
+    signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
   }).catch((error) => {
     throw new Error(
       `Cannot reach ${base} (${error.cause?.code ?? error.message}). Check the connection and try again.`,
     );
   });
-  const body = await response.json().catch(() => ({}));
+  const answer = await response.json().catch(() => null);
+  const body = answer ?? {};
+  if (response.ok && !answer?.access_token)
+    throw new Error(`${base}/token answered 200 without a token. Try again.`);
   if (!response.ok) {
     const reason = body.error ?? response.status;
     if (reason === "invalid_client" || reason === "invalid_grant") {

@@ -4,7 +4,7 @@
       "type": "http",
       "url": "https://app.valise.run/mcp",
       "http_headers": {
-        "X-Valise-Plugin": "valise/0.15.1"
+        "X-Valise-Plugin": "valise/0.15.2"
       }
     }
   }
