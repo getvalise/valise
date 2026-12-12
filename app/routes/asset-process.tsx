@@ -44,8 +44,10 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const library = actor.store.library;
   if (!assetId || !(await library.asset(assetId)))
     throw new Response("Not found.", { status: 404 });
-  if (Number(request.headers.get("content-length")) > 8192)
+  if (Number(request.headers.get("content-length")) > 8192) {
+    await discard(request.body?.getReader());
     throw new Response("Form too large.", { status: 413 });
+  }
   const form = await processingForm(request);
   try {
     if (form.get("intent") === "process") {
@@ -115,6 +117,24 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   }
 }
 
+/**
+ * Reads and drops what is left of a refused body, up to 1 MiB, then cancels.
+ * A response sent while the body is still unread makes the runtime close the
+ * connection, and the next request that reuses it fails; a form a little over
+ * the limit is the common case and costs one small read.
+ */
+async function discard(
+  reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+): Promise<void> {
+  if (!reader) return;
+  for (let bytes = 0; bytes <= 1024 * 1024; ) {
+    const part = await reader.read();
+    if (part.done) return;
+    bytes += part.value.byteLength;
+  }
+  await reader.cancel();
+}
+
 /** A chunked request cannot bypass the small-form limit. No file body here. */
 async function processingForm(request: Request): Promise<URLSearchParams> {
   if (
@@ -135,7 +155,7 @@ async function processingForm(request: Request): Promise<URLSearchParams> {
     if (part.done) break;
     bytes += part.value.byteLength;
     if (bytes > 8192) {
-      await reader.cancel();
+      await discard(reader);
       throw new Response("Form too large.", { status: 413 });
     }
     text += decoder.decode(part.value, { stream: true });
