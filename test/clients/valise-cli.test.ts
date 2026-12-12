@@ -1,15 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
@@ -1045,6 +1048,155 @@ describe("sign-in", () => {
     down.close();
     expect(failed).toBeInstanceOf(Error);
     expect(failed).not.toBeInstanceOf(SignInNeeded);
+  });
+});
+
+describe("token refresh across processes", () => {
+  const VALISE = path.resolve(__dirname, "../../clients/valise-cli/valise.mjs");
+  const previous = process.env.VALISE_HOME;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.VALISE_HOME;
+    else process.env.VALISE_HOME = previous;
+  });
+
+  /**
+   * A token endpoint that rotates the way the server does: each refresh
+   * token works once, a spent one is refused, and every answer takes
+   * `delayMs`, long enough for a second process to arrive meanwhile.
+   */
+  async function rotatingTokenServer(delayMs: number) {
+    let current = "r0";
+    const spent: string[] = [];
+    const server = http.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const sent = new URLSearchParams(body).get("refresh_token") ?? "";
+      spent.push(sent);
+      const ok = sent === current;
+      if (ok) current = `r${spent.length}`;
+      const n = spent.length;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      res.writeHead(ok ? 200 : 400, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify(
+          ok
+            ? {
+                access_token: `a${n}`,
+                refresh_token: `r${n}`,
+                expires_in: 3600,
+              }
+            : { error: "invalid_grant" },
+        ),
+      );
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as { port: number };
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      spent,
+      close: () => server.close(),
+    };
+  }
+
+  /** A config directory whose saved access token has expired. */
+  function expiredHome(origin: string) {
+    const home = mkdtempSync(path.join(tmpdir(), "valise-lock-"));
+    writeFileSync(
+      path.join(home, "cli.json"),
+      JSON.stringify({
+        origin,
+        auth: {
+          client_id: "c",
+          access_token: "a0",
+          refresh_token: "r0",
+          expires_at: 0,
+          scope: "search:read",
+        },
+      }),
+    );
+    return home;
+  }
+  const saved = (home: string) =>
+    JSON.parse(readFileSync(path.join(home, "cli.json"), "utf8"));
+
+  it("spends the refresh token once when four processes find the access token expired together", async () => {
+    const server = await rotatingTokenServer(400);
+    const home = expiredHome(server.origin);
+    // Async, because execFileSync would block the token server above.
+    const runs = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        promisify(execFile)(process.execPath, [VALISE, "otel-headers"], {
+          env: { ...process.env, VALISE_HOME: home },
+        }),
+      ),
+    );
+    server.close();
+
+    expect(server.spent).toEqual(["r0"]);
+    for (const run of runs)
+      expect(JSON.parse(run.stdout)).toEqual({ Authorization: "Bearer a1" });
+    expect(saved(home).auth).toMatchObject({
+      access_token: "a1",
+      refresh_token: "r1",
+      scope: "search:read",
+    });
+    // The lock and the temporary file are both gone.
+    expect(readdirSync(home)).toEqual(["cli.json"]);
+    expect(statSync(path.join(home, "cli.json")).mode & 0o777).toBe(0o600);
+  });
+
+  it("shares one refresh between two calls in one process and updates each caller's config", async () => {
+    const server = await rotatingTokenServer(100);
+    process.env.VALISE_HOME = expiredHome(server.origin);
+    const { accessToken } = await cli("auth.mjs");
+    const { readConfig } = await cli("config.mjs");
+    const [first, second] = [readConfig(), readConfig()];
+    const tokens = await Promise.all([accessToken(first), accessToken(second)]);
+    server.close();
+
+    expect(server.spent).toEqual(["r0"]);
+    expect(tokens).toEqual(["a1", "a1"]);
+    expect(first.auth.refresh_token).toBe("r1");
+    expect(second.auth.refresh_token).toBe("r1");
+  });
+
+  it("takes over a lock whose process is gone, and waits for one whose process is alive", async () => {
+    const server = await rotatingTokenServer(0);
+    const home = expiredHome(server.origin);
+    process.env.VALISE_HOME = home;
+    const { accessToken } = await cli("auth.mjs");
+    const { readConfig, lockPath } = await cli("config.mjs");
+
+    // A pid no process has: the child has exited by the time this returns.
+    const gone = Number(
+      execFileSync(process.execPath, ["-e", "console.log(process.pid)"]),
+    );
+    writeFileSync(lockPath(), JSON.stringify({ pid: gone, nonce: "dead" }));
+    await expect(accessToken(readConfig())).resolves.toBe("a1");
+    expect(readdirSync(home)).toEqual(["cli.json"]);
+
+    // This process is alive, so its lock holds until it is released.
+    const expire = saved(home);
+    expire.auth.expires_at = 0;
+    writeFileSync(path.join(home, "cli.json"), JSON.stringify(expire));
+    writeFileSync(
+      lockPath(),
+      JSON.stringify({ pid: process.pid, nonce: "held" }),
+    );
+    let done = false;
+    const waiting = accessToken(readConfig()).then((token: string) => {
+      done = true;
+      return token;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(done).toBe(false);
+    expect(server.spent).toEqual(["r0"]);
+    unlinkSync(lockPath());
+    await expect(waiting).resolves.toBe("a2");
+    server.close();
+    expect(server.spent).toEqual(["r0", "r1"]);
   });
 });
 

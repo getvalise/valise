@@ -238,7 +238,9 @@ async function main() {
       break;
     }
     case "logout":
-      console.error(`Signed out. ${logout()} keeps the rest of the config.`);
+      console.error(
+        `Signed out. ${await logout()} keeps the rest of the config.`,
+      );
       break;
     case "import": {
       const client = flag("client");

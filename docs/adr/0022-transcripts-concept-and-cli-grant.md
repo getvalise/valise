@@ -404,6 +404,23 @@ teleport sweep. Export ZIPs for claude.ai and ChatGPT remain a possible
   already sends. Decision 3 still holds for `valise login` itself: the
   token holds what the person ticked on Connections, which is the same
   consent at a different page.
+- 2026-12-12, one refresh at a time across processes. `valise watch`,
+  `valise hooks token` and `valise otel-headers` are separate processes on
+  one grant, and each refreshes within a minute of expiry. The server rotates
+  the refresh token and keeps only the one before it valid
+  (workers-oauth-provider, `previousRefreshTokenId`): two processes that
+  both spend token A get B and C, C ends B, and if the holder of B writes
+  cli.json last the machine is signed out. `accessToken` takes
+  `cli.json.lock` before a refresh, reads cli.json again, uses a token
+  another process saved meanwhile, and refreshes only if that one is also
+  near expiry. A token still live is returned without the lock. The lock is
+  a file created exclusively, holding its owner's pid and a nonce; a waiter
+  polls every 50 ms and removes a lock whose process is gone or that is
+  older than 30 s, and a refresh gives up after 20 s so a slow one releases
+  before that. `login`, `login --token` and `logout` write under the same
+  lock. `writeConfig` writes a temporary file and renames it over cli.json,
+  so no reader sees half a file. No dependency was added. Not covered: two
+  waiters that find the same dead lock within one poll can both take it.
 
 ## Console interaction contract
 
