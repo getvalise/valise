@@ -1,4 +1,9 @@
-import { isMcpScope, type McpScope, normalizeMcpScopes } from "~/auth/scopes";
+import {
+  grantedScopes,
+  isMcpScope,
+  type McpScope,
+  normalizeMcpScopes,
+} from "~/auth/scopes";
 import type { Provenance } from "~/concepts/memories";
 import type { BearerTokenRecord } from "~/concepts/tokens";
 
@@ -47,13 +52,18 @@ export function mcpPrincipal(ctx: ExecutionContext): McpPrincipal | null {
 
   const scopes = canonicalScopes(Reflect.get(auth, "scope"), true);
   const userId = stringField(props, "userId");
+  const extensionId = stringField(props, "chromeExtensionId");
   if (scopes === null || userId === null) return null;
   return {
     kind: "oauth",
     userId,
     clientId: stringField(auth, "clientId") ?? "oauth-client",
-    scopes,
-    chromeExtensionId: stringField(props, "chromeExtensionId"),
+    // The grant as stored, widened to today's whole case when it was a
+    // whole-case consent. A Chrome extension's grant is the capture scopes
+    // for one extension id and is never widened; a bearer token keeps exactly
+    // what it was minted with.
+    scopes: extensionId === null ? grantedScopes(scopes) : scopes,
+    chromeExtensionId: extensionId,
   };
 }
 

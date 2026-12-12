@@ -50,6 +50,36 @@ export const WHOLE_CASE_SCOPES: readonly McpScope[] = MCP_SCOPES.filter(
   (scope) => !NAMED_ONLY_SCOPES.includes(scope),
 );
 
+/**
+ * The vocabulary Valise started with (ADR-0004, V1-7). Every whole-case grant
+ * ever issued holds all of it, and no client that names its scopes asks for
+ * all of it (the CLI, the Mac app and the Chrome extension never ask for
+ * `skills:write`), so holding all of it marks a grant as the whole case.
+ */
+const FIRST_WHOLE_CASE: readonly McpScope[] = [
+  "search:read",
+  "todos:read",
+  "todos:write",
+  "memories:read",
+  "memories:write",
+  "skills:read",
+  "skills:write",
+];
+
+/**
+ * What an OAuth grant may do on this request. A whole-case grant gets the
+ * whole case as it stands today, so a scope added after the consent, such as
+ * `docs:write`, needs no second consent: the consent page promised the whole
+ * case and no second ask. A grant whose client named its scopes keeps exactly
+ * those. `NAMED_ONLY_SCOPES` are never added. Owner decision of 2026-12-12,
+ * ADR-0004.
+ */
+export function grantedScopes(stored: readonly McpScope[]): McpScope[] {
+  return FIRST_WHOLE_CASE.every((scope) => stored.includes(scope))
+    ? normalizeMcpScopes([...WHOLE_CASE_SCOPES, ...stored])
+    : [...stored];
+}
+
 /** The scope the resource metadata requires, and the one connectors ask for. */
 export const REQUIRED_SCOPE = "search:read" satisfies McpScope;
 

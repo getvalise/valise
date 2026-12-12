@@ -2,7 +2,7 @@
 
 Date: 2026-10-12
 Status: accepted
-Amended: 2026-10-20 by ADR-0015, planning asset/source scopes and linked-asset authorization requirements; implementation remains pending. Amended 2026-10-21 by ADR-0016, multi-user accounts and invites. Amended 2026-10-25, Chrome extension OAuth. Amended 2026-11-01, the extension's opt-in `todos:write`. Amended 2026-11-03, recall on a failed command under `search:read`, and the brief for a working directory. Amended 2026-11-24 by ADR-0023, `hooks:exec` and passkey approval. Amended 2026-11-29 by ADR-0024, `telemetry:write`.
+Amended: 2026-10-20 by ADR-0015, planning asset/source scopes and linked-asset authorization requirements; implementation remains pending. Amended 2026-10-21 by ADR-0016, multi-user accounts and invites. Amended 2026-10-25, Chrome extension OAuth. Amended 2026-11-01, the extension's opt-in `todos:write`. Amended 2026-11-03, recall on a failed command under `search:read`, and the brief for a working directory. Amended 2026-11-24 by ADR-0023, `hooks:exec` and passkey approval. Amended 2026-11-29 by ADR-0024, `telemetry:write`. Amended 2026-12-12, a whole-case grant covers scopes added after its consent.
 
 ## Context
 
@@ -18,6 +18,33 @@ claude.ai and ChatGPT connectors expect OAuth with PKCE and dynamic client regis
 - Rate limits per tool at the edge using the `Mcp-Method`/`Mcp-Name` headers, so abuse control needs no JSON parsing.
 
 ## Amendments
+
+- 2026-12-12, a whole-case grant covers scopes added after its consent.
+  Owner decision: a connection that consented to the whole case should never
+  have to reconnect because a tool was added. Scopes that a client names are
+  what narrow access. `consentGrant()` still stores the whole case as a list.
+  `mcpPrincipal()` reads an OAuth grant through `grantedScopes()`
+  (`app/auth/scopes.ts`): a grant holding all of the first seven scopes is a
+  whole-case grant and gets today's `WHOLE_CASE_SCOPES` on every request,
+  including grants issued before this amendment.
+  - A Chrome extension's grant is never widened, and neither is a
+    console-minted bearer token. `NAMED_ONLY_SCOPES` are never added.
+  - The CLI, the Mac app and the hook runner name their scopes and never ask
+    for `skills:write`, so they keep exactly what they named.
+    `test/clients/first-party-scopes.test.ts` reads the strings each one
+    sends and fails if one starts to name all seven.
+  - A third-party client that names all seven scopes is read as the whole
+    case, although its consent page listed only those seven. Naming the
+    whole original vocabulary is taken to mean asking for the whole case.
+  - A scope added to `WHOLE_CASE_SCOPES` now reaches every existing
+    whole-case connection on deploy, with no consent step. A scope that
+    needs a person's fresh consent goes in `NAMED_ONLY_SCOPES` instead.
+  - The Connections page shows the widened list, since that is what the
+    client can do.
+  - This supersedes the reconnect step in the 2026-12-11 amendment below
+    and in ADR-0029, "Scopes". Evidence: `test/mcp/oauth.worker.test.ts`, "lets
+    a whole-case grant from before a scope existed use it without
+    reconnecting", and `test/mcp/whole-case-grant.worker.test.ts`.
 
 - 2026-12-11, docs. ADR-0029 adds `docs:read` and `docs:write`, stored in
   `bearer_token_grants` like every scope after the first seven, and part of

@@ -406,6 +406,60 @@ describe("OAuth provider", () => {
     expect(wrote.status, await wrote.text()).toBe(200);
   });
 
+  // A grant consented before docs existed stored the first seven scopes and
+  // no `docs:write`. It is read with today's whole case, so the connection
+  // writes docs without consenting again (ADR-0004, 2026-12-12).
+  it("lets a whole-case grant from before a scope existed use it without reconnecting", async () => {
+    const first = [
+      "search:read",
+      "todos:read",
+      "todos:write",
+      "memories:read",
+      "memories:write",
+      "skills:read",
+      "skills:write",
+    ];
+    const old = await connectLoopback(first.join(" "), first);
+    const listed = await SELF.fetch("http://localhost/mcp", {
+      method: "POST",
+      headers: {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${old.access_token}`,
+        "content-type": "application/json",
+        host: "localhost",
+        "mcp-protocol-version": "2025-11-25",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.text()).toContain('"save_doc"');
+    const saved = await mcp(
+      "save_doc",
+      { title: "Written on an old grant", body: "## Current state\n\nNone." },
+      old.access_token,
+    );
+    expect(saved.status, await saved.text()).toBe(200);
+    const hooks = await mcp("list_hooks", {}, old.access_token);
+    expect(hooks.status, await hooks.text()).toBe(200);
+    await expect(listOAuthConnections(env, "local")).resolves.toContainEqual(
+      expect.objectContaining({
+        clientId: old.clientId,
+        scopes: [...WHOLE_CASE_SCOPES].sort(),
+      }),
+    );
+
+    // Missing one of the seven, the grant named its scopes and keeps them.
+    const six = first.filter((scope) => scope !== "skills:write");
+    const named = await connectLoopback(six.join(" "), six);
+    const refused = await mcp(
+      "save_doc",
+      { title: "Refused", body: "None." },
+      named.access_token,
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("www-authenticate")).toContain("docs:write");
+  });
+
   it("issues the engine's and the Mac app's grants from one approval, each with its own scopes", async () => {
     const engine = await register("Valise CLI", [LOOPBACK_REDIRECT]);
     const app = await register("Valise for Mac", [LOOPBACK_REDIRECT]);
