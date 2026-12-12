@@ -13,7 +13,6 @@ import type {
   TodoDraft,
   TodoUpdateRequest,
 } from "~/concepts/todo-contracts";
-import { readTodoMentions } from "~/concepts/todo-mentions";
 import { queryTodos, type TodoQuery } from "~/concepts/todo-query";
 import {
   editTodoRelations,
@@ -75,8 +74,6 @@ export function todoStore(
     thread: (id: string) => listTodoUpdates(db, userId, id),
     relations: (ids: string[]) => readTodoRelationsFor(db, userId, ids),
     relationsOf: (id: string) => readTodoRelations(db, userId, id),
-    /** Title and state of each `todo:tdo_…` named in prose. */
-    mentions: (ids: string[]) => readTodoMentions(db, userId, ids),
     ready: (project?: string, limit?: number, includeBlocked?: boolean) =>
       listReady(db, userId, project, limit, includeBlocked),
     activity: (project?: string, limit?: number) =>

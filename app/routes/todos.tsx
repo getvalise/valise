@@ -1,8 +1,8 @@
 import { useActionData, useFetchers, useSearchParams } from "react-router";
 import { editTarget } from "~/components/editable";
 import { InfiniteList, useLiveList } from "~/components/infinite-list";
+import { Mentions } from "~/components/mention";
 import { OnboardingChecklist } from "~/components/onboarding-checklist";
-import { TodoMentions } from "~/components/todo-mention";
 import { AccountGreeting, ApplicationShell, Empty } from "~/components/ui";
 import { listHref } from "~/concepts/list-filters";
 import { action, loader } from "~/console/todos.server";
@@ -83,7 +83,7 @@ function TodoList({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
     );
   };
   return (
-    <TodoMentions.Provider value={loaderData.mentions}>
+    <Mentions.Provider value={loaderData.mentions}>
       <ApplicationShell
         lede={
           <>
@@ -144,7 +144,7 @@ function TodoList({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
           />
         ) : null}
       </ApplicationShell>
-    </TodoMentions.Provider>
+    </Mentions.Provider>
   );
 }
 
@@ -164,7 +164,7 @@ function BoardPage({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
   const order = board.cards.map((card) => card.id);
   const at = detail ? order.indexOf(detail.id) : -1;
   return (
-    <TodoMentions.Provider value={loaderData.mentions}>
+    <Mentions.Provider value={loaderData.mentions}>
       <ApplicationShell
         lede={
           <>
@@ -209,6 +209,6 @@ function BoardPage({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
           />
         ) : null}
       </ApplicationShell>
-    </TodoMentions.Provider>
+    </Mentions.Provider>
   );
 }

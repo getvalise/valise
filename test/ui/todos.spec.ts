@@ -572,7 +572,7 @@ test("a to-do id in a body is a card with the to-do's title and state (P7)", asy
   );
 
   const pane = page.getByRole("dialog");
-  const cards = pane.locator(".prose a.todo-mention");
+  const cards = pane.locator(".prose a.mention");
   // The completion reaches the list a moment after the call returns.
   await expect(async () => {
     await goto(
@@ -629,7 +629,7 @@ test("a to-do card with a long title fits the pane at every width", async ({
     await page.setViewportSize({ width, height: 900 });
     await goto(page, `/todos?open=${encodeURIComponent(String(host.id))}`);
     const body = page.locator("dialog[open] .modal-body");
-    await expect(body.locator("a.todo-mention").first()).toBeVisible();
+    await expect(body.locator("a.mention").first()).toBeVisible();
     const [scroll, client] = await body.evaluate(
       (el: any) => [el.scrollWidth, el.clientWidth] as const,
     );
@@ -656,11 +656,45 @@ test("a memory pane fetches the titles of the to-dos it names", async ({
     tags: ["mentions"],
   });
   await goto(page, `/memories?open=${encodeURIComponent(String(memory.id))}`);
-  const card = page.getByRole("dialog").locator("a.todo-mention");
+  const card = page.getByRole("dialog").locator("a.mention");
   await expect(card).toContainText(`Named from a memory ${run}`);
   await expect(card).toContainText("pending");
   await card.click();
   await expect(page).toHaveURL(
     new RegExp(`/todos\\?open=${encodeURIComponent(String(todo.id))}`),
+  );
+});
+
+// The same card names a memory: its title and type, linking to its pane.
+test("a memory id in a to-do body is a card", async ({ page, request }) => {
+  const run = crypto.randomUUID().slice(0, 8);
+  const memory = await mcp(request, "save_memory", {
+    type: "decision",
+    title: `Ranking waits for the cache ${run}`,
+    body: "Ship the cache first.",
+    project: `mention-card-${run}`,
+    tags: ["mentions"],
+  });
+  const host = await mcp(request, "create_todo", {
+    title: `Host ${run}`,
+    project: `mention-card-${run}`,
+    body: `Why: ${memory.id}.`,
+  });
+  await goto(page, `/todos?project=mention-card-${run}`);
+  const row = page
+    .locator(".todo-list > .todo-card")
+    .filter({ hasText: `Host ${run}` });
+  await expect(row.locator(".todo-preview")).toHaveText(
+    `Why: Ranking waits for the cache ${run}.`,
+  );
+  await goto(page, `/todos?open=${encodeURIComponent(String(host.id))}`);
+  const card = page
+    .getByRole("dialog")
+    .locator('a.mention[data-kind="memory"]');
+  await expect(card).toContainText(`Ranking waits for the cache ${run}`);
+  await expect(card).toContainText("decision");
+  await card.click();
+  await expect(page).toHaveURL(
+    new RegExp(`/memories\\?open=${encodeURIComponent(String(memory.id))}`),
   );
 });

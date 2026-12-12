@@ -8,6 +8,25 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-12, memory mentions (todo:tdo_f4a38b46-efe4-4702-b7f9-3a4f5c568cab).
+  A `memory:mem_…` in a doc, a to-do or a memory is a card like a `todo:`
+  mention: the memory icon, its title (or its body's first line) and its
+  type, `archived` and struck through once archived, linking to
+  `/memories?open=…`. `remarkTodoMentions` is `remarkMentions`, the card is
+  `MentionCard` in `app/components/mention.tsx`, and the titles come from
+  `/mentions`, which replaces `/todos/mentions`. `docText` skips a memory
+  card as it skips a to-do card, because both carry `dataMention`, so a
+  quote never includes a card's title.
+  - `.doc-article` has a `minmax(0, 1fr)` track. Its auto track grew to a
+    card's unbreakable title, so a doc with a long to-do title scrolled
+    sideways at 390 pixels; a memory title is usually longer.
+  - Evidence: a local doc naming 90 to-dos and 6 memories (105 cards) gets
+    every card titled at 1280 and 390, 24 pixels high, with no sideways
+    scroll, in `docs/design/evidence/2026-12-12-mentions/`. A page titles
+    at most 100 distinct ids; the rest stay cards with their short ids.
+  - The `doc` skill writes memories in Links as their ids too; plugin 0.15.1
+    carries that copy.
+
 - 2026-12-11, slice 4 (todo:tdo_bae72568-3a1f-4ea7-9faa-f87cec3639a7).
   `skills/doc/SKILL.md` is the built-in `doc` skill, tagged `meta` and
   `docs` in project `valise`. `scripts/build-plugin-cli.mjs`, the plugin

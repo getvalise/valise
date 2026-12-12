@@ -14,7 +14,7 @@ export default [
   route("onboarding", "routes/onboarding.tsx"),
   route("todos", "routes/todos.tsx"),
   route("todos/suggest", "routes/todos.suggest.tsx"),
-  route("todos/mentions", "routes/todos.mentions.tsx"),
+  route("mentions", "routes/mentions.tsx"),
   route("memories", "routes/memories.tsx"),
   route("memories/subjects", "routes/memory-subjects.tsx"),
   route("memories/targets", "routes/memories.targets.tsx"),

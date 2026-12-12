@@ -50,6 +50,7 @@ import {
 } from "~/concepts/memory-links";
 import { promotedInto } from "~/concepts/memory-promotion";
 import { type MemoryQuery, queryMemories } from "~/concepts/memory-query";
+import { readMentions } from "~/concepts/mentions";
 import { readOnboarding, setOnboardingDismissed } from "~/concepts/onboarding";
 import type { ListWindow } from "~/concepts/pagination";
 import { listPasskeys, removePasskey } from "~/concepts/passkeys";
@@ -358,6 +359,8 @@ function memoryStore(
         recordRecallInjection(db, userId, sessionId, fingerprint, now),
     }),
     facets: (concept: Concept) => listFacets(db, userId, concept),
+    /** Title and state of each `todo:tdo_…` and `memory:mem_…` named in prose. */
+    mentions: (ids: string[]) => readMentions(db, userId, ids),
     todos: todoStore(data, userId, provenance),
     skills: skillStore(data, userId, provenance),
     activity: activityStore(data, userId),

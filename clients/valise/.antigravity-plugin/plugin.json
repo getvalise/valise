@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "valise",
   "displayName": "Valise",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Skills, memories and to-dos that carry between agents over one MCP endpoint, with hooks that nudge recall and capture.",
   "author": {
     "name": "getvalise",

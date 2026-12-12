@@ -259,6 +259,9 @@
   .doc-article {
     min-width: 0;
     display: grid;
+    /* An auto track grows to its widest unbreakable run, a mention card's
+       title, and the page scrolls sideways on a phone. */
+    grid-template-columns: minmax(0, 1fr);
     gap: calc(var(--space-unit) * 4);
   }
   .doc-title {
@@ -4656,8 +4659,8 @@
    * paragraph keeps its rhythm; a long title truncates (title tooltip has it).
    * Done reads struck through, as a done row does. P7.
    */
-  .prose a.todo-mention,
-  a.todo-mention {
+  .prose a.mention,
+  a.mention {
     display: inline-flex;
     align-items: center;
     gap: 0.3125rem;
@@ -4675,17 +4678,17 @@
     text-indent: 0;
   }
 
-  a.todo-mention:hover {
+  a.mention:hover {
     border-color: var(--strong-rule);
     background: var(--accent);
   }
 
-  a.todo-mention > .icon {
+  a.mention > .icon {
     flex: none;
     color: var(--ink-3);
   }
 
-  .todo-mention-title {
+  .mention-title {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4693,7 +4696,7 @@
     font-weight: 500;
   }
 
-  .todo-mention-state {
+  .mention-state {
     flex: none;
     color: var(--ink-3);
     font-size: 0.6875rem;
@@ -4701,7 +4704,8 @@
     text-transform: uppercase;
   }
 
-  a.todo-mention[data-state="done"] .todo-mention-title {
+  a.mention[data-state="done"] .mention-title,
+  a.mention[data-state="archived"] .mention-title {
     color: var(--ink-2);
     text-decoration: line-through;
   }

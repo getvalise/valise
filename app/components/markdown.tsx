@@ -1,8 +1,8 @@
 import ReactMarkdown, { type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Icon } from "~/components/icon";
-import { MentionTitles, TodoMentionCard } from "~/components/todo-mention";
-import { remarkTodoMentions } from "~/concepts/markdown-mentions";
+import { MentionCard, MentionTitles } from "~/components/mention";
+import { remarkMentions } from "~/concepts/markdown-mentions";
 
 /**
  * Bodies are Markdown written by agents. react-markdown renders to React
@@ -44,7 +44,7 @@ export function Markdown({
               if (node?.properties?.dataMarker !== undefined)
                 return <a {...props} />;
               return typeof mention === "string" ? (
-                <TodoMentionCard id={mention} />
+                <MentionCard id={mention} />
               ) : (
                 <a {...props} rel="noreferrer" target="_blank" />
               );
@@ -77,7 +77,7 @@ export function Markdown({
             },
           }}
           rehypePlugins={[rehypeTaskSource, ...plugins]}
-          remarkPlugins={[remarkGfm, remarkTodoMentions]}
+          remarkPlugins={[remarkGfm, remarkMentions]}
         >
           {children}
         </ReactMarkdown>

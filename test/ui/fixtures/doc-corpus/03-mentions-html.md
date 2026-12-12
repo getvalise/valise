@@ -2,6 +2,8 @@
 
 The work is {{TODO}} and it blocks the release.
 
+The reason is `{{MEMORY}}`, settled before {{MEMORY}} was archived.
+
 Raw HTML stays text: <b>bold?</b> and <span class="x">a span</span>.
 
 <div>

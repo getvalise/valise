@@ -4,9 +4,9 @@ import type { McpScope } from "~/auth/scopes";
 import { byline, clientName } from "~/concepts/agent-names";
 import { columnIndexOf } from "~/concepts/board";
 import { filtersFromRequest } from "~/concepts/list-filters";
+import { mentionedIds, mentionKind } from "~/concepts/mentions";
 import { parseQuickAdd, withColumnTag } from "~/concepts/quick-add";
 import { listTaskItems, taskProgress } from "~/concepts/task-list";
-import { mentionedTodoIds } from "~/concepts/todo-mentions";
 import { emptyTodoRelations } from "~/concepts/todo-relations";
 import { moveOnBoard, readBoard } from "~/console/board.server";
 import {
@@ -408,12 +408,14 @@ async function readDetail(
   // window draws each as the to-do it names; an id absent here stays plain
   // text.
   const [mentions, names] = await Promise.all([
-    store.todos.mentions(
-      mentionedTodoIds([
+    // To-dos only: the Mac app draws to-do mentions and leaves the rest as
+    // text.
+    store.mentions(
+      mentionedIds([
         todo.body,
         ...todo.refs.map((ref) => ref.value),
         ...thread.map((update) => update.body),
-      ]),
+      ]).filter((mention) => mentionKind(mention) === "todo"),
     ),
     // A dynamically registered client's agent is an opaque id; its
     // registered name reads better. A registration URL names itself.
