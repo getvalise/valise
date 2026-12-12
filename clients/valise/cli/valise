@@ -6,13 +6,13 @@
 // clients/valise-cli/valise.mjs
 import {
   createWriteStream,
-  existsSync as existsSync3,
+  existsSync as existsSync4,
   mkdirSync as mkdirSync3,
   readFileSync as readFileSync6,
   realpathSync
 } from "node:fs";
 import path6 from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { format } from "node:util";
 
 // clients/valise-cli/auth.mjs
@@ -424,6 +424,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync as readFileSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import path2 from "node:path";
+import { fileURLToPath } from "node:url";
 
 // clients/valise-cli/distill.mjs
 var DISTILL_VERSION = 4;
@@ -841,6 +842,118 @@ function distillOpenCode(rows) {
       );
     }
   }
+  return {
+    model,
+    turns: dedupe(turns)
+  };
+}
+var USER_REQUEST = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/g;
+function unquoteArg(value) {
+  if (typeof value !== "string") return value;
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+    }
+  }
+  return value;
+}
+function summarizeAntigravityArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args))
+    return summarizeInput(args);
+  const server = unquoteArg(args.ServerName);
+  const tool = unquoteArg(args.ToolName);
+  if (typeof server === "string" && server.trim() && typeof tool === "string" && tool.trim()) {
+    return clip(`${oneLine(server)}/${oneLine(tool)}`, SUMMARY_LENGTH);
+  }
+  for (const [key, label] of [
+    ["CommandLine", "command"],
+    ["command", "command"],
+    ["toolSummary", "summary"],
+    ["Description", "description"],
+    ["description", "description"],
+    ["Query", "query"],
+    ["query", "query"],
+    ["Path", "path"],
+    ["file_path", "file_path"],
+    ["path", "path"],
+    ["Pattern", "pattern"],
+    ["pattern", "pattern"],
+    ["Url", "url"],
+    ["url", "url"],
+    ["Prompt", "prompt"],
+    ["prompt", "prompt"],
+    ["Title", "title"],
+    ["title", "title"],
+    ["Name", "name"],
+    ["name", "name"]
+  ]) {
+    const value = unquoteArg(args[key]);
+    if (typeof value === "string" && value.trim()) {
+      return clip(`${label}: ${oneLine(value)}`, SUMMARY_LENGTH);
+    }
+  }
+  const normalized = Object.fromEntries(
+    Object.entries(args).map(([k, v]) => [k, unquoteArg(v)])
+  );
+  return summarizeInput(normalized);
+}
+function distillAntigravity(lines) {
+  const turns = [];
+  const seen = /* @__PURE__ */ new Set();
+  let model = null;
+  let pendingTools = [];
+  for (const line of lines) {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!record || typeof record !== "object") continue;
+    const at = seconds(record.created_at);
+    if (record.type === "USER_INPUT") {
+      const raw = typeof record.content === "string" ? record.content : "";
+      const requests = [...raw.matchAll(USER_REQUEST)].map((match) => match[1].trim()).filter(Boolean);
+      const text2 = requests.length ? requests.join("\n\n") : stripReminders(raw);
+      if (text2) turns.push(turn("human", text2, null, at));
+    } else if (record.type === "PLANNER_RESPONSE") {
+      if (!model && typeof record.model === "string" && record.model.trim()) {
+        model = record.model.trim();
+      }
+      pendingTools = [];
+      if (typeof record.thinking === "string" && record.thinking.trim()) {
+        turns.push(turn("thinking", record.thinking.trim(), null, at));
+      }
+      if (typeof record.content === "string" && record.content.trim()) {
+        turns.push(turn("assistant", record.content.trim(), null, at));
+      }
+      if (Array.isArray(record.tool_calls)) {
+        for (const call of record.tool_calls) {
+          if (!call || typeof call !== "object") continue;
+          const name = String(call.name ?? "unknown");
+          pendingTools.push(name);
+          turns.push(
+            turn("tool_call", summarizeAntigravityArgs(call.args), name, at)
+          );
+        }
+      }
+    } else if (record.type === "GENERIC") {
+      const name = pendingTools.shift() ?? "unknown";
+      const err = typeof record.error === "string" && record.error.trim() ? record.error.trim() : "";
+      if (record.status === "ERROR" || err) {
+        const text2 = err || typeof record.content === "string" && record.content.trim() || "(no output)";
+        turns.push(turn("tool_error", clip(text2, ERROR_LENGTH), name, at));
+      }
+    } else if (record.type === "ERROR_MESSAGE") {
+      const text2 = typeof record.error === "string" && record.error.trim() || typeof record.content === "string" && record.content.trim() || "API error";
+      turns.push(turn("api_error", clip(text2, ERROR_LENGTH), null, at));
+    } else if (record.type === "SYSTEM_MESSAGE" || record.type === "CHECKPOINT") {
+      const label = record.type === "CHECKPOINT" ? "Checkpoint" : "System message";
+      pushSystem(turns, seen, label, record.content, at);
+    }
+  }
   return { model, turns: dedupe(turns) };
 }
 function activeBranch(byId, leaf, parentOf) {
@@ -1140,6 +1253,107 @@ function openCodeDbPath() {
   const data = process.env.XDG_DATA_HOME || path2.join(homedir2(), ".local", "share");
   return path2.join(data, "opencode", "opencode.db");
 }
+function antigravityRoots() {
+  const gemini = path2.join(homedir2(), ".gemini");
+  return [
+    path2.join(gemini, "antigravity-cli"),
+    path2.join(gemini, "antigravity")
+  ];
+}
+function firstWorkspaceCwd(workspaceUris) {
+  let uris;
+  try {
+    uris = JSON.parse(workspaceUris);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(uris)) return null;
+  for (const uri of uris) {
+    if (typeof uri !== "string" || !uri.trim()) continue;
+    if (uri.startsWith("file://")) {
+      try {
+        return fileURLToPath(uri);
+      } catch {
+        continue;
+      }
+    }
+    return uri;
+  }
+  return null;
+}
+async function antigravityCwds(root) {
+  const dbPath = path2.join(root, "conversation_summaries.db");
+  const out = /* @__PURE__ */ new Map();
+  if (!safeStat(dbPath)) return out;
+  let db;
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db.prepare(
+      "SELECT conversation_id, workspace_uris FROM conversation_summaries"
+    ).all();
+    for (const row of rows) {
+      const cwd = firstWorkspaceCwd(row.workspace_uris);
+      if (cwd && typeof row.conversation_id === "string")
+        out.set(row.conversation_id, cwd);
+    }
+  } catch {
+    return out;
+  } finally {
+    db?.close();
+  }
+  return out;
+}
+async function antigravityCwd(root, sessionId) {
+  const dbPath = path2.join(root, "conversation_summaries.db");
+  if (!safeStat(dbPath)) return null;
+  let db;
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const row = db.prepare(
+      "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?"
+    ).get(sessionId);
+    return row ? firstWorkspaceCwd(row.workspace_uris) : null;
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+async function antigravitySessions(roots = antigravityRoots()) {
+  const dirs = Array.isArray(roots) ? roots : roots ? [roots] : [];
+  const found = /* @__PURE__ */ new Map();
+  for (const root of dirs) {
+    const brain = path2.join(root, "brain");
+    const entries = safeList(brain);
+    if (entries.length === 0) continue;
+    const cwds = await antigravityCwds(root);
+    for (const sessionId of entries) {
+      const logsDir = path2.join(brain, sessionId, ".system_generated", "logs");
+      const fullPath = path2.join(logsDir, "transcript_full.jsonl");
+      const compactPath = path2.join(logsDir, "transcript.jsonl");
+      const fullStat = safeStat(fullPath);
+      const compactStat = fullStat ? null : safeStat(compactPath);
+      const stat = fullStat ?? compactStat;
+      if (!stat || !stat.isFile()) continue;
+      const file = fullStat ? fullPath : compactPath;
+      const held = found.get(sessionId);
+      if (!held || stat.size > held.size) {
+        found.set(sessionId, {
+          size: stat.size,
+          session: {
+            client: "antigravity",
+            file,
+            sessionId,
+            cwd: cwds.get(sessionId) ?? null
+          }
+        });
+      }
+    }
+  }
+  return [...found.values()].map((entry) => entry.session);
+}
 async function openCodeSessions(file = openCodeDbPath()) {
   if (!safeStat(file)) return [];
   const { DatabaseSync } = await import("node:sqlite");
@@ -1179,6 +1393,16 @@ function distillSession(session) {
     return {
       ...distilled2,
       sessionId: distilled2.sessionId ?? session.sessionId
+    };
+  }
+  if (session.client === "antigravity") {
+    const lines = readFileSync2(session.file, "utf8").split("\n");
+    const distilled2 = distillAntigravity(lines);
+    return {
+      ...distilled2,
+      sessionId: session.sessionId,
+      cwd: session.cwd ?? null,
+      gitBranch: null
     };
   }
   const distilled = distillOpenCode(session.rows);
@@ -1276,8 +1500,14 @@ function repoName(cwd) {
     return null;
   }
 }
-var CLIENTS = ["claude-code", "codex", "opencode"];
-var ARCHIVE_CLIENTS = ["claude-code", "codex", "claude-ai", "chatgpt"];
+var CLIENTS = ["claude-code", "codex", "opencode", "antigravity"];
+var ARCHIVE_CLIENTS = [
+  "claude-code",
+  "codex",
+  "antigravity",
+  "claude-ai",
+  "chatgpt"
+];
 var EXPORT_DEVICES = { "claude-ai": "claude.ai", chatgpt: "chatgpt.com" };
 var SESSION_FILE = /^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/;
 var CODEX_FILE = /^rollout-.+\.jsonl$/;
@@ -1315,6 +1545,18 @@ function archiveSessions(root) {
           },
           stat.size
         );
+      } else if ((entry === "transcript_full.jsonl" || entry === "transcript.jsonl") && path2.basename(dir) === "logs" && path2.basename(path2.dirname(dir)) === ".system_generated") {
+        const sessionId = path2.basename(path2.dirname(path2.dirname(dir)));
+        if (sessionId) {
+          add(
+            {
+              client: "antigravity",
+              file: full,
+              sessionId
+            },
+            stat.size
+          );
+        }
       } else if (entry.endsWith(".json")) {
         for (const session of exportSessions(full)) {
           add(
@@ -1359,7 +1601,8 @@ async function listSessions(clients = CLIENTS, roots = {}) {
   return [
     ...clients.includes("claude-code") ? claudeCodeSessions(roots.claude) : [],
     ...clients.includes("codex") ? codexSessions(roots.codex) : [],
-    ...clients.includes("opencode") ? await openCodeSessions(roots.opencode) : []
+    ...clients.includes("opencode") ? await openCodeSessions(roots.opencode) : [],
+    ...clients.includes("antigravity") ? await antigravitySessions(roots.antigravity) : []
   ];
 }
 async function runImport({
@@ -1408,7 +1651,7 @@ import { execFileSync as execFileSync2 } from "node:child_process";
 import {
   accessSync,
   constants,
-  existsSync as existsSync2,
+  existsSync as existsSync3,
   mkdirSync as mkdirSync2,
   readFileSync as readFileSync3,
   rmSync,
@@ -1419,7 +1662,7 @@ import path4 from "node:path";
 import { isSea } from "node:sea";
 
 // clients/valise-cli/watch.mjs
-import { watch, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync2, watch, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import path3 from "node:path";
 function heartbeatPath() {
@@ -1432,6 +1675,17 @@ function sessionForFile(client, root, name) {
   if (client === "claude-code") {
     if (parts.length !== 2) return null;
     if (!/^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/.test(base)) return null;
+  }
+  if (client === "antigravity") {
+    if (parts.length !== 4 || parts[1] !== ".system_generated" || parts[2] !== "logs" || base !== "transcript_full.jsonl" && base !== "transcript.jsonl")
+      return null;
+    const logsDir = path3.join(root, parts[0], ".system_generated", "logs");
+    const full = path3.join(logsDir, "transcript_full.jsonl");
+    return {
+      client,
+      file: base === "transcript_full.jsonl" || existsSync2(full) ? full : path3.join(logsDir, base),
+      sessionId: parts[0]
+    };
   }
   return {
     client,
@@ -1451,6 +1705,7 @@ function watchSessions({
   const claudeRoot = roots.claude ?? path3.join(homedir3(), ".claude", "projects");
   const codexRoot = roots.codex ?? path3.join(homedir3(), ".codex", "sessions");
   const openCodeDb = roots.opencode ?? openCodeDbPath();
+  const agyRoots = roots.antigravity === void 0 ? antigravityRoots() : Array.isArray(roots.antigravity) ? roots.antigravity : roots.antigravity ? [roots.antigravity] : [];
   const beat = {
     pid: process.pid,
     started_at: Date.now(),
@@ -1511,6 +1766,12 @@ function watchSessions({
           const session = sessionForFile(client, root, name);
           if (!session) return;
           later(session.file, async () => {
+            if (client === "antigravity" && !session.cwd) {
+              session.cwd = await antigravityCwd(
+                path3.dirname(root),
+                session.sessionId
+              );
+            }
             record(await sender.send(session));
             sender.save();
             writeBeat();
@@ -1525,6 +1786,8 @@ function watchSessions({
   };
   watchTree("claude-code", claudeRoot);
   watchTree("codex", codexRoot);
+  for (const agyRoot of agyRoots)
+    watchTree("antigravity", path3.join(agyRoot, "brain"));
   try {
     watchers.push(
       watch(path3.dirname(openCodeDb), (_event, name) => {
@@ -1538,7 +1801,7 @@ function watchSessions({
   const ready = pass();
   const sweep = setInterval(() => pass(), sweepMs);
   log(
-    `valise watch: sending new sessions from ${claudeRoot}, ${codexRoot} and ${openCodeDb}`
+    `valise watch: sending new sessions from ${claudeRoot}, ${codexRoot}, ${openCodeDb}${agyRoots.length ? ` and ${agyRoots.join(", ")}` : ""}`
   );
   return {
     ready,
@@ -1720,7 +1983,7 @@ function uninstall({
   } catch {
   }
   step("Stopped the watcher", LABEL);
-  const existed = existsSync2(where.plist);
+  const existed = existsSync3(where.plist);
   rmSync(where.plist, { force: true });
   if (existed) step("Removed the login agent", where.plist);
 }
@@ -2137,8 +2400,9 @@ var USAGE = `valise: the Valise command line.
   valise logout                  forget the sign-in
   valise install [--origin URL]  sign in if needed, send existing sessions, then watch for new ones at login (macOS)
   valise uninstall               stop watching
-  valise import [--client claude-code|codex|opencode]   send every session once
-  valise import --from DIR [--client claude-code|codex|claude-ai|chatgpt]
+  valise import [--client claude-code|codex|opencode|antigravity]
+                                 send every session once
+  valise import --from DIR [--client claude-code|codex|antigravity|claude-ai|chatgpt]
                                  send the sessions in copies or exports that Valise does not hold yet
   valise watch [--log]           send sessions as they are written; what the login agent runs.
                                  --log appends output to the log file, for an agent that cannot name it
@@ -2177,6 +2441,7 @@ var NAMES = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  antigravity: "Antigravity",
   "claude-ai": "Claude",
   chatgpt: "ChatGPT"
 };
@@ -2356,12 +2621,12 @@ async function main() {
       const result = await install({
         // import.meta is empty in the packaged binary, which is its own program.
         program: watchProgram({
-          entry: () => realpathSync(fileURLToPath(import.meta.url))
+          entry: () => realpathSync(fileURLToPath2(import.meta.url))
         }),
         step: done
       });
       notice([
-        "Every Claude Code, Codex and OpenCode session on this machine now goes to Valise,",
+        "Every Claude Code, Codex, OpenCode and Antigravity session on this machine now goes to Valise,",
         "in any directory: your messages, assistant text, thinking, system prompts,",
         "tool names and tool errors. Successful tool output stays on this machine.",
         `Stop with ${bold("valise uninstall")}. Log: ${result.log}`
@@ -2459,7 +2724,7 @@ function facts() {
     config,
     beat,
     sent,
-    installed: existsSync3(paths().plist),
+    installed: existsSync4(paths().plist),
     running: Boolean(beat?.pid && alive(beat.pid))
   };
 }

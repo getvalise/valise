@@ -586,6 +586,149 @@ export function distillOpenCode(rows) {
       );
     }
   }
+  return {
+    model,
+    turns: dedupe(turns),
+  };
+}
+
+const USER_REQUEST = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/g;
+
+/** Unquote a scalar stringified inside compact `transcript.jsonl` args. */
+function unquoteArg(value) {
+  if (typeof value !== "string") return value;
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === "string") return parsed;
+    } catch {}
+  }
+  return value;
+}
+
+/** One-line summary for an Antigravity tool call's PascalCase/MCP arguments. */
+function summarizeAntigravityArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args))
+    return summarizeInput(args);
+  const server = unquoteArg(args.ServerName);
+  const tool = unquoteArg(args.ToolName);
+  if (
+    typeof server === "string" &&
+    server.trim() &&
+    typeof tool === "string" &&
+    tool.trim()
+  ) {
+    return clip(`${oneLine(server)}/${oneLine(tool)}`, SUMMARY_LENGTH);
+  }
+  for (const [key, label] of [
+    ["CommandLine", "command"],
+    ["command", "command"],
+    ["toolSummary", "summary"],
+    ["Description", "description"],
+    ["description", "description"],
+    ["Query", "query"],
+    ["query", "query"],
+    ["Path", "path"],
+    ["file_path", "file_path"],
+    ["path", "path"],
+    ["Pattern", "pattern"],
+    ["pattern", "pattern"],
+    ["Url", "url"],
+    ["url", "url"],
+    ["Prompt", "prompt"],
+    ["prompt", "prompt"],
+    ["Title", "title"],
+    ["title", "title"],
+    ["Name", "name"],
+    ["name", "name"],
+  ]) {
+    const value = unquoteArg(args[key]);
+    if (typeof value === "string" && value.trim()) {
+      return clip(`${label}: ${oneLine(value)}`, SUMMARY_LENGTH);
+    }
+  }
+  const normalized = Object.fromEntries(
+    Object.entries(args).map(([k, v]) => [k, unquoteArg(v)]),
+  );
+  return summarizeInput(normalized);
+}
+
+/**
+ * An Antigravity transcript file (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+ * or `transcript.jsonl`, and the same layout under `~/.gemini/antigravity`).
+ */
+export function distillAntigravity(lines) {
+  const turns = [];
+  const seen = new Set();
+  let model = null;
+  let pendingTools = [];
+  for (const line of lines) {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!record || typeof record !== "object") continue;
+    const at = seconds(record.created_at);
+    if (record.type === "USER_INPUT") {
+      const raw = typeof record.content === "string" ? record.content : "";
+      const requests = [...raw.matchAll(USER_REQUEST)]
+        .map((match) => match[1].trim())
+        .filter(Boolean);
+      const text = requests.length
+        ? requests.join("\n\n")
+        : stripReminders(raw);
+      if (text) turns.push(turn("human", text, null, at));
+    } else if (record.type === "PLANNER_RESPONSE") {
+      if (!model && typeof record.model === "string" && record.model.trim()) {
+        model = record.model.trim();
+      }
+      pendingTools = [];
+      if (typeof record.thinking === "string" && record.thinking.trim()) {
+        turns.push(turn("thinking", record.thinking.trim(), null, at));
+      }
+      if (typeof record.content === "string" && record.content.trim()) {
+        turns.push(turn("assistant", record.content.trim(), null, at));
+      }
+      if (Array.isArray(record.tool_calls)) {
+        for (const call of record.tool_calls) {
+          if (!call || typeof call !== "object") continue;
+          const name = String(call.name ?? "unknown");
+          pendingTools.push(name);
+          turns.push(
+            turn("tool_call", summarizeAntigravityArgs(call.args), name, at),
+          );
+        }
+      }
+    } else if (record.type === "GENERIC") {
+      const name = pendingTools.shift() ?? "unknown";
+      const err =
+        typeof record.error === "string" && record.error.trim()
+          ? record.error.trim()
+          : "";
+      if (record.status === "ERROR" || err) {
+        const text =
+          err ||
+          (typeof record.content === "string" && record.content.trim()) ||
+          "(no output)";
+        turns.push(turn("tool_error", clip(text, ERROR_LENGTH), name, at));
+      }
+    } else if (record.type === "ERROR_MESSAGE") {
+      const text =
+        (typeof record.error === "string" && record.error.trim()) ||
+        (typeof record.content === "string" && record.content.trim()) ||
+        "API error";
+      turns.push(turn("api_error", clip(text, ERROR_LENGTH), null, at));
+    } else if (
+      record.type === "SYSTEM_MESSAGE" ||
+      record.type === "CHECKPOINT"
+    ) {
+      const label =
+        record.type === "CHECKPOINT" ? "Checkpoint" : "System message";
+      pushSystem(turns, seen, label, record.content, at);
+    }
+  }
   return { model, turns: dedupe(turns) };
 }
 

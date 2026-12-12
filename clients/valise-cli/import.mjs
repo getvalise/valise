@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { configDir } from "./config.mjs";
 import {
   DISTILL_VERSION,
+  distillAntigravity,
   distillChatGpt,
   distillClaudeAi,
   distillClaudeCode,
@@ -67,6 +69,119 @@ export function openCodeDbPath() {
   return path.join(data, "opencode", "opencode.db");
 }
 
+export function antigravityRoots() {
+  const gemini = path.join(homedir(), ".gemini");
+  return [
+    path.join(gemini, "antigravity-cli"),
+    path.join(gemini, "antigravity"),
+  ];
+}
+
+function firstWorkspaceCwd(workspaceUris) {
+  let uris;
+  try {
+    uris = JSON.parse(workspaceUris);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(uris)) return null;
+  for (const uri of uris) {
+    if (typeof uri !== "string" || !uri.trim()) continue;
+    if (uri.startsWith("file://")) {
+      try {
+        return fileURLToPath(uri);
+      } catch {
+        continue;
+      }
+    }
+    return uri;
+  }
+  return null;
+}
+
+/** Conversation id -> first workspace path from `conversation_summaries.db`. */
+async function antigravityCwds(root) {
+  const dbPath = path.join(root, "conversation_summaries.db");
+  const out = new Map();
+  if (!safeStat(dbPath)) return out;
+  let db;
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db
+      .prepare(
+        "SELECT conversation_id, workspace_uris FROM conversation_summaries",
+      )
+      .all();
+    for (const row of rows) {
+      const cwd = firstWorkspaceCwd(row.workspace_uris);
+      if (cwd && typeof row.conversation_id === "string")
+        out.set(row.conversation_id, cwd);
+    }
+  } catch {
+    return out;
+  } finally {
+    db?.close();
+  }
+  return out;
+}
+
+/** One conversation's workspace path from `conversation_summaries.db`, or null. */
+export async function antigravityCwd(root, sessionId) {
+  const dbPath = path.join(root, "conversation_summaries.db");
+  if (!safeStat(dbPath)) return null;
+  let db;
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const row = db
+      .prepare(
+        "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?",
+      )
+      .get(sessionId);
+    return row ? firstWorkspaceCwd(row.workspace_uris) : null;
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
+/** Antigravity sessions from `brain/<id>/.system_generated/logs/transcript[_full].jsonl`. */
+export async function antigravitySessions(roots = antigravityRoots()) {
+  const dirs = Array.isArray(roots) ? roots : roots ? [roots] : [];
+  const found = new Map();
+  for (const root of dirs) {
+    const brain = path.join(root, "brain");
+    const entries = safeList(brain);
+    if (entries.length === 0) continue;
+    const cwds = await antigravityCwds(root);
+    for (const sessionId of entries) {
+      const logsDir = path.join(brain, sessionId, ".system_generated", "logs");
+      const fullPath = path.join(logsDir, "transcript_full.jsonl");
+      const compactPath = path.join(logsDir, "transcript.jsonl");
+      const fullStat = safeStat(fullPath);
+      const compactStat = fullStat ? null : safeStat(compactPath);
+      const stat = fullStat ?? compactStat;
+      if (!stat || !stat.isFile()) continue;
+      const file = fullStat ? fullPath : compactPath;
+      const held = found.get(sessionId);
+      if (!held || stat.size > held.size) {
+        found.set(sessionId, {
+          size: stat.size,
+          session: {
+            client: "antigravity",
+            file,
+            sessionId,
+            cwd: cwds.get(sessionId) ?? null,
+          },
+        });
+      }
+    }
+  }
+  return [...found.values()].map((entry) => entry.session);
+}
+
 /** OpenCode sessions with their messages, read through node:sqlite read-only. */
 export async function openCodeSessions(file = openCodeDbPath()) {
   if (!safeStat(file)) return [];
@@ -112,6 +227,16 @@ export function distillSession(session) {
     return {
       ...distilled,
       sessionId: distilled.sessionId ?? session.sessionId,
+    };
+  }
+  if (session.client === "antigravity") {
+    const lines = readFileSync(session.file, "utf8").split("\n");
+    const distilled = distillAntigravity(lines);
+    return {
+      ...distilled,
+      sessionId: session.sessionId,
+      cwd: session.cwd ?? null,
+      gitBranch: null,
     };
   }
   const distilled = distillOpenCode(session.rows);
@@ -232,10 +357,16 @@ export function repoName(cwd) {
   }
 }
 
-export const CLIENTS = ["claude-code", "codex", "opencode"];
+export const CLIENTS = ["claude-code", "codex", "opencode", "antigravity"];
 
 /** What an archive can hold: the coding clients' files and two chat exports. */
-export const ARCHIVE_CLIENTS = ["claude-code", "codex", "claude-ai", "chatgpt"];
+export const ARCHIVE_CLIENTS = [
+  "claude-code",
+  "codex",
+  "antigravity",
+  "claude-ai",
+  "chatgpt",
+];
 
 /**
  * A chat export is not from this machine: its conversations are named by the
@@ -291,6 +422,22 @@ export function archiveSessions(root) {
           },
           stat.size,
         );
+      } else if (
+        (entry === "transcript_full.jsonl" || entry === "transcript.jsonl") &&
+        path.basename(dir) === "logs" &&
+        path.basename(path.dirname(dir)) === ".system_generated"
+      ) {
+        const sessionId = path.basename(path.dirname(path.dirname(dir)));
+        if (sessionId) {
+          add(
+            {
+              client: "antigravity",
+              file: full,
+              sessionId,
+            },
+            stat.size,
+          );
+        }
       } else if (entry.endsWith(".json")) {
         for (const session of exportSessions(full)) {
           add(
@@ -350,6 +497,9 @@ export async function listSessions(clients = CLIENTS, roots = {}) {
     ...(clients.includes("codex") ? codexSessions(roots.codex) : []),
     ...(clients.includes("opencode")
       ? await openCodeSessions(roots.opencode)
+      : []),
+    ...(clients.includes("antigravity")
+      ? await antigravitySessions(roots.antigravity)
       : []),
   ];
 }
