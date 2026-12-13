@@ -26,7 +26,7 @@ import { emailSender, sendVerificationEmail } from "~/lib/email.server";
 import { verifyUserEmail } from "~/lib/member-verification.server";
 import { hashPassword, verifyPassword } from "~/lib/password.server";
 import { action as join } from "~/routes/join";
-import { action as login } from "~/routes/login";
+import { action as login, loader as loginPage } from "~/routes/login";
 import { action as verify } from "~/routes/verify-email";
 import { authorizeBearer } from "../../workers/config";
 import { mcpHandler } from "../../workers/mcp";
@@ -583,5 +583,81 @@ describe("email sender", () => {
       "Valise <noreply@valise.run>",
     );
     expect(emailSender({})).toBe("Valise <noreply@valise.run>");
+  });
+});
+
+describe("the administrator password form on /login (ADR-0016)", () => {
+  const google = {
+    GOOGLE_CLIENT_ID: "client-id",
+    GOOGLE_CLIENT_SECRET: "client-secret",
+  };
+
+  /** Runs `body` with the owner row recording `email`, then restores it. */
+  async function withOwnerEmail(
+    email: string | null,
+    body: () => Promise<void>,
+  ) {
+    const before = await env.DB.prepare(
+      "SELECT email FROM users WHERE user_id = 'local'",
+    ).first<string | null>("email");
+    const set = (value: string | null) =>
+      env.DB.prepare("UPDATE users SET email = ? WHERE user_id = 'local'")
+        .bind(value)
+        .run();
+    await set(email);
+    try {
+      await body();
+    } finally {
+      await set(before);
+    }
+  }
+
+  it("is hidden only when Google serves an owner whose address is recorded", async () => {
+    const page = (override: Record<string, string>) =>
+      loginPage(args(new Request("https://valise.test/login"), "", override));
+    const listed = { ...google, VALISE_ADMIN_EMAILS: "owner@example.com" };
+    await withOwnerEmail("owner@example.com", async () => {
+      for (const [override, shown] of [
+        [{ GOOGLE_CLIENT_ID: "none" }, true],
+        [{ ...google, VALISE_ADMIN_EMAILS: "" }, true],
+        [listed, false],
+      ] as const) {
+        expect(await page(override)).toMatchObject({
+          administratorSignIn: shown,
+        });
+      }
+    });
+    // Before a first Google sign-in records the address, a broken Google
+    // setup must not leave the owner without a way in.
+    await withOwnerEmail(null, async () => {
+      expect(await page(listed)).toMatchObject({ administratorSignIn: true });
+    });
+  });
+
+  it("leaves the owner the member form with the owner's address", async () => {
+    await withOwnerEmail("owner@example.com", async () => {
+      const signIn = (password: string) =>
+        login(
+          args(
+            request("/login", { email: "Owner@Example.com", password }),
+            "",
+            {
+              ...google,
+              VALISE_ADMIN_EMAILS: "owner@example.com",
+            },
+          ),
+        );
+      expect(await signIn("wrong")).toEqual({ error: "Invalid credentials." });
+      const response = (await signIn(
+        settings.VALISE_ADMIN_PASSWORD,
+      )) as Response;
+      const cookie = response.headers.get("set-cookie") ?? "";
+      expect(
+        await getUser(
+          sessionEnv,
+          new Request("https://valise.test/", { headers: { cookie } }),
+        ),
+      ).toEqual({ userId: "local" });
+    });
   });
 });

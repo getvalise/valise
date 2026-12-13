@@ -418,3 +418,41 @@ a second admin create an invite and see both admins marked; members still get
 admin and member. `test/ui/people.spec.ts` signs in a listed address that is
 not the owner's, finds the Admin group, creates an invite on `/people` and
 opens `/workbench`, and checks that a member has neither.
+
+### 2026-12-13: /login shows the administrator password form only without Google
+
+`/login` led with an "Administrator password" form on every instance, so on
+one with Google sign-in every member saw a field they had no use for above the
+form they needed. The form is hidden when two things hold:
+`ownerSignsInWithGoogle(env)` in `app/lib/google.server.ts`, which is
+`googleEnabled` plus at least one address in `VALISE_ADMIN_EMAILS`, and the
+owner row records an address (`administratorSignInShown` in
+`app/console/context.server.ts`). Google on with an empty list keeps the form,
+because then no Google account reaches the owner. A self-host with Google off
+keeps it too; there it is the owner's only way in. An owner row with no
+address keeps it, so a first Google sign-in that fails, such as on a wrong
+redirect URI, does not lock the owner out.
+
+Nothing is taken from the owner. The `/login` action still routes the owner
+row's address to the administrator password, so with the form hidden the
+owner signs in with Google, or with that address and the administrator
+password in the email form. `VALISE_ADMIN_PASSWORD`, its
+check and the password-only POST are unchanged.
+
+The `/authorize` consent page still asks a signed-out browser for the
+administrator password, because its POST accepts nothing else. Changing it
+needs its own design.
+
+Interaction contract. The job is to sign in. With Google serving the owner the
+default view is the email and password form, then "Continue with Google";
+without it, the administrator password form comes first, as before. The
+primary action is "Log in", or "Sign in" on the administrator form. Failure
+states are unchanged: "Invalid credentials." and the Google error lines. The
+loader decides with the environment and one read of the owner row.
+
+Evidence: `test/mcp/password-signup.worker.test.ts` renders the `/login`
+loader with Google off, Google on with no admin address, Google on with one,
+and Google on with one while the owner row has no address, and signs the owner in through the email form with the owner's address
+and the administrator password. `test/mcp/google-login.worker.test.ts` covers
+`ownerSignsInWithGoogle`. The UI suite runs with Google off, so its
+administrator sign-in keeps working.
