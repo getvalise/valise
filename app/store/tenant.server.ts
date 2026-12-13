@@ -24,6 +24,7 @@ import { listFacets } from "~/concepts/facets";
 import { readRunnableReview } from "~/concepts/hook-review";
 import { decideRunnable, suspendedRunnables } from "~/concepts/hook-runnables";
 import { readEntryRuns } from "~/concepts/hook-runs";
+import { matchIdPrefix } from "~/concepts/id-prefix";
 import type { ListFilters } from "~/concepts/list-filters";
 import {
   archiveMemory,
@@ -361,6 +362,8 @@ function memoryStore(
     facets: (concept: Concept) => listFacets(db, userId, concept),
     /** Title and state of each `todo:tdo_…` and `memory:mem_…` named in prose. */
     mentions: (ids: string[]) => readMentions(db, userId, ids),
+    /** The one full id a shortened `concept:raw` id starts, among the tenant's own. */
+    matchIdPrefix: (ref: string) => matchIdPrefix(db, userId, ref),
     todos: todoStore(data, userId, provenance),
     skills: skillStore(data, userId, provenance),
     activity: activityStore(data, userId),

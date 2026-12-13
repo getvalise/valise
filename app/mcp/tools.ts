@@ -19,6 +19,7 @@ import {
   hookEntries,
 } from "~/concepts/hook-config";
 import type { RunnableEntry, RunnableVersion } from "~/concepts/hook-runnables";
+import { ambiguousPrefix, resolvedPrefix } from "~/concepts/id-prefix";
 import { itemPath } from "~/concepts/item-path";
 import {
   NEAR_TIE,
@@ -495,7 +496,10 @@ export async function createServer(
       inputSchema: claimTodoInput,
       outputSchema: todoLeaseOutput,
     },
-    async (input) => {
+    async (given) => {
+      const resolved = await resolveId(store, given.id);
+      if ("error" in resolved) return toolError(resolved.error);
+      const input = { ...given, id: resolved.id };
       const claimed = await store.todos.claim(input);
       if (!claimed.ok) return todoFailure(input.id, claimed);
       const result = textResult({
@@ -503,13 +507,16 @@ export async function createServer(
         token: claimed.token,
         expires_at: claimed.expiresAt,
       });
-      return {
-        ...result,
-        content: [
-          ...result.content,
-          { type: "text" as const, text: PROGRESS_NUDGE },
-        ],
-      };
+      return withNote(
+        {
+          ...result,
+          content: [
+            ...result.content,
+            { type: "text" as const, text: PROGRESS_NUDGE },
+          ],
+        },
+        resolved.note,
+      );
     },
   );
 
@@ -523,16 +530,19 @@ export async function createServer(
       inputSchema: updateTodoInput,
       outputSchema: updateTodoOutput,
     },
-    async (input) => {
+    async (given) => {
       // A block stores its own line: the summary when no body takes it,
       // else the blocker's opening sentences.
       const unreadable =
-        unreadableSummary(input.body, input.summary) ??
+        unreadableSummary(given.body, given.summary) ??
         unreadableSummary(
-          input.blocked_on,
-          input.body === undefined ? input.summary : null,
+          given.blocked_on,
+          given.body === undefined ? given.summary : null,
         );
       if (unreadable) return toolError(unreadable);
+      const resolved = await resolveId(store, given.id);
+      if ("error" in resolved) return toolError(resolved.error);
+      const input = { ...given, id: resolved.id };
       const updated = await store.todos.update(input);
       if (!updated.ok) return todoFailure(input.id, updated);
       const result = textResult({
@@ -540,18 +550,21 @@ export async function createServer(
         token: updated.token,
         expires_at: updated.expiresAt,
       });
-      return input.relations?.reconcile
-        ? {
-            ...result,
-            content: [
-              ...result.content,
-              {
-                type: "text" as const,
-                text: "Interrupted relation writes are fenced. Fetch the attempted to-do to inspect what committed before retrying. Reconciliation never replays an edit or grants a claim.",
-              },
-            ],
-          }
-        : result;
+      return withNote(
+        input.relations?.reconcile
+          ? {
+              ...result,
+              content: [
+                ...result.content,
+                {
+                  type: "text" as const,
+                  text: "Interrupted relation writes are fenced. Fetch the attempted to-do to inspect what committed before retrying. Reconciliation never replays an edit or grants a claim.",
+                },
+              ],
+            }
+          : result,
+        resolved.note,
+      );
     },
   );
 
@@ -565,9 +578,12 @@ export async function createServer(
       inputSchema: completeTodoInput,
       outputSchema: todoLeaseOutput,
     },
-    async (input) => {
-      const unreadable = unreadableSummary(input.summary);
+    async (given) => {
+      const unreadable = unreadableSummary(given.summary);
       if (unreadable) return toolError(unreadable);
+      const resolved = await resolveId(store, given.id);
+      if ("error" in resolved) return toolError(resolved.error);
+      const input = { ...given, id: resolved.id };
       const completed = await store.todos.complete(
         input.id,
         input.token,
@@ -587,14 +603,17 @@ export async function createServer(
         (provenance.session !== null &&
           (await store.activity.completedTodoInSession(provenance.session)))
       )
-        return result;
-      return {
-        ...result,
-        content: [
-          ...result.content,
-          { type: "text" as const, text: CAPTURE_NUDGE },
-        ],
-      };
+        return withNote(result, resolved.note);
+      return withNote(
+        {
+          ...result,
+          content: [
+            ...result.content,
+            { type: "text" as const, text: CAPTURE_NUDGE },
+          ],
+        },
+        resolved.note,
+      );
     },
   );
 
@@ -608,10 +627,16 @@ export async function createServer(
       inputSchema: editTodoTagsInput,
       outputSchema: editTodoTagsOutput,
     },
-    async ({ id, ...edit }) => {
+    async ({ id: given, ...edit }) => {
+      const resolved = await resolveId(store, given);
+      if ("error" in resolved) return toolError(resolved.error);
+      const { id } = resolved;
       const saved = await store.todos.editTags(id.slice("todo:".length), edit);
       if ("error" in saved) return toolError(saved.error);
-      return textResult({ id, tags: saved.tags, updated_at: saved.updatedAt });
+      return withNote(
+        textResult({ id, tags: saved.tags, updated_at: saved.updatedAt }),
+        resolved.note,
+      );
     },
   );
 
@@ -625,20 +650,26 @@ export async function createServer(
       inputSchema: commentTodoInput,
       outputSchema: commentTodoOutput,
     },
-    async (input) => {
-      const unreadable = unreadableSummary(input.body, input.summary);
+    async (given) => {
+      const unreadable = unreadableSummary(given.body, given.summary);
       if (unreadable) return toolError(unreadable);
+      const resolved = await resolveId(store, given.id);
+      if ("error" in resolved) return toolError(resolved.error);
+      const input = { ...given, id: resolved.id };
       const commented = await store.todos.comment(
         input.id.slice("todo:".length),
         input.body,
         input.summary ?? null,
       );
       if (commented === null) return toolError(`${input.id}: todo not found.`);
-      return textResult({
-        id: input.id,
-        comment_id: commented.commentId,
-        created_at: commented.createdAt,
-      });
+      return withNote(
+        textResult({
+          id: input.id,
+          comment_id: commented.commentId,
+          created_at: commented.createdAt,
+        }),
+        resolved.note,
+      );
     },
   );
 
@@ -877,9 +908,18 @@ export async function createServer(
         : null;
       if (given.startsWith("http") && turnRef === null)
         return toolError(`${given} is not a link to a Valise transcript.`);
-      const id = turnRef
+      const linked = turnRef
         ? `${transcriptRef(turnRef.transcriptId)}${turnRef.position === null ? "" : `#t-${turnRef.position}`}`
         : given;
+      // A revision or turn suffix stays on the id the prefix resolves to.
+      const hash = linked.indexOf("#");
+      const [base, suffix] =
+        hash === -1
+          ? [linked, ""]
+          : [linked.slice(0, hash), linked.slice(hash)];
+      const resolved = await resolveId(store, base);
+      if ("error" in resolved) return toolError(resolved.error);
+      const id = `${resolved.id}${suffix}`;
       const document = await fetchDocument(
         store,
         id,
@@ -895,11 +935,14 @@ export async function createServer(
         await store.library.recordUse(concept, conceptId, "fetched");
       const related =
         concept === "todo" ? await store.library.related(document.title) : null;
-      return textResult({
-        ...document,
-        ...consoleUrl(caller, document.id),
-        ...(related && { related_library: related }),
-      });
+      return withNote(
+        textResult({
+          ...document,
+          ...consoleUrl(caller, document.id),
+          ...(related && { related_library: related }),
+        }),
+        resolved.note,
+      );
     },
   );
 
@@ -2121,6 +2164,37 @@ async function heldSupersedes(
 function consoleUrl(caller: Caller, id: string): { url?: string } {
   const path = itemPath(id);
   return caller.origin && path ? { url: `${caller.origin}${path}` } : {};
+}
+
+/**
+ * The full id a shortened one starts, when exactly one of the caller's ids
+ * does; an error when several do, since no call picks one of them. A full
+ * id, or a prefix nothing starts, comes back unchanged for the usual lookup.
+ */
+async function resolveId(
+  store: TenantStore,
+  given: string,
+): Promise<{ id: string; note: string | null } | { error: string }> {
+  const match = await store.matchIdPrefix(given);
+  if (match.kind === "many") return { error: ambiguousPrefix(given, match) };
+  if (match.kind === "one")
+    return { id: match.id, note: resolvedPrefix(given, match.id) };
+  return { id: given, note: null };
+}
+
+/**
+ * Appends the resolved-prefix note as its own text block, so the structured
+ * result keeps the shape clients cached (ADR-0003, amendment of 2026-10-21).
+ */
+function withNote<T extends { content: { type: "text"; text: string }[] }>(
+  result: T,
+  note: string | null,
+): T {
+  if (note === null) return result;
+  return {
+    ...result,
+    content: [...result.content, { type: "text" as const, text: note }],
+  };
 }
 
 function todoFailure(
