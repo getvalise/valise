@@ -154,6 +154,7 @@ export function shouldRevalidate({
 type ClickedCard = { href: string; index: number };
 type Found = Measured & {
   closest?(selector: string): Found | null;
+  querySelector?(selector: string): { textContent: string | null } | null;
   getAttribute(name: string): string | null;
   querySelectorAll(selector: string): ArrayLike<Found>;
 };
@@ -166,6 +167,18 @@ function cardAt(frame: Found, target: Found): ClickedCard | null {
     (one) => one.getAttribute("href") === href,
   );
   return { href, index: same.indexOf(card) };
+}
+
+/**
+ * The id a card opens and the title it shows, so the pane can carry that
+ * title on the click's own frame, before `/inspect` answers.
+ */
+function cardTitle(target: Found): [string, string] | null {
+  const card = target.closest?.("a.mention");
+  const href = card?.getAttribute("href");
+  const id = href ? new URLSearchParams(href.split("?")[1]).get("open") : null;
+  const title = card?.querySelector?.(".mention-title")?.textContent;
+  return id && title ? [id, title] : null;
 }
 
 function findCard(
@@ -344,6 +357,8 @@ export default function DocPage({
   // closes (P4).
   const clicked = useRef<ClickedCard | null>(null);
   const frame = useRef<HTMLDivElement>(null);
+  // The title each clicked card showed, by the id it opens.
+  const titles = useRef<Record<string, string>>({});
   const {
     doc,
     body,
@@ -372,6 +387,12 @@ export default function DocPage({
     return query ? `${path}?${query}` : path;
   };
   const inspecting = inspectable(params.get("open"));
+  // Showing or hiding resolved threads keeps the pane open; every other
+  // doc link opens something of the doc's own and closes it.
+  const withOpen = (href: string) =>
+    inspecting
+      ? `${href}${href.includes("?") ? "&" : "?"}open=${encodeURIComponent(inspecting)}`
+      : href;
   const archived = doc.archivedAt !== null;
   const readOnly = archived || viewing !== null;
   const editingBody = !readOnly && editing === "body";
@@ -412,311 +433,332 @@ export default function DocPage({
   return (
     <ApplicationShell title="Docs" lede={<Link to="/docs">All docs</Link>}>
       <MentionHref.Provider value={docHref}>
+        {/* Around the doc and the pane, so a card in either names its title. */}
         <div
-          className="doc-frame"
-          ref={frame}
+          className="contents"
           onClickCapture={(event) => {
-            clicked.current = cardAt(
-              event.currentTarget as unknown as Found,
-              event.target as unknown as Found,
-            );
+            const found = cardTitle(event.target as unknown as Found);
+            if (found) titles.current[found[0]] = found[1];
           }}
         >
-          <div className="doc-page" data-server-ms={loaderData.serverMs}>
-            <article className="doc-article">
-              <header className="doc-header grid gap-2 *:m-0">
-                {readOnly ? (
-                  <h2 className="doc-title">{doc.title}</h2>
-                ) : (
-                  <Editable
-                    {...fieldProps("title")}
-                    defaultValue={doc.title}
-                    label="Title"
-                  >
-                    <h2 className="doc-title">{doc.title}</h2>
-                  </Editable>
-                )}
-                <p className="doc-meta">
-                  Revision {doc.revision} · Updated {day(doc.updatedAt)}
-                </p>
-                {archived ? <p className="doc-archived">Archived</p> : null}
-                {viewing !== null ? (
-                  <p className="doc-alert" role="status">
-                    Revision {viewing} of {doc.revision} ·{" "}
-                    <Link to={path}>Open the current text</Link>
-                  </p>
-                ) : null}
-                <div className="doc-details">
+          <div
+            className="doc-frame"
+            ref={frame}
+            onClickCapture={(event) => {
+              clicked.current = cardAt(
+                event.currentTarget as unknown as Found,
+                event.target as unknown as Found,
+              );
+            }}
+          >
+            <div className="doc-page" data-server-ms={loaderData.serverMs}>
+              <article className="doc-article">
+                <header className="doc-header grid gap-2 *:m-0">
                   {readOnly ? (
-                    doc.project ? (
-                      <ProjectChip
-                        href={`/docs?project=${encodeURIComponent(doc.project)}`}
-                        project={doc.project}
-                      />
-                    ) : null
+                    <h2 className="doc-title">{doc.title}</h2>
                   ) : (
                     <Editable
-                      {...fieldProps("project")}
-                      defaultValue={doc.project ?? ""}
-                      empty={doc.project ? undefined : "Add project"}
-                      label="Project"
+                      {...fieldProps("title")}
+                      defaultValue={doc.title}
+                      label="Title"
                     >
-                      {doc.project ? (
+                      <h2 className="doc-title">{doc.title}</h2>
+                    </Editable>
+                  )}
+                  <p className="doc-meta">
+                    Revision {doc.revision} · Updated {day(doc.updatedAt)}
+                  </p>
+                  {archived ? <p className="doc-archived">Archived</p> : null}
+                  {viewing !== null ? (
+                    <p className="doc-alert" role="status">
+                      Revision {viewing} of {doc.revision} ·{" "}
+                      <Link to={path}>Open the current text</Link>
+                    </p>
+                  ) : null}
+                  <div className="doc-details">
+                    {readOnly ? (
+                      doc.project ? (
                         <ProjectChip
                           href={`/docs?project=${encodeURIComponent(doc.project)}`}
                           project={doc.project}
                         />
-                      ) : null}
-                    </Editable>
-                  )}
-                  {readOnly ? (
-                    <TagRow tags={doc.tags} />
-                  ) : (
-                    <Editable
-                      {...fieldProps("tags")}
-                      defaultValue={doc.tags.join(", ")}
-                      editor={
-                        <TagInput
-                          autoFocus
-                          defaultValue={doc.tags}
-                          name="value"
-                          options={[]}
-                        />
-                      }
-                      label="Tags"
-                      noPen
-                    >
-                      <TagSet
-                        action={path}
-                        chipHref={(tag) =>
-                          `/docs?tag=${encodeURIComponent(tag)}`
+                      ) : null
+                    ) : (
+                      <Editable
+                        {...fieldProps("project")}
+                        defaultValue={doc.project ?? ""}
+                        empty={doc.project ? undefined : "Add project"}
+                        label="Project"
+                      >
+                        {doc.project ? (
+                          <ProjectChip
+                            href={`/docs?project=${encodeURIComponent(doc.project)}`}
+                            project={doc.project}
+                          />
+                        ) : null}
+                      </Editable>
+                    )}
+                    {readOnly ? (
+                      <TagRow tags={doc.tags} />
+                    ) : (
+                      <Editable
+                        {...fieldProps("tags")}
+                        defaultValue={doc.tags.join(", ")}
+                        editor={
+                          <TagInput
+                            autoFocus
+                            defaultValue={doc.tags}
+                            name="value"
+                            options={[]}
+                          />
                         }
-                        editHref={fieldProps("tags").editHref}
-                        hidden={fieldProps("tags").hidden}
-                        options={[]}
-                        tags={doc.tags}
-                      />
-                    </Editable>
-                  )}
-                </div>
-                {cardRefs.length || otherRefs.length ? (
-                  <ul className="doc-refs" aria-label="Refs">
-                    <MentionTitles
-                      text={cardRefs.map((ref) => ref.value).join(" ")}
-                    >
-                      {cardRefs.map((ref) => (
-                        <li key={ref.value}>
-                          <MentionCard id={ref.value} />
+                        label="Tags"
+                        noPen
+                      >
+                        <TagSet
+                          action={path}
+                          chipHref={(tag) =>
+                            `/docs?tag=${encodeURIComponent(tag)}`
+                          }
+                          editHref={fieldProps("tags").editHref}
+                          hidden={fieldProps("tags").hidden}
+                          options={[]}
+                          tags={doc.tags}
+                        />
+                      </Editable>
+                    )}
+                  </div>
+                  {cardRefs.length || otherRefs.length ? (
+                    <ul className="doc-refs" aria-label="Refs">
+                      <MentionTitles
+                        text={cardRefs.map((ref) => ref.value).join(" ")}
+                      >
+                        {cardRefs.map((ref) => (
+                          <li key={ref.value}>
+                            <MentionCard id={ref.value} />
+                          </li>
+                        ))}
+                      </MentionTitles>
+                      {otherRefs.map((ref) => (
+                        <li key={`${ref.kind}:${ref.value}`}>
+                          <span className="muted">{ref.kind}</span>{" "}
+                          {/^https?:\/\//.test(ref.value) ? (
+                            <a
+                              href={ref.value}
+                              rel="noreferrer"
+                              target="_blank"
+                            >
+                              {ref.value}
+                            </a>
+                          ) : (
+                            <code>{ref.value}</code>
+                          )}
                         </li>
                       ))}
-                    </MentionTitles>
-                    {otherRefs.map((ref) => (
-                      <li key={`${ref.kind}:${ref.value}`}>
-                        <span className="muted">{ref.kind}</span>{" "}
-                        {/^https?:\/\//.test(ref.value) ? (
-                          <a href={ref.value} rel="noreferrer" target="_blank">
-                            {ref.value}
-                          </a>
-                        ) : (
-                          <code>{ref.value}</code>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                    </ul>
+                  ) : null}
+                </header>
+                {detached ? (
+                  <p className="doc-alert" role="status">
+                    This edit took the text of {detached}{" "}
+                    {detached === 1 ? "comment" : "comments"} out; they are
+                    listed under Detached.
+                  </p>
                 ) : null}
-              </header>
-              {detached ? (
-                <p className="doc-alert" role="status">
-                  This edit took the text of {detached}{" "}
-                  {detached === 1 ? "comment" : "comments"} out; they are listed
-                  under Detached.
-                </p>
-              ) : null}
-              {otherRefusal ? (
-                <p className="doc-alert" role="alert">
-                  {otherRefusal}
-                </p>
-              ) : null}
-              {editingBody ? (
-                <BodyEditor
-                  action={`${path}?edit=body`}
-                  body={
-                    doc.revision === (viewing ?? doc.revision) ? body : body
-                  }
-                  cancelHref={path}
-                  refused={bodyRefused}
-                  revision={doc.revision}
-                />
-              ) : (
-                <DocBody
-                  body={body}
-                  canComment={!readOnly}
-                  commentHref={`${path}?comment=new`}
-                  docId={doc.docId}
-                  markers={markers}
-                  threads={threads}
-                >
-                  {readOnly ? null : (
-                    <EditBodyLink href={`${path}?edit=body`} />
-                  )}
-                </DocBody>
-              )}
-            </article>
-            <aside aria-labelledby="doc-comments" className="doc-aside">
-              <h2 className="eyebrow" id="doc-comments">
-                Comments
-              </h2>
-              <ThreadList
-                action={path}
-                docId={doc.docId}
-                key={`${doc.docId}:${viewing ?? "head"}`}
-                markers={markers}
-                readOnly={readOnly}
-                replying={replying}
-                revisionHref={(revision) => `${path}?revision=${revision}`}
-                threads={threads}
-              />
-              {threads.length === 0 ? (
-                <p className="muted">No open comments.</p>
-              ) : null}
-              {resolvedCount ? (
-                resolved ? (
-                  <section
-                    aria-label="Resolved comments"
-                    className="grid gap-2"
+                {otherRefusal ? (
+                  <p className="doc-alert" role="alert">
+                    {otherRefusal}
+                  </p>
+                ) : null}
+                {editingBody ? (
+                  <BodyEditor
+                    action={`${path}?edit=body`}
+                    body={
+                      doc.revision === (viewing ?? doc.revision) ? body : body
+                    }
+                    cancelHref={path}
+                    refused={bodyRefused}
+                    revision={doc.revision}
+                  />
+                ) : (
+                  <DocBody
+                    body={body}
+                    canComment={!readOnly}
+                    commentHref={`${path}?comment=new`}
+                    docId={doc.docId}
+                    markers={markers}
+                    threads={threads}
                   >
-                    <p className="muted m-0">
-                      {resolvedCount} resolved ·{" "}
+                    {readOnly ? null : (
+                      <EditBodyLink href={`${path}?edit=body`} />
+                    )}
+                  </DocBody>
+                )}
+              </article>
+              <aside aria-labelledby="doc-comments" className="doc-aside">
+                <h2 className="eyebrow" id="doc-comments">
+                  Comments
+                </h2>
+                <ThreadList
+                  action={path}
+                  docId={doc.docId}
+                  key={`${doc.docId}:${viewing ?? "head"}`}
+                  markers={markers}
+                  readOnly={readOnly}
+                  replying={replying}
+                  revisionHref={(revision) => `${path}?revision=${revision}`}
+                  threads={threads}
+                />
+                {threads.length === 0 ? (
+                  <p className="muted">No open comments.</p>
+                ) : null}
+                {resolvedCount ? (
+                  resolved ? (
+                    <section
+                      aria-label="Resolved comments"
+                      className="grid gap-2"
+                    >
+                      <p className="muted m-0">
+                        {resolvedCount} resolved ·{" "}
+                        <Link
+                          preventScrollReset
+                          to={withOpen(
+                            viewing ? `${path}?revision=${viewing}` : path,
+                          )}
+                        >
+                          Hide
+                        </Link>
+                      </p>
+                      <ThreadList
+                        action={path}
+                        docId={doc.docId}
+                        markers={[]}
+                        readOnly={readOnly}
+                        replying={undefined}
+                        revisionHref={(revision) =>
+                          `${path}?revision=${revision}`
+                        }
+                        threads={resolved}
+                      />
+                    </section>
+                  ) : (
+                    <p className="m-0">
                       <Link
                         preventScrollReset
-                        to={viewing ? `${path}?revision=${viewing}` : path}
+                        to={withOpen(
+                          `${path}?${viewing ? `revision=${viewing}&` : ""}resolved=1`,
+                        )}
                       >
-                        Hide
+                        {resolvedCount} resolved
                       </Link>
                     </p>
-                    <ThreadList
-                      action={path}
-                      docId={doc.docId}
-                      markers={[]}
-                      readOnly={readOnly}
-                      replying={undefined}
-                      revisionHref={(revision) =>
-                        `${path}?revision=${revision}`
-                      }
-                      threads={resolved}
-                    />
-                  </section>
-                ) : (
-                  <p className="m-0">
-                    <Link
-                      preventScrollReset
-                      to={`${path}?${viewing ? `revision=${viewing}&` : ""}resolved=1`}
-                    >
-                      {resolvedCount} resolved
+                  )
+                ) : null}
+                {readOnly ? null : (
+                  <p className="doc-add">
+                    <Link preventScrollReset to={`${path}?comment=new`}>
+                      + Add comment
                     </Link>
                   </p>
-                )
-              ) : null}
-              {readOnly ? null : (
-                <p className="doc-add">
-                  <Link preventScrollReset to={`${path}?comment=new`}>
-                    + Add comment
-                  </Link>
-                </p>
-              )}
-              <div className="doc-history">
-                <VersionHistory
-                  closeHref={path}
-                  count={doc.revision}
-                  href={`${path}?history=1`}
-                  lastSavedAt={doc.updatedAt}
-                  onClose={() => {
-                    // A row's link already left the modal for ?revision=n; the
-                    // dialog's close event must not send the page back.
-                    const now = (
-                      globalThis as { location?: { search: string } }
-                    ).location?.search;
-                    if (new URLSearchParams(now ?? "").get("history") === "1")
-                      navigate(path, {
-                        replace: true,
-                        preventScrollReset: true,
-                      });
-                  }}
-                  open={historyOpen}
-                  title={doc.title}
-                  versions={(revisions ?? []).map((row) => ({
-                    id: row.revision,
-                    label: `Revision ${row.revision}`,
-                    savedAt: row.createdAt,
-                    by: row.by,
-                    current: row.revision === doc.revision,
-                    changed: row.note ? [row.note] : [],
-                    content:
-                      row.revision === doc.revision ? (
-                        <Link to={path}>Open the current text</Link>
-                      ) : (
-                        <Link to={`${path}?revision=${row.revision}`}>
-                          Open revision {row.revision}
-                        </Link>
-                      ),
-                  }))}
-                />
-              </div>
-              {transcripts.length ? (
-                <section aria-labelledby="doc-sessions" className="grid gap-1">
-                  <h2 className="eyebrow" id="doc-sessions">
-                    Sessions
-                  </h2>
-                  <ul className="doc-sessions">
-                    {transcripts.map((transcript) => (
-                      <li key={transcript.id}>
-                        {transcript.href ? (
-                          <Link to={transcript.href}>
-                            {transcript.title ?? transcript.client}
-                          </Link>
+                )}
+                <div className="doc-history">
+                  <VersionHistory
+                    closeHref={path}
+                    count={doc.revision}
+                    href={`${path}?history=1`}
+                    lastSavedAt={doc.updatedAt}
+                    onClose={() => {
+                      // A row's link already left the modal for ?revision=n; the
+                      // dialog's close event must not send the page back.
+                      const now = (
+                        globalThis as { location?: { search: string } }
+                      ).location?.search;
+                      if (new URLSearchParams(now ?? "").get("history") === "1")
+                        navigate(path, {
+                          replace: true,
+                          preventScrollReset: true,
+                        });
+                    }}
+                    open={historyOpen}
+                    title={doc.title}
+                    versions={(revisions ?? []).map((row) => ({
+                      id: row.revision,
+                      label: `Revision ${row.revision}`,
+                      savedAt: row.createdAt,
+                      by: row.by,
+                      current: row.revision === doc.revision,
+                      changed: row.note ? [row.note] : [],
+                      content:
+                        row.revision === doc.revision ? (
+                          <Link to={path}>Open the current text</Link>
                         ) : (
-                          (transcript.title ?? transcript.client)
-                        )}{" "}
-                        <span className="muted">
-                          · {stamp(transcript.lastAt)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-              <section aria-labelledby="doc-resume" className="grid gap-2">
-                <h2 className="eyebrow" id="doc-resume">
-                  Resume in a session
-                </h2>
-                <pre className="doc-resume">{resume}</pre>
-                <div>
-                  <CopyText value={resume} />
+                          <Link to={`${path}?revision=${row.revision}`}>
+                            Open revision {row.revision}
+                          </Link>
+                        ),
+                    }))}
+                  />
                 </div>
-              </section>
-              <Form action={path} method="post">
-                <Button
-                  name="intent"
-                  size="sm"
-                  type="submit"
-                  value={archived ? "restore" : "archive"}
-                  variant="ghost"
-                >
-                  {archived ? "Restore" : "Archive"}
-                </Button>
-              </Form>
-            </aside>
+                {transcripts.length ? (
+                  <section
+                    aria-labelledby="doc-sessions"
+                    className="grid gap-1"
+                  >
+                    <h2 className="eyebrow" id="doc-sessions">
+                      Sessions
+                    </h2>
+                    <ul className="doc-sessions">
+                      {transcripts.map((transcript) => (
+                        <li key={transcript.id}>
+                          {transcript.href ? (
+                            <Link to={transcript.href}>
+                              {transcript.title ?? transcript.client}
+                            </Link>
+                          ) : (
+                            (transcript.title ?? transcript.client)
+                          )}{" "}
+                          <span className="muted">
+                            · {stamp(transcript.lastAt)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+                <section aria-labelledby="doc-resume" className="grid gap-2">
+                  <h2 className="eyebrow" id="doc-resume">
+                    Resume in a session
+                  </h2>
+                  <pre className="doc-resume">{resume}</pre>
+                  <div>
+                    <CopyText value={resume} />
+                  </div>
+                </section>
+                <Form action={path} method="post">
+                  <Button
+                    name="intent"
+                    size="sm"
+                    type="submit"
+                    value={archived ? "restore" : "archive"}
+                    variant="ghost"
+                  >
+                    {archived ? "Restore" : "Archive"}
+                  </Button>
+                </Form>
+              </aside>
+            </div>
           </div>
+          {inspecting ? (
+            <DocInspector
+              closeHref={docHref()}
+              holdTarget={() => findCard(frame.current, clicked.current)}
+              id={inspecting}
+              loaded={loaderData.inspected}
+              now={loaderData.now}
+              titleHint={titles.current[inspecting]}
+            />
+          ) : null}
         </div>
-        {inspecting ? (
-          <DocInspector
-            closeHref={docHref()}
-            holdTarget={() => findCard(frame.current, clicked.current)}
-            id={inspecting}
-            loaded={loaderData.inspected}
-            now={loaderData.now}
-          />
-        ) : null}
       </MentionHref.Provider>
       {commenting && !readOnly ? (
         <CommentModal

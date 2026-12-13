@@ -1,7 +1,7 @@
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Markdown } from "~/components/markdown";
-import { MentionCard, Mentions } from "~/components/mention";
+import { MentionCard } from "~/components/mention";
 import { type Measured, Modal } from "~/components/modal";
 import { Pill, TagRow } from "~/components/ui";
 import { mentionHref, mentionKind } from "~/concepts/mentions";
@@ -22,8 +22,11 @@ export function DocInspector({
   now,
   closeHref,
   holdTarget,
+  titleHint,
 }: {
   id: string;
+  /** The title the clicked card showed, until the item itself is read. */
+  titleHint?: string;
   /** What the doc's loader read for `?open=`, if anything. */
   loaded: Inspected | null;
   now: number;
@@ -31,16 +34,17 @@ export function DocInspector({
   holdTarget: () => Measured | null;
 }) {
   const navigate = useNavigate();
-  const known = useContext(Mentions)[id];
   const fetched = useInspected(loaded?.id === id ? null : id);
   const item = loaded?.id === id ? loaded : fetched.item;
   const kind = mentionKind(id);
   const noun = kind === "memory" ? "memory" : "to-do";
   const at = id.indexOf("_") + 1;
+  // Neither a missing item nor an archived memory has a pane to open.
+  const reachable = item?.kind !== "missing" && item?.kind !== "archived";
   const title =
     item && item.kind !== "missing"
       ? item.title
-      : (known?.title ??
+      : (titleHint ??
         `${kind === "memory" ? "Memory" : "To-do"} ${id.slice(at, at + 8)}`);
   const own = (
     <Link className="doc-inspector-open" to={mentionHref(id)}>
@@ -51,7 +55,9 @@ export function DocInspector({
   return (
     <Modal
       closeHref={closeHref}
-      headerActions={<p className="doc-inspector-actions">{own}</p>}
+      headerActions={
+        reachable ? <p className="doc-inspector-actions">{own}</p> : null
+      }
       holdTarget={holdTarget}
       mobileSheet
       onClose={() =>
@@ -74,6 +80,8 @@ export function DocInspector({
           <p role="status">
             This {noun} is not in your Valise. It may have been deleted.
           </p>
+        ) : item.kind === "archived" ? (
+          <p role="status">This memory is archived.</p>
         ) : item.kind === "todo" ? (
           <TodoInspected now={now} todo={item} />
         ) : (

@@ -247,12 +247,23 @@ test("at 390 a card opens the sheet and stays above it", async ({
   const sheet = await box(page, "dialog.modal-pane");
   expect((await box(page, BODY_TODO)).bottom).toBeLessThan(sheet.top + 1);
   await page.screenshot({ path: testInfo.outputPath("todo-sheet-390.png") });
+  // `.doc-frame` is a size container; a fixed bar inside it (the phone's
+  // Comment and Save bars) still sits on the viewport, not on the frame.
+  const pinned = (await page.evaluate(`(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;bottom:0;width:1px;height:1px";
+    document.querySelector("[data-doc-body]").appendChild(probe);
+    const bottom = probe.getBoundingClientRect().bottom;
+    probe.remove();
+    return scrollY > 0 && Math.abs(bottom - innerHeight) < 1;
+  })()`)) as boolean;
+  expect(pinned).toBe(true);
   await pane.getByRole("button", { name: "Close" }).click();
   await expect(pane).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`${seeded.path}$`));
 });
 
-test("an id that is gone opens a pane that says so; a malformed one opens nothing", async ({
+test("an id that is gone opens a pane that says so; a malformed one opens nothing; a failed read says so", async ({
   page,
   request,
 }) => {
@@ -266,6 +277,16 @@ test("an id that is gone opens a pane that says so; a malformed one opens nothin
   await goto(page, `${seeded.path}?open=todo:nonsense`);
   await expect(page.locator("dialog.modal-pane")).toHaveCount(0);
   await expect(page.locator(".doc-title")).toBeVisible();
+
+  await goto(page, seeded.path);
+  await page.route("**/inspect?*", (route) => route.fulfill({ status: 500 }));
+  await page.locator(BODY_TODO).click();
+  const pane = page.getByRole("dialog", { name: seeded.todoTitle });
+  await expect(pane).toContainText("Could not load this to-do.");
+  await expect(
+    pane.getByRole("link", { name: "Open in To-dos" }),
+  ).toBeVisible();
+  await expect(page.locator(".doc-title")).toBeVisible();
 });
 
 test.describe("without scripting", () => {
@@ -274,7 +295,7 @@ test.describe("without scripting", () => {
   test("a card is a link to the pane, and Close is a link back", async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     const seeded = await seed(request);
     await goto(page, seeded.path, false);
     await page.locator(BODY_TODO).click();
@@ -283,8 +304,190 @@ test.describe("without scripting", () => {
     );
     const pane = page.getByRole("dialog", { name: seeded.todoTitle });
     await expect(pane).toContainText("The cache serves the brief in 40 ms.");
+    await page.screenshot({
+      path: testInfo.outputPath("todo-pane-no-script-1280.png"),
+    });
     await pane.getByRole("link", { name: "Close" }).click();
     await expect(page).toHaveURL(new RegExp(`${seeded.path}$`));
     await expect(page.locator("dialog.modal-pane")).toHaveCount(0);
   });
+});
+
+/** About 8,000 words and 27 threads, with the cards halfway down. */
+async function seedLong(request: APIRequestContext) {
+  const seeded = await seed(request);
+  const words =
+    "says where the work stands, which agent holds it, what the owner decided, and what the next session should try first";
+  const paragraphs = Array.from(
+    { length: 360 },
+    (_, n) => `Paragraph ${n + 1} ${words}.`,
+  );
+  paragraphs.splice(
+    180,
+    0,
+    `Halfway, the work is ${seeded.todo} and the reason is ${seeded.memory}.`,
+  );
+  const doc = await mcp<{ id: string }>(request, "save_doc", {
+    title: `Long inspector ${crypto.randomUUID().slice(0, 8)}`,
+    body: paragraphs.join("\n\n"),
+  });
+  for (let n = 1; n <= 27; n++)
+    await mcp(request, "comment_doc", {
+      id: doc.id,
+      quote: `Paragraph ${n * 12} says where the work stands`,
+      body:
+        n === 20
+          ? `Thread ${n}: this rests on ${seeded.memory}.`
+          : `Thread ${n}: is this still true?`,
+    });
+  return { ...seeded, path: `/docs/${doc.id.slice("doc:".length)}` };
+}
+
+for (const [name, viewport] of [
+  ["1280", { width: 1280, height: 900 }],
+  ["390", { width: 390, height: 844 }],
+] as const)
+  test(`on an 8,000-word doc with 27 threads at ${name}, cards mid-doc and deep in the threads hold`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize(viewport);
+    const seeded = await seedLong(request);
+    await goto(page, seeded.path);
+    const card = page.locator(BODY_TODO);
+    await expect(card).toContainText(seeded.todoTitle);
+    await page.evaluate(`(() => {
+      const card = document.querySelector(${JSON.stringify(BODY_TODO)});
+      scrollBy(0, card.getBoundingClientRect().top - innerHeight / 3);
+    })()`);
+    const pane = page.getByRole("dialog", { name: seeded.todoTitle });
+    const before = (await box(page, BODY_TODO)).top;
+    await card.click();
+    await expect(pane).toBeVisible();
+    if (name === "390") {
+      const sheet = await box(page, "dialog.modal-pane");
+      expect((await box(page, BODY_TODO)).bottom).toBeLessThan(sheet.top + 1);
+    } else await expectHeld(page, BODY_TODO, before);
+    await pane.getByRole("button", { name: "Close" }).click();
+    await expect(pane).toBeHidden();
+    if (name === "1280") await expectHeld(page, BODY_TODO, before);
+
+    // Thread 20 of 27, past a long body when the threads go under it.
+    const deep = page.locator(THREAD_MEMORY);
+    await expect(deep).toContainText(seeded.memoryTitle);
+    // The cards remount as titles land, so scroll by measurement.
+    await page.evaluate(`(() => {
+      const card = document.querySelector(${JSON.stringify(THREAD_MEMORY)});
+      scrollBy(0, card.getBoundingClientRect().top - innerHeight / 3);
+    })()`);
+    const deepBefore = (await box(page, THREAD_MEMORY)).top;
+    await deep.click();
+    const memoryPane = page.getByRole("dialog", { name: seeded.memoryTitle });
+    await expect(memoryPane).toBeVisible();
+    if (name === "390") {
+      const sheet = await box(page, "dialog.modal-pane");
+      expect((await box(page, THREAD_MEMORY)).bottom).toBeLessThan(
+        sheet.top + 1,
+      );
+    } else await expectHeld(page, THREAD_MEMORY, deepBefore);
+    await memoryPane.getByRole("button", { name: "Close" }).click();
+    await expect(memoryPane).toBeHidden();
+  });
+
+test("a done, blocked or fresh to-do, a long title and an archived memory each read right", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const run = crypto.randomUUID().slice(0, 8);
+  const longTitle = `Gate hook searches on the server, once per error per session, at most three per session, and record each refusal ${run}`;
+  const done = await mcp<{ id: string }>(request, "create_todo", {
+    title: longTitle,
+    project: "inspector",
+  });
+  const doneClaim = await mcp<{ token: number }>(request, "claim_todo", {
+    id: done.id,
+  });
+  await mcp(request, "complete_todo", {
+    id: done.id,
+    token: doneClaim.token,
+    summary: "Shipped behind the flag.",
+  });
+  const blocked = await mcp<{ id: string }>(request, "create_todo", {
+    title: `Blocked inspector ${run}`,
+    project: "inspector",
+  });
+  const blockedClaim = await mcp<{ token: number }>(request, "claim_todo", {
+    id: blocked.id,
+  });
+  await mcp(request, "update_todo", {
+    id: blocked.id,
+    token: blockedClaim.token,
+    blocked_on: "PR #99 has to merge",
+  });
+  const fresh = await mcp<{ id: string }>(request, "create_todo", {
+    title: `Fresh inspector ${run}`,
+    project: "inspector",
+  });
+  const archived = await mcp<{ id: string }>(request, "save_memory", {
+    type: "reference",
+    title: `Archived inspector memory ${run}`,
+    body: `Archived inspector fixture ${run}, kept only for this test.`,
+    tags: ["inspector"],
+  });
+  await goto(page, `/memories?open=${encodeURIComponent(archived.id)}`);
+  await page.getByRole("button", { name: "Archive memory" }).click();
+  await expect(
+    page.getByRole("dialog", { name: `Archived inspector memory ${run}` }),
+  ).toBeHidden();
+
+  const doc = await mcp<{ id: string }>(request, "save_doc", {
+    title: `Variants ${run}`,
+    body: [done.id, blocked.id, fresh.id, archived.id]
+      .map((id, n) => `Item ${n + 1} is ${id}.`)
+      .join("\n\n"),
+  });
+  const path = `/docs/${doc.id.slice("doc:".length)}`;
+  const open = async (id: string) => {
+    // A block reaches D1 through the coordinator's mirror, so it may lag.
+    await expect
+      .poll(async () => {
+        await goto(page, `${path}?open=${encodeURIComponent(id)}`);
+        return page.locator("dialog.modal-pane").innerText();
+      })
+      .not.toContain("Loading");
+    return page.locator("dialog.modal-pane");
+  };
+
+  // A completion reaches D1 through the coordinator's mirror too.
+  await expect
+    .poll(async () => (await open(done.id)).locator(".pill").textContent())
+    .toBe("done");
+  const donePane = page.locator("dialog.modal-pane");
+  await expect(donePane).toContainText("Shipped behind the flag.");
+  const fits = (await page.evaluate(
+    `(() => { const d = document.querySelector("dialog.modal-pane"); return d.scrollWidth <= d.clientWidth + 1; })()`,
+  )) as boolean;
+  expect(fits).toBe(true);
+
+  await expect
+    .poll(async () => (await open(blocked.id)).innerText())
+    .toContain("Blocked on PR #99 has to merge");
+
+  const freshPane = await open(fresh.id);
+  await expect(freshPane.locator(".pill")).toHaveText("pending");
+  await expect(freshPane.getByTestId("todo-status")).toHaveCount(0);
+  await expect(freshPane).toContainText("No description.");
+
+  const archivedPane = await open(archived.id);
+  await expect(archivedPane).toContainText("This memory is archived.");
+  await expect(
+    archivedPane.getByRole("link", { name: "Open in Memories" }),
+  ).toHaveCount(0);
+  // The card in the body says archived too.
+  await expect(
+    page.locator(".doc-body a.mention[data-kind=memory]"),
+  ).toHaveAttribute("data-state", "archived");
 });

@@ -32,21 +32,30 @@ export type Inspected =
       body: string;
       updatedAt: number;
     }
+  /** Archived is deleted for the console: it has no pane to open it in. */
+  | { kind: "archived"; id: string; title: string }
   | { kind: "missing"; id: string; of: "todo" | "memory" };
 
 /**
  * One to-do (the row, then its log for the status line) or one memory (the
- * row). An id the reader does not own reads as missing, as a deleted one
- * does, so the pane says the same thing for both.
+ * row, or its card's title once archived). An id the reader does not own
+ * reads as missing, as a deleted one does, so the pane says the same thing
+ * for both.
  */
 export async function readInspected(
-  store: Pick<ConsoleActor["store"], "todos" | "memories">,
+  store: Pick<ConsoleActor["store"], "todos" | "memories" | "mentions">,
   id: string,
 ): Promise<Inspected> {
   const bare = id.slice(id.indexOf(":") + 1);
   if (mentionKind(id) === "memory") {
     const memory = await store.memories.get(bare);
-    if (!memory) return { kind: "missing", id, of: "memory" };
+    if (!memory) {
+      // The card reads "archived" for one; the pane says the same.
+      const card = (await store.mentions([id]))[id];
+      return card?.state === "archived"
+        ? { kind: "archived", id, title: card.title }
+        : { kind: "missing", id, of: "memory" };
+    }
     return {
       kind: "memory",
       id,

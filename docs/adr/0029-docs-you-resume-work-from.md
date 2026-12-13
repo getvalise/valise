@@ -19,9 +19,10 @@ and `docs:write`).
   - Place: `?open=<id>` on the doc's URL (P3), beside `revision` and
     `resolved`, which the inspector's links carry. Every card on the page
     links there: in the body, in the refs, in a thread's comments, and in the
-    pane itself, where a card replaces what the pane shows. A doc-page link
-    that changes the doc's own state (Reply, Edit, history, a comment) drops
-    `open` and closes the pane: one pane, or one modal, at a time.
+    pane itself, where a card replaces what the pane shows. Reply, Resolve,
+    "Show in text", a marker, and showing or hiding resolved threads keep
+    the pane. Edit, the history, a revision and "+ Add comment" drop `open`
+    and close it: one pane, or one modal, at a time.
   - Default view: no pane. Open, the pane is `Modal size="pane"`, the same
     element and width as on `/todos`. A to-do shows its state, project and
     tags, its status line, what it is blocked on, its body read-only, and
@@ -35,8 +36,8 @@ and `docs:write`).
     container query on `.doc-frame` puts them beside the body from 61.25rem
     (919 pixels) of page, which is what a 1024-pixel window without a pane
     gives, so a doc with no pane open lays out as before. At 1280 with
-    the default pane the threads go under the body; on a wide window they
-    stay beside it. The clicked card keeps its offset from the top of the
+    the default pane the threads go under the body; at 1600 they stay
+    beside it. The clicked card keeps its offset from the top of the
     viewport when the pane opens and closes (P4), including a card in a
     thread that the narrower page moves under the body. When the page
     cannot scroll that far, a card in the first thread moved near the
@@ -59,26 +60,35 @@ and `docs:write`).
     doc's loader: `shouldRevalidate` skips a change of `open` alone.
   - Failure: an id that is malformed opens nothing. An id that is gone or
     not the reader's opens the pane with "This to-do is not in your Valise.
-    It may have been deleted." (or memory), and the doc renders as usual. A
-    failed read says "Could not load this to-do." with the same Open in
-    To-dos link.
-  - Loading budget: a click opens the pane on its own frame, titled from the
-    card's title, and one `GET /inspect?id=` fills it; the doc route's
-    loader does not run, only the root's, as on any console navigation: one D1 read for a
-    memory, two for a to-do (the row, then its updates for the status
-    line). Without scripting, or on a reload, the doc's loader makes the
-    same reads and renders the pane open; with scripting off it shows in
-    the page's flow with a Close link, as on `/todos`.
+    It may have been deleted." (or memory), and the doc renders as usual.
+    An archived memory, whose card reads "archived", says "This memory is
+    archived." Neither has an Open link, since neither has a pane to open.
+    A failed read says "Could not load this to-do." and keeps the link.
+  - Loading budget: a click opens the pane on its own frame, titled with
+    the title the clicked card showed, and one `GET /inspect?id=` fills it:
+    one D1 read for a memory (two when it is archived), two for a to-do
+    (the row, then its updates for the status line). The doc route's
+    loader does not run; only the root's does, as on any console
+    navigation. On a reload the doc's loader makes the same reads and
+    renders the pane open. Without scripting the server renders it docked
+    as with scripting, with a Close link.
   - Not in this change: editing in the inspector. `TodoCard` and
     `MemoryDetail` post to, link to and close back to their own routes;
     mounting them here means routing every form and href through the doc.
     It is an open question below.
-  - Evidence: `test/ui/doc-inspector.spec.ts` at 1280 and 390, scripting on
-    and off: open from the body, a ref and a thread comment; the clicked
-    card's offset held on open and close; above the sheet on a phone;
-    Escape; a reload restoring the pane; an unknown id; a card inside the
-    pane replacing it; selection in the pane offering no Comment.
-    Screenshots in `docs/design/evidence/2026-12-13-doc-inspector/`.
+  - Evidence: `test/ui/doc-inspector.spec.ts`. At 1280: open from the
+    body, a ref and a thread comment; the clicked card held on open and
+    close; no doc-route loader request; a card inside the pane replacing
+    it; Escape; selection in the pane offering no Comment; a reload
+    restoring the pane; a marker followed with the pane open. At 1600 the
+    threads stay beside the body. At 390: the sheet at half height with the
+    card above it, and a fixed bar inside `.doc-frame` still on the
+    viewport (checked in Chromium and WebKit, since the frame is a size
+    container). An 8,000-word doc with 27 threads at 1280 and 390, from a
+    card halfway down the body and one in thread 20. A done to-do with a
+    long title, a blocked one, one with no status, and an archived memory.
+    An unknown id, a malformed one and a failed read. Scripting off at
+    1280. Screenshots in `docs/design/evidence/2026-12-13-doc-inspector/`.
 
 - 2026-12-12, memory mentions (todo:tdo_f4a38b46-efe4-4702-b7f9-3a4f5c568cab).
   A `memory:mem_…` in a doc, a to-do or a memory is a card like a `todo:`
