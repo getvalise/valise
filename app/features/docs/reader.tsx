@@ -86,6 +86,11 @@ const browser = globalThis as unknown as {
     removeItem(key: string): void;
   };
   navigator?: { clipboard?: { writeText(text: string): Promise<void> } };
+  ResizeObserver?: new (
+    callback: () => void,
+  ) => { observe(target: unknown): void; disconnect(): void };
+  addEventListener(type: "resize", listener: () => void): void;
+  removeEventListener(type: "resize", listener: () => void): void;
 };
 
 function registry() {
@@ -335,6 +340,101 @@ export function DocBody({
   );
 }
 
+type Card = {
+  style: { marginTop: string };
+  getAttribute(name: string): string | null;
+  getBoundingClientRect(): Box;
+};
+type Rail = Card & { children: ArrayLike<Card>; ownerDocument: ReaderDocument };
+
+/**
+ * Beside the body, each anchored card starts level with the first line of
+ * its quote, or under the card above it when that one reaches further down
+ * (ADR-0029, amendment of 2026-12-13). The cards keep `fetch`'s order, which
+ * is document order after the whole-doc and detached ones, so placing them
+ * only ever adds space above a card. Under the body, or with the body's
+ * editor open, they stack. Placed again when the body, a card or the window
+ * changes size, so an open reply pushes the cards under it down.
+ */
+function usePlacedBesideQuotes(
+  list: RefObject<HTMLOListElement | null>,
+  threads: DocThread[],
+  enabled: boolean,
+) {
+  const key = threads
+    .map((thread) => `${thread.threadId}:${thread.start}:${thread.end}`)
+    .join("|");
+  useEffect(() => {
+    const rail = list.current as unknown as Rail | null;
+    const doc = rail?.ownerDocument as
+      | (ReaderDocument & { querySelector(selector: string): unknown })
+      | undefined;
+    if (!rail || !doc) return;
+    const cards = () => Array.from(rail.children);
+    const clear = () => {
+      for (const card of cards()) card.style.marginTop = "";
+    };
+    if (!enabled) return clear;
+    const byId = new Map(threads.map((thread) => [thread.threadId, thread]));
+    let frame = 0;
+    const place = () => {
+      clear();
+      const body = doc.querySelector("[data-doc-body]") as ReaderRoot | null;
+      if (!body) return;
+      // Beside, not under: the rail starts right of the body's box. A width
+      // breakpoint would miss a pane beside the doc narrowing the page.
+      if (
+        rail.getBoundingClientRect().left <
+        body.getBoundingClientRect().left + body.getBoundingClientRect().width
+      )
+        return;
+      // One read, then one write: each card's top is where it stacks plus
+      // the shift carried down from the cards above, and the shift grows
+      // to whatever this card's quote needs. A write per card would lay
+      // the page out once per thread.
+      const index = indexText(body);
+      const wanted = cards().map((card) => {
+        const thread = byId.get(card.getAttribute("data-thread") ?? "");
+        if (!thread || thread.start === null || thread.end === null)
+          return { card, need: 0 };
+        const at = anchorQuote(index.text, thread);
+        const range = at ? rangeOf(index, at) : null;
+        return {
+          card,
+          need: range
+            ? range.getBoundingClientRect().top -
+              card.getBoundingClientRect().top
+            : 0,
+        };
+      });
+      let shift = 0;
+      for (const { card, need } of wanted) {
+        const margin = Math.round(Math.max(0, need - shift));
+        if (margin) card.style.marginTop = `${margin}px`;
+        shift += margin;
+      }
+    };
+    const schedule = () => {
+      browser.cancelAnimationFrame(frame);
+      frame = browser.requestAnimationFrame(place);
+    };
+    place();
+    const body = doc.querySelector("[data-doc-body]");
+    const observer = browser.ResizeObserver
+      ? new browser.ResizeObserver(schedule)
+      : null;
+    if (body) observer?.observe(body);
+    for (const card of cards()) observer?.observe(card);
+    browser.addEventListener("resize", schedule);
+    return () => {
+      browser.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      browser.removeEventListener("resize", schedule);
+      clear();
+    };
+  }, [key, enabled]);
+}
+
 /** Threads in `fetch`'s order, as cards; a resolved one becomes a line (P5). */
 export function ThreadList({
   docId,
@@ -344,6 +444,7 @@ export function ThreadList({
   replying,
   readOnly,
   revisionHref,
+  beside = false,
 }: {
   docId: string;
   threads: DocThread[];
@@ -352,7 +453,10 @@ export function ThreadList({
   replying: string | undefined;
   readOnly: boolean;
   revisionHref: (revision: number) => string;
+  /** Place each anchored card level with its quote when beside the body. */
+  beside?: boolean;
 }) {
+  const list = useRef<HTMLOListElement>(null);
   // A thread resolved here stays where it was, as one line, until the page
   // is left: the loader no longer lists it as open, and a card that
   // vanished on Resolve would move every card under it (P4, P5).
@@ -373,9 +477,10 @@ export function ThreadList({
   const number = new Map(
     markers.map((marker) => [marker.threadId, marker.number]),
   );
+  usePlacedBesideQuotes(list, shown, beside && shown.length > 0);
   if (!shown.length) return null;
   return (
-    <ol aria-label="Comments" className="doc-threads">
+    <ol aria-label="Comments" className="doc-threads" ref={list}>
       {shown.map((thread) => (
         <ThreadCard
           action={action}
@@ -430,7 +535,11 @@ function ThreadCard({
   const id = `thread-${thread.threadId}`;
   if (resolved)
     return (
-      <li className="doc-thread doc-thread-resolved" id={id}>
+      <li
+        className="doc-thread doc-thread-resolved"
+        data-thread={thread.threadId}
+        id={id}
+      >
         <state.Form action={action} method="post" preventScrollReset>
           <input name="thread" type="hidden" value={thread.threadId} />
           <ViaFetcher />
@@ -453,6 +562,7 @@ function ThreadCard({
   return (
     <li
       className="doc-thread"
+      data-thread={thread.threadId}
       data-waiting={thread.waitingOn ?? undefined}
       id={id}
     >

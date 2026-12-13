@@ -2282,8 +2282,7 @@
  * reader, as Editable's own field carries an aria-label and no visible one.
  */
   .tag-input .combobox > label,
-  .editable.editing > .combobox > label,
-  .todo-card .editable-form > .combobox > label {
+  .editable-form > .combobox > label {
     position: absolute;
     width: 1px;
     height: 1px;

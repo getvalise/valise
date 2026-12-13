@@ -618,8 +618,16 @@ export default function DocPage({
                 <h2 className="eyebrow" id="doc-comments">
                   Comments
                 </h2>
+                {readOnly ? null : (
+                  <p className="doc-add">
+                    <Link preventScrollReset to={`${path}?comment=new`}>
+                      + Add comment
+                    </Link>
+                  </p>
+                )}
                 <ThreadList
                   action={path}
+                  beside={!editingBody}
                   docId={doc.docId}
                   key={`${doc.docId}:${viewing ?? "head"}`}
                   markers={markers}
@@ -673,13 +681,6 @@ export default function DocPage({
                     </p>
                   )
                 ) : null}
-                {readOnly ? null : (
-                  <p className="doc-add">
-                    <Link preventScrollReset to={`${path}?comment=new`}>
-                      + Add comment
-                    </Link>
-                  </p>
-                )}
                 <div className="doc-history">
                   <VersionHistory
                     closeHref={path}
