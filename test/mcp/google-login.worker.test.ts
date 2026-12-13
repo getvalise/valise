@@ -5,6 +5,7 @@ import {
   googleAuthRedirect,
   googleEnabled,
   handleGoogleCallback,
+  ownerSignsInWithGoogle,
 } from "~/lib/google.server";
 
 const googleEnv = {
@@ -75,6 +76,16 @@ describe("Google sign-in", () => {
     expect(googleEnabled({ ...googleEnv, GOOGLE_CLIENT_ID: "none" })).toBe(
       false,
     );
+  });
+
+  it("serves the owner only when an admin address names them (ADR-0016)", () => {
+    expect(ownerSignsInWithGoogle(googleEnv)).toBe(true);
+    expect(
+      ownerSignsInWithGoogle({ ...googleEnv, VALISE_ADMIN_EMAILS: " , " }),
+    ).toBe(false);
+    expect(
+      ownerSignsInWithGoogle({ ...googleEnv, GOOGLE_CLIENT_ID: "none" }),
+    ).toBe(false);
   });
 
   it("asks Google for an email at this origin's callback", async () => {

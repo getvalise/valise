@@ -31,6 +31,7 @@ import {
   type GoogleEnv,
   googleEnabled,
   handleGoogleCallback,
+  ownerSignsInWithGoogle,
 } from "~/lib/google.server";
 import { type AdminStore, requireAdminStore } from "~/store/admin.server";
 import { requireCredentialStore } from "~/store/credentials.server";
@@ -313,6 +314,21 @@ export function googleSignInEnabled(
   context: Readonly<RouterContextProvider>,
 ): boolean {
   return googleEnabled(environment(context));
+}
+
+/**
+ * Whether `/login` shows the administrator password form: unless Google
+ * serves the owner and the owner row records an address, which the member
+ * form then routes to the administrator password. A first Google sign-in
+ * that fails cannot lock the owner out. ADR-0016.
+ */
+export async function administratorSignInShown(
+  context: Readonly<RouterContextProvider>,
+): Promise<boolean> {
+  const env = environment(context);
+  if (!ownerSignsInWithGoogle(env)) return true;
+  const owner = await getUserRecord(env.DB, OWNER_USER_ID);
+  return !owner?.email;
 }
 
 export type GoogleSignInError =
