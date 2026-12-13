@@ -16,7 +16,9 @@ and `docs:write`).
     that card instead. Whole-doc and detached threads come first, stacked
     under "Comments". The order is still `fetch`'s, so placing a card only
     ever adds space above it and never reorders the cards. The card's top
-    margin is the only thing that changes.
+    margin is the only thing that changes. A thread written on the page
+    takes its place in that order at once, so it lands at its quote
+    without a reload.
   - Placement runs after hydration and again when the body, a card or the
     window changes size. An open reply pushes the cards under it down. A
     resolved card becomes its one line where it was, and a card it had
@@ -41,10 +43,14 @@ and `docs:write`).
     `ProjectField`, and both offer the owner's vocabulary, which reads docs
     too. In the header's flex row, the project editor, laid over the value
     as P6 says, had only the chip's width and collapsed under Save.
-  - A sent comment clears its stored draft, so the next one opens empty.
-    Cmd+Enter or Ctrl+Enter sends a comment or a reply.
+  - A sent comment clears its stored draft, so the next one opens empty. A
+    refused one writes it back, so the reload a stale refusal asks for
+    still finds it. Cmd+Enter or Ctrl+Enter sends a comment or a reply.
   - Reply, Resolve and Reopen are `Button variant="link"`, the console's
-    text button.
+    one text button. A to-do's Block this and Cancel to-do and Activity's
+    reset link use it too, in place of `.ghost-link`, which is gone. A raw
+    `<button>` with its own class loses to the base button's hover fill,
+    which is how Reply and Resolve came to turn purple.
   - Evidence: `docs/design/evidence/2026-12-13-doc-comment-rail/` at 1280
     and 390 pixels, and `test/ui/doc-comment-rail.spec.ts`.
 

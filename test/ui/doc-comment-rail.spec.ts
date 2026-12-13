@@ -29,6 +29,12 @@ async function railDoc(request: APIRequestContext) {
         ...args,
       })
     ).id;
+  // Out of document order, so the rail's order is shown to be the text's.
+  await comment({
+    quote: "Paragraph 20 opens here",
+    revision: 1,
+    body: "Far down the page.",
+  });
   const code = await comment({
     quote: "Paragraph 3 opens here",
     revision: 1,
@@ -51,14 +57,32 @@ async function railDoc(request: APIRequestContext) {
     revision: 1,
     body: "Close to the one above.",
   });
-  await comment({
-    quote: "Paragraph 20 opens here",
-    revision: 1,
-    body: "Far down the page.",
-  });
   await comment({ body: "On the whole doc." });
-  return { id: saved.id, path: `/docs/${saved.id.slice("doc:".length)}` };
+  return {
+    id: saved.id,
+    body,
+    path: `/docs/${saved.id.slice("doc:".length)}`,
+  };
 }
+
+/** Selects `phrase` inside the doc's text, as a person would. */
+const select = (page: Page, phrase: string) =>
+  page.evaluate(`(() => {
+    const phrase = ${JSON.stringify(phrase)};
+    const body = document.querySelector("[data-doc-body]");
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(phrase);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + phrase.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return;
+    }
+    throw new Error("no text " + phrase);
+  })()`);
 
 type Placed = { card: number; bottom: number; marker: number | null };
 
@@ -113,12 +137,55 @@ test("beside the body, each anchored card starts level with its quote, and a cod
     fullPage: true,
   });
 
+  // A comment written here lands at its quote, between the cards for 4
+  // and 20 (whole doc, 3, 4, 7, 20), without a reload.
+  await select(page, "Paragraph 7 opens here");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "Comment" });
+  await modal.getByRole("textbox", { name: "Comment" }).fill("On seven.");
+  await modal.getByRole("textbox", { name: "Comment" }).press("Meta+Enter");
+  await expect(modal).toHaveCount(0);
+  const seven = page.locator(".doc-threads > li", { hasText: "On seven." });
+  await expect(seven).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [card, marker] = (await page.evaluate(`(() => {
+        const li = [...document.querySelectorAll(".doc-threads > li")].find((one) => one.textContent.includes("On seven."));
+        const marker = document.getElementById("marker-" + li.getAttribute("data-thread"));
+        return [li.getBoundingClientRect().top, marker.getBoundingClientRect().top];
+      })()`)) as [number, number];
+      return Math.abs(card - marker);
+    })
+    .toBeLessThan(24);
+  expect(
+    await page.evaluate(
+      `[...document.querySelectorAll(".doc-threads > li")].findIndex((one) => one.textContent.includes("On seven."))`,
+    ),
+  ).toBe(3);
+
   // An open reply pushes the card under it down.
   const cards = page.locator(".doc-threads > li");
   await cards.nth(1).getByRole("button", { name: "+ Reply" }).click();
   await expect
     .poll(async () => (await placement(page))[2].card)
     .toBeGreaterThan(second.card);
+});
+
+test("a link to a thread far down the doc shows its card once it is placed", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const doc = await railDoc(request);
+  await goto(page, doc.path);
+  const far = page.locator(".doc-threads > li", {
+    hasText: "Far down the page.",
+  });
+  const id = await far.getAttribute("id");
+  await goto(page, `${doc.path}#${id}`);
+  await expect(far).toBeInViewport();
+  await page.waitForTimeout(300);
+  await expect(far).toBeInViewport();
 });
 
 test("under the body, the cards stack and nothing scrolls sideways", async ({
@@ -172,6 +239,35 @@ test("Cmd+Enter sends a comment and a reply, and the next one opens empty", asyn
   await reply.press("Control+Enter");
   await expect(card).toContainText("Replied by keys.");
   await expect(reply).toHaveCount(0);
+});
+
+test("a comment refused because the text changed is back after the reload", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const doc = await railDoc(request);
+  await goto(page, doc.path);
+  await select(page, "Paragraph 9 opens here");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "Comment" });
+  const field = modal.getByRole("textbox", { name: "Comment" });
+  await field.fill("Kept across the reload.");
+  await mcp(request, "save_doc", {
+    id: doc.id,
+    expected_revision: 1,
+    body: `${doc.body}\n\nOne more paragraph.`,
+  });
+  await field.press("Meta+Enter");
+  await expect(modal.getByRole("alert")).toContainText(
+    "The text changed since you opened this page",
+  );
+  await page.reload();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Comment" })
+      .getByRole("textbox", { name: "Comment" }),
+  ).toHaveValue("Kept across the reload.");
 });
 
 test("text buttons take no fill on hover", async ({ page, request }) => {

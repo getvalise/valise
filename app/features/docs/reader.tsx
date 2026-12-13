@@ -462,21 +462,31 @@ export function ThreadList({
   beside?: boolean;
 }) {
   const list = useRef<HTMLOListElement>(null);
-  // A thread resolved here stays where it was, as one line, until the page
-  // is left: the loader no longer lists it as open, and a card that
-  // vanished on Resolve would move every card under it (P4, P5).
+  // The loader's order, which is `fetch`'s, so a thread written here lands
+  // at its quote. A thread resolved here stays where it was, as one line,
+  // until the page is left: the loader no longer lists it as open, and a
+  // card that vanished on Resolve would move every card under it (P4, P5).
   const [shown, setShown] = useState(threads);
   useEffect(() => {
     setShown((before) => {
-      const now = new Map(threads.map((thread) => [thread.threadId, thread]));
-      const kept = before.map(
-        (thread) =>
-          now.get(thread.threadId) ?? { ...thread, state: "resolved" as const },
-      );
-      const added = threads.filter(
-        (thread) => !before.some((one) => one.threadId === thread.threadId),
-      );
-      return [...kept, ...added];
+      const open = new Set(threads.map((thread) => thread.threadId));
+      const next = [...threads];
+      before.forEach((thread, index) => {
+        if (open.has(thread.threadId)) return;
+        // After the nearest card above it that is still shown.
+        let at = 0;
+        for (let above = index - 1; above >= 0; above -= 1) {
+          const found = next.findIndex(
+            (one) => one.threadId === before[above].threadId,
+          );
+          if (found >= 0) {
+            at = found + 1;
+            break;
+          }
+        }
+        next.splice(at, 0, { ...thread, state: "resolved" as const });
+      });
+      return next;
     });
   }, [threads]);
   const number = new Map(
@@ -707,8 +717,10 @@ export function CommentModal({
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<CommentDraft>(refused?.draft ?? {});
   useEffect(() => {
-    if (refused) return;
-    setDraft(readDraft(docId) ?? {});
+    // Sending cleared the stored draft; a refusal hands it back, and the
+    // reload its message asks for must find it (ADR-0029, failure states).
+    if (refused) writeDraft(docId, refused.draft);
+    else setDraft(readDraft(docId) ?? {});
   }, [docId, refused]);
   const update = (change: CommentDraft) => {
     const next = { ...draft, ...change };
