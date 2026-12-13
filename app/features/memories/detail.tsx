@@ -14,6 +14,7 @@ import { Icon } from "~/components/icon";
 import { offer } from "~/components/list-filters";
 import { Markdown } from "~/components/markdown";
 import { Modal } from "~/components/modal";
+import { ProjectField } from "~/components/project-field";
 import { TagInput, TagSet } from "~/components/tag-input";
 import { Pill, ProjectChip } from "~/components/ui";
 import { Button } from "~/components/ui/button";
@@ -115,35 +116,20 @@ export function MemoryDetail({
         <div>
           <dt>Project</dt>
           <dd>
-            <Editable
+            <ProjectField
               {...field("project")}
-              defaultValue={memory.project ?? ""}
-              editor={
-                <Combobox
-                  autoFocus
-                  openOnFocus={false}
-                  creatable
-                  defaultValue={memory.project ?? ""}
-                  label="Project"
-                  name="value"
-                  options={offer(vocabulary.projects)}
-                />
+              href={
+                memory.project
+                  ? listHref("/memories", {
+                      ...filters,
+                      page: undefined,
+                      project: memory.project,
+                    })
+                  : undefined
               }
-              label="Project"
-            >
-              {memory.project ? (
-                <ProjectChip
-                  href={listHref("/memories", {
-                    ...filters,
-                    page: undefined,
-                    project: memory.project,
-                  })}
-                  project={memory.project}
-                />
-              ) : (
-                "—"
-              )}
-            </Editable>
+              project={memory.project}
+              projects={vocabulary.projects}
+            />
           </dd>
         </div>
         <div>

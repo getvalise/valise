@@ -1,4 +1,11 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Form, Link, useFetcher, useLocation, useNavigate } from "react-router";
 import { useHydrated, ViaFetcher } from "~/components/editable";
 import { Markdown } from "~/components/markdown";
@@ -108,6 +115,19 @@ export function writeDraft(docId: string, draft: CommentDraft | null) {
   } catch {
     // Storage refused (private mode): the draft lives only in the field.
   }
+}
+
+/**
+ * Cmd+Enter, or Ctrl+Enter, sends the form a comment or reply is written
+ * in, as the inline editors and the to-do composer do. A blank one is not
+ * sent: `required` lets whitespace through.
+ */
+function sendOnModEnter(form: RefObject<HTMLFormElement | null>) {
+  return (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    if (event.currentTarget.value.trim()) form.current?.requestSubmit();
+  };
 }
 
 /**
@@ -393,6 +413,7 @@ function ThreadCard({
   const hydrated = useHydrated();
   const [open, setOpen] = useState(replying);
   const [text, setText] = useState("");
+  const replyForm = useRef<HTMLFormElement>(null);
   const posted = state.formData?.get("intent");
   const resolved =
     posted === "resolve"
@@ -420,14 +441,9 @@ function ThreadCard({
           {readOnly ? null : (
             <>
               {" · "}
-              <button
-                className="doc-link-button"
-                name="intent"
-                type="submit"
-                value="reopen"
-              >
+              <Button name="intent" type="submit" value="reopen" variant="link">
                 Reopen
-              </button>
+              </Button>
             </>
           )}
         </state.Form>
@@ -478,13 +494,9 @@ function ThreadCard({
       {readOnly ? null : (
         <div className="doc-thread-actions">
           {open ? null : hydrated ? (
-            <button
-              className="doc-link-button"
-              onClick={() => setOpen(true)}
-              type="button"
-            >
+            <Button onClick={() => setOpen(true)} type="button" variant="link">
               + Reply
-            </button>
+            </Button>
           ) : (
             <Link preventScrollReset to={`?reply=${thread.threadId}#${id}`}>
               + Reply
@@ -498,14 +510,9 @@ function ThreadCard({
           >
             <input name="thread" type="hidden" value={thread.threadId} />
             <ViaFetcher />
-            <button
-              className="doc-link-button"
-              name="intent"
-              type="submit"
-              value="resolve"
-            >
+            <Button name="intent" type="submit" value="resolve" variant="link">
               Resolve
-            </button>
+            </Button>
           </state.Form>
           {number !== undefined ? (
             <a href={`#marker-${thread.threadId}`}>Show in text</a>
@@ -518,6 +525,7 @@ function ThreadCard({
           className="doc-reply"
           method="post"
           preventScrollReset
+          ref={replyForm}
         >
           <input name="intent" type="hidden" value="reply" />
           <input name="thread" type="hidden" value={thread.threadId} />
@@ -527,6 +535,7 @@ function ThreadCard({
             autoFocus={hydrated}
             name="body"
             onChange={(event) => setText(event.target.value)}
+            onKeyDown={sendOnModEnter(replyForm)}
             required
             rows={3}
             value={hydrated ? text : undefined}
@@ -540,7 +549,10 @@ function ThreadCard({
             </Button>
             {hydrated ? (
               <Button
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  setOpen(false);
+                  setText("");
+                }}
                 size="sm"
                 type="button"
                 variant="ghost"
@@ -577,6 +589,7 @@ export function CommentModal({
 }) {
   const navigate = useNavigate();
   const hydrated = useHydrated();
+  const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<CommentDraft>(refused?.draft ?? {});
   useEffect(() => {
     if (refused) return;
@@ -603,7 +616,11 @@ export function CommentModal({
         action={action}
         className="grid gap-3 *:m-0"
         method="post"
+        // Sent, the draft is the server's: a refusal hands it back, and a
+        // saved comment must not reopen in the next one.
+        onSubmit={() => writeDraft(docId, null)}
         preventScrollReset
+        ref={form}
       >
         <input name="intent" type="hidden" value="comment" />
         <input name="revision" type="hidden" value={revision} />
@@ -647,6 +664,7 @@ export function CommentModal({
                 ? (event) => update({ body: event.target.value })
                 : undefined
             }
+            onKeyDown={sendOnModEnter(form)}
             required
             rows={5}
             value={hydrated ? (draft.body ?? "") : undefined}

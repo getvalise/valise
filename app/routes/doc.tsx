@@ -11,6 +11,7 @@ import {
 import { Editable, editKey, openField } from "~/components/editable";
 import { MentionCard, MentionHref, MentionTitles } from "~/components/mention";
 import type { Measured } from "~/components/modal";
+import { ProjectField } from "~/components/project-field";
 import { TagInput, TagSet } from "~/components/tag-input";
 import { ApplicationShell, ProjectChip, TagRow } from "~/components/ui";
 import { Button } from "~/components/ui/button";
@@ -71,17 +72,25 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   const showResolved = url.searchParams.get("resolved") === "1";
   const historyOpen = url.searchParams.get("history") === "1";
   const opened = inspectable(url.searchParams.get("open"));
-  const [threads, resolvedCount, resolved, transcripts, revisions, inspected] =
-    await Promise.all([
-      actor.store.docs.openThreads(doc.docId, body, { upTo }),
-      actor.store.docs.resolvedCount(doc.docId, upTo),
-      showResolved
-        ? actor.store.docs.resolvedThreads(doc.docId, body, 0, upTo)
-        : null,
-      actor.store.docs.transcripts(doc.docId),
-      historyOpen ? actor.store.docs.revisions(doc.docId) : null,
-      opened ? readInspected(actor.store, opened) : null,
-    ]);
+  const [
+    threads,
+    resolvedCount,
+    resolved,
+    transcripts,
+    revisions,
+    inspected,
+    vocabulary,
+  ] = await Promise.all([
+    actor.store.docs.openThreads(doc.docId, body, { upTo }),
+    actor.store.docs.resolvedCount(doc.docId, upTo),
+    showResolved
+      ? actor.store.docs.resolvedThreads(doc.docId, body, 0, upTo)
+      : null,
+    actor.store.docs.transcripts(doc.docId),
+    historyOpen ? actor.store.docs.revisions(doc.docId) : null,
+    opened ? readInspected(actor.store, opened) : null,
+    actor.store.vocabulary(),
+  ]);
   const markers: Marker[] = threads
     .filter((thread) => thread.end !== null && thread.start !== null)
     .sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
@@ -113,6 +122,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       href: itemPath(transcript.id),
     })),
     revisions,
+    vocabulary,
     historyOpen,
     commenting: url.searchParams.get("comment") === "new",
     editing: url.searchParams.get("edit") ?? undefined,
@@ -369,6 +379,7 @@ export default function DocPage({
     resolved,
     transcripts,
     revisions,
+    vocabulary,
     historyOpen,
     commenting,
     editing,
@@ -425,6 +436,9 @@ export default function DocPage({
   const otherRefusal =
     refusal && !commentRefused && !bodyRefused ? refusal.error : null;
   const resume = `Resume from ${docRef(doc.docId)}. Fetch it, answer each open thread waiting on an agent with comment_doc, then continue from its Next step. Save what changes with save_doc, passing the revision you fetched.`;
+  const projectHref = doc.project
+    ? `/docs?project=${encodeURIComponent(doc.project)}`
+    : undefined;
   // A to-do or memory ref is its card, and opens in the pane beside the doc.
   const isCard = (value: string) => /^(?:todo:tdo|memory:mem)_/.test(value);
   const cardRefs = doc.refs.filter((ref) => isCard(ref.value));
@@ -475,59 +489,64 @@ export default function DocPage({
                       <Link to={path}>Open the current text</Link>
                     </p>
                   ) : null}
-                  <div className="doc-details">
-                    {readOnly ? (
-                      doc.project ? (
-                        <ProjectChip
-                          href={`/docs?project=${encodeURIComponent(doc.project)}`}
-                          project={doc.project}
-                        />
-                      ) : null
-                    ) : (
-                      <Editable
-                        {...fieldProps("project")}
-                        defaultValue={doc.project ?? ""}
-                        empty={doc.project ? undefined : "Add project"}
-                        label="Project"
-                      >
-                        {doc.project ? (
-                          <ProjectChip
-                            href={`/docs?project=${encodeURIComponent(doc.project)}`}
+                  <dl className="facts doc-facts">
+                    <div>
+                      <dt>Project</dt>
+                      <dd>
+                        {readOnly ? (
+                          doc.project ? (
+                            <ProjectChip
+                              href={projectHref}
+                              project={doc.project}
+                            />
+                          ) : (
+                            "—"
+                          )
+                        ) : (
+                          <ProjectField
+                            {...fieldProps("project")}
+                            href={projectHref}
                             project={doc.project}
+                            projects={vocabulary.projects}
                           />
-                        ) : null}
-                      </Editable>
-                    )}
-                    {readOnly ? (
-                      <TagRow tags={doc.tags} />
-                    ) : (
-                      <Editable
-                        {...fieldProps("tags")}
-                        defaultValue={doc.tags.join(", ")}
-                        editor={
-                          <TagInput
-                            autoFocus
-                            defaultValue={doc.tags}
-                            name="value"
-                            options={[]}
-                          />
-                        }
-                        label="Tags"
-                        noPen
-                      >
-                        <TagSet
-                          action={path}
-                          chipHref={(tag) =>
-                            `/docs?tag=${encodeURIComponent(tag)}`
-                          }
-                          editHref={fieldProps("tags").editHref}
-                          hidden={fieldProps("tags").hidden}
-                          options={[]}
-                          tags={doc.tags}
-                        />
-                      </Editable>
-                    )}
-                  </div>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Tags</dt>
+                      <dd>
+                        {readOnly ? (
+                          <TagRow tags={doc.tags} />
+                        ) : (
+                          <Editable
+                            {...fieldProps("tags")}
+                            defaultValue={doc.tags.join(", ")}
+                            editor={
+                              <TagInput
+                                autoFocus
+                                defaultValue={doc.tags}
+                                name="value"
+                                options={vocabulary.tags}
+                              />
+                            }
+                            label="Tags"
+                            noPen
+                          >
+                            <TagSet
+                              action={path}
+                              chipHref={(tag) =>
+                                `/docs?tag=${encodeURIComponent(tag)}`
+                              }
+                              editHref={fieldProps("tags").editHref}
+                              hidden={fieldProps("tags").hidden}
+                              options={vocabulary.tags}
+                              tags={doc.tags}
+                            />
+                          </Editable>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
                   {cardRefs.length || otherRefs.length ? (
                     <ul className="doc-refs" aria-label="Refs">
                       <MentionTitles
