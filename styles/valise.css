@@ -263,6 +263,14 @@
       grid-template-columns: minmax(0, 68ch) minmax(17rem, 21rem);
       gap: calc(var(--space-unit) * 10);
     }
+    /* Beside the body, a card drops to its quote by the offset the reader
+       measured. The offset applies only here, so when a pane narrows the
+       page and the rail stacks, it goes in the same layout pass that the
+       pane's hold measures, not a frame later. ADR-0029, amendment of
+       2026-12-13. */
+    .doc-threads > li {
+      margin-top: var(--placed, 0px);
+    }
   }
   @container doc-frame (width < 61.25rem) {
     .doc-aside {

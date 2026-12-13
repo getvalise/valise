@@ -341,7 +341,10 @@ export function DocBody({
 }
 
 type Card = {
-  style: { marginTop: string };
+  style: {
+    setProperty(name: string, value: string): void;
+    removeProperty(name: string): string;
+  };
   getAttribute(name: string): string | null;
   getBoundingClientRect(): Box;
 };
@@ -372,22 +375,24 @@ function usePlacedBesideQuotes(
     if (!rail || !doc) return;
     const cards = () => Array.from(rail.children);
     const clear = () => {
-      for (const card of cards()) card.style.marginTop = "";
+      for (const card of cards()) card.style.removeProperty("--placed");
     };
     if (!enabled) return clear;
     const byId = new Map(threads.map((thread) => [thread.threadId, thread]));
     let frame = 0;
     const place = () => {
-      clear();
       const body = doc.querySelector("[data-doc-body]") as ReaderRoot | null;
-      if (!body) return;
-      // Beside, not under: the rail starts right of the body's box. A width
-      // breakpoint would miss a pane beside the doc narrowing the page.
+      if (!body) return clear();
+      // Under the body the stylesheet ignores the offsets, so they are kept
+      // for when the rail is beside it again: a pane closing puts it back in
+      // the same layout pass, before this runs. Measured rather than a
+      // breakpoint, because a pane beside the doc narrows the page.
       if (
         rail.getBoundingClientRect().left <
         body.getBoundingClientRect().left + body.getBoundingClientRect().width
       )
         return;
+      clear();
       // One read, then one write: each card's top is where it stacks plus
       // the shift carried down from the cards above, and the shift grows
       // to whatever this card's quote needs. A write per card would lay
@@ -410,7 +415,7 @@ function usePlacedBesideQuotes(
       let shift = 0;
       for (const { card, need } of wanted) {
         const margin = Math.round(Math.max(0, need - shift));
-        if (margin) card.style.marginTop = `${margin}px`;
+        if (margin) card.style.setProperty("--placed", `${margin}px`);
         shift += margin;
       }
     };

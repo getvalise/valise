@@ -131,9 +131,9 @@ test("under the body, the cards stack and nothing scrolls sideways", async ({
   await expect(page.getByRole("list", { name: "Comments" })).toBeVisible();
   expect(await sideways(page)).toBe(0);
   const margins = (await page.evaluate(
-    `Array.from(document.querySelectorAll(".doc-threads > li"), (li) => li.style.marginTop)`,
+    `Array.from(document.querySelectorAll(".doc-threads > li"), (li) => getComputedStyle(li).marginTop)`,
   )) as string[];
-  expect(margins.every((margin) => margin === "")).toBe(true);
+  expect(margins.every((margin) => margin === "0px")).toBe(true);
   await page.screenshot({
     path: testInfo.outputPath("rail-390.png"),
     fullPage: true,

@@ -23,8 +23,12 @@ and `docs:write`).
     pushed down moves back up toward its own quote, no higher. "Beside"
     means the rail starts right of the body's box, measured, not a
     breakpoint, so a pane that narrows the page also stacks the cards.
-    Under the body, without scripting, and while the body's editor is open,
-    the cards stack as before.
+    The offset is a `--placed` property that only the side-by-side
+    container query turns into a margin. Opening or closing the inspector
+    therefore stacks or places the cards in the same layout pass its hold
+    measures, and the clicked card stays where it was. Under the body,
+    without scripting, and while the body's editor is open, the cards stack
+    as before.
   - "+ Add comment" sits under "Comments", above the threads. Placed cards
     can run the rail down to the last quote, so under the threads it could
     be screens away. History, sessions, "Resume in a session" and Archive
