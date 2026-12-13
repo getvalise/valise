@@ -77,6 +77,10 @@ The first launch registers the app itself with `SMAppService.mainApp`, so
 its menu comes back after a restart. The Open at Login toggle turns that
 off, and the app does not turn it on again.
 
+**Check for Updates…** queries GitHub Releases on demand (never on menu open),
+compares `tag_name` against `CFBundleShortVersionString`, and opens the release
+page when a newer version is published.
+
 ## The window
 
 Open Valise, or opening the app again from Finder or Spotlight, opens the

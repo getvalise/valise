@@ -30,6 +30,9 @@ final class AppModel: ObservableObject {
   @Published private(set) var showsDetails = false
   /// The engine's refusal line from the last action, until a sign-in works.
   @Published private(set) var refusedSignIn: String?
+  /// A newer GitHub Release found by an on-demand Check for Updates.
+  @Published private(set) var availableUpdate: (version: String, url: URL)?
+  @Published private(set) var checkingUpdates = false
 
   let engine: Engine?
   /// The window's own grant and API (ADR-0028), and the board it draws.
@@ -304,6 +307,62 @@ final class AppModel: ObservableObject {
   func openConsole() {
     let origin = (try? status?.get().origin) ?? "https://app.valise.run"
     if let url = URL(string: origin) { NSWorkspace.shared.open(url) }
+  }
+
+  var currentVersion: String {
+    (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+      ?? (try? status?.get().version)
+      ?? "0.0.0"
+  }
+
+  func openUpdate() {
+    if let url = availableUpdate?.url { NSWorkspace.shared.open(url) }
+  }
+
+  /// On-demand check against GitHub Releases; never runs on menu open.
+  func checkForUpdates() {
+    guard !checkingUpdates else { return }
+    checkingUpdates = true
+    let current = currentVersion
+    Task {
+      let result = await UpdateCheck.fetch(currentVersion: current)
+      checkingUpdates = false
+      switch result {
+      case .available(let latest, let url):
+        availableUpdate = (latest, url)
+        outcome = result.summary
+        presentUpdateAlert(
+          title: "Update Available",
+          message: "Valise v\(latest) is available (you have v\(current)).",
+          actionTitle: "View Release",
+          url: url)
+      case .upToDate, .noReleases:
+        availableUpdate = nil
+        outcome = result.summary
+        presentUpdateAlert(title: "You’re Up to Date", message: result.summary)
+      case .failed:
+        outcome = result.summary
+        presentUpdateAlert(title: "Update Check Failed", message: result.summary)
+      }
+    }
+  }
+
+  private func presentUpdateAlert(
+    title: String, message: String, actionTitle: String? = nil, url: URL? = nil
+  ) {
+    NSApp.activate()
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = message
+    if let actionTitle {
+      alert.addButton(withTitle: actionTitle)
+      alert.addButton(withTitle: "Later")
+    } else {
+      alert.addButton(withTitle: "OK")
+    }
+    if alert.runModal() == .alertFirstButtonReturn, let url {
+      NSWorkspace.shared.open(url)
+    }
   }
 
   /// `SMAppService.unregister()` is a nonisolated async method on a type that
