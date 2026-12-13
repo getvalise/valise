@@ -44,6 +44,7 @@ import {
   progress,
   todo,
 } from "./ui.mjs";
+import { VERSION } from "./version.mjs";
 import { watchSessions } from "./watch.mjs";
 import { runWriteCommand, WRITE_COMMANDS } from "./writes.mjs";
 
@@ -72,6 +73,7 @@ const USAGE = `valise: the Valise command line.
   valise watch [--log]           send sessions as they are written; what the login agent runs.
                                  --log appends output to the log file, for an agent that cannot name it
   valise status [--json]         the same facts as \`valise\`, tab-separated or as one JSON object, on stdout
+  valise --version               print the CLI version
   valise otel-headers            {"Authorization":"Bearer …"} for Claude Code's otelHeadersHelper
   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
   valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
@@ -191,6 +193,10 @@ async function importWithProgress({
 }
 
 async function main() {
+  if (command === "--version" || command === "-v" || command === "version") {
+    console.log(`valise ${VERSION}`);
+    return;
+  }
   // Help never runs the command it names: `valise login --help` once signed in.
   if (command === "help" || command === "--help" || command === "-h") {
     console.log(rest[0] ? usageFor(rest[0]) : USAGE);
@@ -331,6 +337,7 @@ async function main() {
       }
       console.log(
         [
+          ["version", VERSION],
           ["origin", s.config.origin],
           ["device", s.config.device],
           ["config", configPath()],
@@ -453,6 +460,7 @@ const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 function statusJson(s) {
   const beat = s.beat ?? {};
   return {
+    version: VERSION,
     origin: s.config.origin,
     device: s.config.device,
     config: configPath(),

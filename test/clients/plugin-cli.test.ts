@@ -86,3 +86,74 @@ describe("SessionStart puts the bundled CLI on PATH", () => {
     expect(exposeCli(path.join(scratch, "env-c"), empty)).toBe(false);
   });
 });
+
+describe("client release version parity", () => {
+  test("every client manifest and Info.plist carries the same version", async () => {
+    const { checkVersions } = (await import(
+      path.join(ROOT, "scripts/release.mjs")
+    )) as {
+      checkVersions: (opts?: { root?: string; tag?: string | null }) => {
+        ok: boolean;
+        version: string;
+        errors: string[];
+      };
+    };
+    const result = checkVersions();
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(checkVersions({ tag: `v${result.version}` }).ok).toBe(true);
+    expect(checkVersions({ tag: "v99.0.0" }).ok).toBe(false);
+  });
+
+  test("setVersions updates every manifest, increments CFBundleVersion, and renderAppcast escapes XML", async () => {
+    const {
+      checkVersions,
+      readMacBuildNumber,
+      renderAppcast,
+      setVersions,
+      VERSION_FILES,
+    } = (await import(path.join(ROOT, "scripts/release.mjs"))) as {
+      VERSION_FILES: string[];
+      checkVersions: (opts?: { root?: string; tag?: string | null }) => {
+        ok: boolean;
+        version: string;
+        errors: string[];
+      };
+      readMacBuildNumber: (root?: string) => number;
+      setVersions: (
+        version: string,
+        opts?: { root?: string },
+      ) => { version: string; build: number };
+      renderAppcast: (opts: {
+        version: string;
+        build: number;
+        url: string;
+        length: number;
+        signature?: string | null;
+      }) => string;
+    };
+    const copy = mkdtempSync(path.join(scratch, "release-"));
+    for (const rel of VERSION_FILES) {
+      const dest = path.join(copy, rel);
+      mkdirSync(path.dirname(dest), { recursive: true });
+      writeFileSync(dest, readFileSync(path.join(ROOT, rel), "utf8"));
+    }
+    const beforeBuild = readMacBuildNumber(copy);
+    const updated = setVersions("0.16.0", { root: copy });
+    expect(updated).toEqual({ version: "0.16.0", build: beforeBuild + 1 });
+    expect(checkVersions({ root: copy, tag: "v0.16.0" }).ok).toBe(true);
+
+    const xml = renderAppcast({
+      version: "0.16.0",
+      build: updated.build,
+      url: "https://example.com/Valise.zip?a=1&b=2",
+      length: 12345,
+      signature: "sig==",
+    });
+    expect(xml).toContain(
+      "<sparkle:shortVersionString>0.16.0</sparkle:shortVersionString>",
+    );
+    expect(xml).toContain(`url="https://example.com/Valise.zip?a=1&amp;b=2"`);
+    expect(xml).toContain('sparkle:edSignature="sig=="');
+  });
+});

@@ -43,7 +43,9 @@
     "evals:trends": "node evals/trends.mjs",
     "cli:install": "npm install -g --install-links ./clients/valise-cli",
     "mac:build": "node clients/valise-mac/build.mjs",
+    "mac:install": "node clients/valise-mac/build.mjs --install",
     "mac:test": "node clients/valise-mac/build.mjs --test",
+    "release": "node scripts/release.mjs",
     "worktrees": "node scripts/worktrees.mjs list"
   },
   "dependencies": {

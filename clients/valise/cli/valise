@@ -2037,6 +2037,9 @@ function clearProgress() {
   if (process.stderr.isTTY) process.stderr.write("\r\x1B[K");
 }
 
+// clients/valise-cli/version.mjs
+var VERSION = "0.15.2";
+
 // clients/valise-cli/writes.mjs
 import { readFileSync as readFileSync5 } from "node:fs";
 import { parseArgs } from "node:util";
@@ -2046,7 +2049,7 @@ import { createHash as createHash3 } from "node:crypto";
 import { readFileSync as readFileSync4, statSync as statSync3 } from "node:fs";
 import path5 from "node:path";
 var PROTOCOL = "2025-11-25";
-var VERSION = "0.1.0";
+var VERSION2 = "0.1.0";
 function credentials(env = process.env) {
   const config = readConfig();
   const origin = (env.VALISE_ORIGIN || config.origin).replace(/\/+$/, "");
@@ -2073,7 +2076,7 @@ async function callTool(name, args, { creds = credentials() } = {}) {
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
         "mcp-protocol-version": PROTOCOL,
-        "user-agent": `valise-cli/${VERSION}`
+        "user-agent": `valise-cli/${VERSION2}`
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -2085,7 +2088,7 @@ async function callTool(name, args, { creds = credentials() } = {}) {
           _meta: {
             "io.modelcontextprotocol/clientInfo": {
               name: "valise-cli",
-              version: VERSION
+              version: VERSION2
             }
           }
         }
@@ -2407,6 +2410,7 @@ var USAGE = `valise: the Valise command line.
   valise watch [--log]           send sessions as they are written; what the login agent runs.
                                  --log appends output to the log file, for an agent that cannot name it
   valise status [--json]         the same facts as \`valise\`, tab-separated or as one JSON object, on stdout
+  valise --version               print the CLI version
   valise otel-headers            {"Authorization":"Bearer \u2026"} for Claude Code's otelHeadersHelper
   valise otel-env                the settings that send this machine's Claude Code telemetry to Valise
   valise hooks token             a live hooks:exec access token as JSON, for the plugin's hook runner
@@ -2512,6 +2516,10 @@ async function importWithProgress({
   return report;
 }
 async function main() {
+  if (command === "--version" || command === "-v" || command === "version") {
+    console.log(`valise ${VERSION}`);
+    return;
+  }
   if (command === "help" || command === "--help" || command === "-h") {
     console.log(rest[0] ? usageFor(rest[0]) : USAGE);
     return;
@@ -2646,6 +2654,7 @@ async function main() {
       }
       console.log(
         [
+          ["version", VERSION],
           ["origin", s.config.origin],
           ["device", s.config.device],
           ["config", configPath()],
@@ -2740,6 +2749,7 @@ var iso = (ms) => ms ? new Date(ms).toISOString() : null;
 function statusJson(s) {
   const beat = s.beat ?? {};
   return {
+    version: VERSION,
     origin: s.config.origin,
     device: s.config.device,
     config: configPath(),

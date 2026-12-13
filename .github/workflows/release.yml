@@ -1,0 +1,210 @@
+name: Release Clients
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.16.0); defaults to current manifest version"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: verify release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check client version parity
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            VERSION="$(node -p 'JSON.parse(require("fs").readFileSync("clients/valise-cli/package.json","utf8")).version')"
+            TAG="v${VERSION}"
+          fi
+          node scripts/release.mjs --check --tag "$TAG"
+          VERSION="${TAG#v}"
+          BUILD="$(node -e 'import("./scripts/release.mjs").then(m => console.log(m.readMacBuildNumber()))')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+
+      - run: npm run verify:ci
+
+  build-mac:
+    name: build macOS app
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run mac:test
+
+      - name: Import Developer ID certificate (when configured)
+        if: env.APPLE_CERT_P12_BASE64 != '' && env.APPLE_DEVELOPER_ID != ''
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/valise-signing.keychain-db"
+          CERT_FILE="$RUNNER_TEMP/cert.p12"
+          echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$APPLE_CERT_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_FILE" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_CERT_PASSWORD" "$KEYCHAIN"
+
+      - name: Build Valise.app
+        env:
+          CODESIGN_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID }}
+        run: npm run mac:build
+
+      - name: Archive Valise.app
+        run: |
+          mkdir -p release-assets
+          ditto -c -k --keepParent \
+            clients/valise-mac/dist/Valise.app \
+            "release-assets/Valise-macos-${{ needs.verify.outputs.tag }}.zip"
+
+      - name: Notarize and staple (when configured)
+        if: env.APPLE_DEVELOPER_ID != '' && env.APPLE_NOTARY_KEY_BASE64 != ''
+        env:
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          KEY_FILE="$RUNNER_TEMP/notary.p8"
+          echo "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$KEY_FILE"
+          xcrun notarytool submit \
+            "release-assets/Valise-macos-${{ needs.verify.outputs.tag }}.zip" \
+            --key "$KEY_FILE" \
+            --key-id "$APPLE_NOTARY_KEY_ID" \
+            --issuer "$APPLE_NOTARY_ISSUER_ID" \
+            --wait
+          xcrun stapler staple clients/valise-mac/dist/Valise.app
+          ditto -c -k --keepParent \
+            clients/valise-mac/dist/Valise.app \
+            "release-assets/Valise-macos-${{ needs.verify.outputs.tag }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-assets
+          path: release-assets/*
+
+  build-cli-and-extension:
+    name: build CLI and Chrome extension
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: "https://registry.npmjs.org"
+
+      - run: npm ci
+
+      - name: Pack valise-cli tarball
+        run: |
+          mkdir -p release-assets
+          TGZ="$(npm pack ./clients/valise-cli --pack-destination release-assets | tail -n 1)"
+          mv "release-assets/${TGZ}" "release-assets/valise-cli-${{ needs.verify.outputs.tag }}.tgz"
+
+      - name: Package Chrome extension
+        run: |
+          npm run package:extension
+          ZIP="$(ls -1 clients/chrome-extension/dist/*.zip | head -n 1)"
+          cp "$ZIP" "release-assets/valise-chrome-extension-${{ needs.verify.outputs.tag }}.zip"
+
+      - name: Publish valise-cli to npm (when configured)
+        if: github.event_name == 'push' && env.NODE_AUTH_TOKEN != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./clients/valise-cli --access public
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-and-cli-assets
+          path: release-assets/*
+
+  publish:
+    name: publish GitHub Release
+    needs: [verify, build-mac, build-cli-and-extension]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-assets
+          merge-multiple: true
+
+      - name: Generate appcast.xml and SHA256SUMS.txt
+        run: |
+          TAG="${{ needs.verify.outputs.tag }}"
+          VERSION="${{ needs.verify.outputs.version }}"
+          BUILD="${{ needs.verify.outputs.build }}"
+          MAC_ZIP="dist-assets/Valise-macos-${TAG}.zip"
+          LENGTH="$(stat -c%s "$MAC_ZIP")"
+          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Valise-macos-${TAG}.zip"
+          node scripts/release.mjs --appcast \
+            --version "$VERSION" \
+            --build "$BUILD" \
+            --url "$URL" \
+            --length "$LENGTH" \
+            --out dist-assets/appcast.xml
+          (cd dist-assets && sha256sum * > SHA256SUMS.txt)
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.verify.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-assets/* --clobber
+          else
+            gh release create "$TAG" dist-assets/* \
+              --title "Valise ${TAG}" \
+              --generate-notes
+          fi
