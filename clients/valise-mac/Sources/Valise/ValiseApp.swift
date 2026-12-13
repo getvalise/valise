@@ -31,6 +31,9 @@ struct MenuContent: View {
       Button(title) { model.perform(primary) }
     }
     if let outcome = model.outcome { Text(outcome) }
+    if let update = model.availableUpdate {
+      Button("Update to v\(update.version)…") { model.openUpdate() }
+    }
 
     // Option-click adds what a person debugging needs; a plain click shows
     // state and actions only.
@@ -67,6 +70,9 @@ struct MenuContent: View {
     if menu.signedIn {
       Button("Sign out") { model.signOut() }.disabled(model.busy != nil)
     }
+    Button(model.checkingUpdates ? "Checking for Updates…" : "Check for Updates…") {
+      model.checkForUpdates()
+    }.disabled(model.checkingUpdates)
     Button("Quit Valise") { NSApp.terminate(nil) }.keyboardShortcut("q")
   }
 }

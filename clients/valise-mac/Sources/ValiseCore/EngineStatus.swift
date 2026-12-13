@@ -21,6 +21,7 @@ public struct EngineStatus: Decodable, Equatable, Sendable {
     public var signInError: String?
   }
 
+  public var version: String?
   public var origin: String
   public var device: String
   public var config: String
