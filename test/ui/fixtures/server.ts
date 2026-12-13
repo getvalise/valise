@@ -63,11 +63,18 @@ export function testSecrets(): Record<string, string> {
   );
   // The suite's admin address is always on the list, beside any a
   // developer's `.dev.vars` names. Google stays off, so nobody signs in
-  // with it; `/__dev/member` makes the account. ADR-0016.
+  // with it; `/__dev/member` makes the account. Google is pinned off even
+  // when `.dev.vars` configures it, because `/login` then hides the
+  // administrator form every signed-in fixture fills. ADR-0016.
   const admins = [parsed.VALISE_ADMIN_EMAILS, UI_ADMIN_EMAIL]
     .filter(Boolean)
     .join(",");
-  return { ...FALLBACK_SECRETS, ...parsed, VALISE_ADMIN_EMAILS: admins };
+  return {
+    ...FALLBACK_SECRETS,
+    ...parsed,
+    VALISE_ADMIN_EMAILS: admins,
+    GOOGLE_CLIENT_ID: "none",
+  };
 }
 
 /** One Playwright run's directory, named for the process that owns it. */

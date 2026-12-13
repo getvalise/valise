@@ -28,7 +28,7 @@ Deploy from your fork's `main` through Cloudflare Workers Builds rather than fro
 
 ### Sign in with Google
 
-An administrator password always works. Google sign-in turns on once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` hold real values, and it is the only way invited members sign in. `VALISE_ADMIN_EMAILS` lists the admins: the first listed address reaches the owner's account, and each other one gets its own account with the same admin pages. Anyone else needs an invite from `/people` ([ADR-0016](docs/adr/0016-multi-user-accounts-and-invites.md)).
+The administrator password always signs in the owner: on its own form while Google sign-in is off, and with the owner's address in the email form once Google and `VALISE_ADMIN_EMAILS` are set and the owner has signed in with Google once. Google sign-in turns on once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` hold real values, and it is the only way invited members sign in. `VALISE_ADMIN_EMAILS` lists the admins: the first listed address reaches the owner's account, and each other one gets its own account with the same admin pages. Anyone else needs an invite from `/people` ([ADR-0016](docs/adr/0016-multi-user-accounts-and-invites.md)).
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project, configure the consent screen (audience **External**; `openid` and `email` need no verification), and create an OAuth client of type **Web application** with the redirect URIs `https://<your-host>/auth/google/callback` and `http://localhost:5173/auth/google/callback`.
 2. Store the values as Worker secrets, several admin emails separated by commas:

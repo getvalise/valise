@@ -157,6 +157,14 @@ export function allowedEmails(env: GoogleEnv): Set<string> {
   return adminEmailSet(env.VALISE_ADMIN_EMAILS);
 }
 
+/**
+ * Whether the owner can sign in with Google: Google is on and an admin
+ * address says who the owner is. ADR-0016, amendment of 2026-12-13.
+ */
+export function ownerSignsInWithGoogle(env: GoogleEnv): boolean {
+  return googleEnabled(env) && allowedEmails(env).size > 0;
+}
+
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }

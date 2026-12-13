@@ -146,7 +146,10 @@ secrets in the self-host config, set their runtime values, and use
 `<your APP_ORIGIN>/auth/google/callback` in Google's allowed redirects.
 `VALISE_ADMIN_EMAILS` names the admins: the first to sign in reaches the owner
 account, and each other address gets its own account with the admin pages
-(README, "Sign in with Google").
+(README, "Sign in with Google"). With Google on, an admin address
+listed and the owner signed in with Google once, `/login` drops the administrator password form; the owner signs in
+with Google, or with the owner's address and the administrator password in
+the email form.
 Member email/password signup and backup alerts need email delivery through
 Resend: an `EMAIL_API_KEY` secret and an `EMAIL_FROM` var such as
 `Valise <noreply@your-domain.example>`, on a domain verified in your Resend

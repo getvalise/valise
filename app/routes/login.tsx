@@ -1,6 +1,7 @@
 import { Form, redirect, useActionData } from "react-router";
 import { Field } from "~/components/ui";
 import {
+  administratorSignInShown,
   consoleContext,
   consoleUser,
   googleSignInEnabled,
@@ -37,6 +38,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const error = params.get("error");
   return {
     next,
+    administratorSignIn: await administratorSignInShown(context),
     legal: legalLinks(context.get(consoleContext).env.LEGAL_ORIGIN),
     googleHref: googleSignInEnabled(context) ? googleSignInPath(next) : null,
     googleError:
@@ -77,22 +79,28 @@ export default function Login({ loaderData }: Route.ComponentProps) {
         <p role="alert">{loaderData.googleError}</p>
       ) : null}
 
-      {/* Administrator sign-in */}
-      <Form action="/login" className="stack" method="post">
-        <input name="next" type="hidden" value={loaderData.next} />
-        <Field
-          autoComplete="current-password"
-          label="Administrator password"
-          name="password"
-          required
-          type="password"
-        />
-        <button className="wide" type="submit">
-          Sign in
-        </button>
-      </Form>
+      {/* Administrator sign-in, only where the owner has no Google sign-in.
+          Otherwise the owner uses Google, or the form below with the owner's
+          address and the administrator password. ADR-0016. */}
+      {loaderData.administratorSignIn ? (
+        <>
+          <Form action="/login" className="stack" method="post">
+            <input name="next" type="hidden" value={loaderData.next} />
+            <Field
+              autoComplete="current-password"
+              label="Administrator password"
+              name="password"
+              required
+              type="password"
+            />
+            <button className="wide" type="submit">
+              Sign in
+            </button>
+          </Form>
 
-      <p className="auth-or">or</p>
+          <p className="auth-or">or</p>
+        </>
+      ) : null}
 
       {/* Member sign-in */}
       <Form action="/login" className="stack" method="post">
