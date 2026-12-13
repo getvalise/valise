@@ -47,6 +47,13 @@ export function MentionTitles({
   );
 }
 
+/**
+ * Where a card links. `/todos?open=…` or `/memories?open=…` by default; a
+ * doc opens the item in the pane beside it instead (ADR-0029, amendment of
+ * 2026-12-13), so the doc stays where it was read.
+ */
+export const MentionHref = createContext<(id: string) => string>(mentionHref);
+
 const KINDS = {
   todo: { icon: "todos", noun: "To-do" },
   memory: { icon: "memory", noun: "Memory" },
@@ -60,6 +67,7 @@ const KINDS = {
  */
 export function MentionCard({ id }: { id: string }) {
   const mention = useContext(Mentions)[id];
+  const href = useContext(MentionHref);
   const kind = mentionKind(id);
   const { icon, noun } = KINDS[kind];
   const at = id.indexOf("_") + 1;
@@ -74,7 +82,7 @@ export function MentionCard({ id }: { id: string }) {
       data-state={mention?.state}
       preventScrollReset
       title={mention ? `${mention.title} (${mention.state})` : id}
-      to={mentionHref(id)}
+      to={href(id)}
     >
       <Icon name={icon} size={13} />
       <span className="mention-title">{title}</span>

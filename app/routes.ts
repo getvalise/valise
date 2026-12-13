@@ -15,6 +15,7 @@ export default [
   route("todos", "routes/todos.tsx"),
   route("todos/suggest", "routes/todos.suggest.tsx"),
   route("mentions", "routes/mentions.tsx"),
+  route("inspect", "routes/inspect.tsx"),
   route("memories", "routes/memories.tsx"),
   route("memories/subjects", "routes/memory-subjects.tsx"),
   route("memories/targets", "routes/memories.targets.tsx"),

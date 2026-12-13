@@ -234,8 +234,9 @@
   }
 
   /* Docs, ADR-0029 "Interaction contract": the body at reading width, the
-     threads beside it at 1024px and wider and under it below. Quotes are
-     tinted with the Custom Highlight API; markers are real links. */
+     threads beside it when the page is as wide as a 1024px window gives it,
+     and under it below. Quotes are tinted with the Custom Highlight API;
+     markers are real links. */
   ::highlight(valise-doc-quote) {
     background-color: var(--highlight);
     color: inherit;
@@ -244,16 +245,29 @@
     text-decoration: underline 2px var(--brand-ink);
     text-underline-offset: 3px;
   }
+  /* The threads go beside the body by the width the page has, not the
+     window's: a pane beside the doc takes its width from the page. 61.25rem
+     is the 919px a 1024px window gives the page with no pane open.
+     ADR-0029, amendment of 2026-12-13. */
+  .doc-frame {
+    container: doc-frame / inline-size;
+  }
   .doc-page {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: calc(var(--space-unit) * 6);
     align-items: start;
   }
-  @media (min-width: 1024px) {
+  @container doc-frame (min-width: 61.25rem) {
     .doc-page {
       grid-template-columns: minmax(0, 68ch) minmax(17rem, 21rem);
       gap: calc(var(--space-unit) * 10);
+    }
+  }
+  @container doc-frame (width < 61.25rem) {
+    .doc-aside {
+      border-top: 1px solid var(--border);
+      padding-top: calc(var(--space-unit) * 4);
     }
   }
   .doc-article {
@@ -396,10 +410,6 @@
     }
     .doc-editor {
       padding-bottom: 4rem;
-    }
-    .doc-aside {
-      border-top: 1px solid var(--border);
-      padding-top: calc(var(--space-unit) * 4);
     }
   }
   .doc-aside {
@@ -3785,6 +3795,31 @@
 
   .todo-pane-navigation > span {
     color: var(--ink-3);
+  }
+
+  /* The pane beside a doc: its one link to the item's own pane, at the
+     header's indent, and the state or type before the project and tags. */
+  .doc-inspector-actions {
+    margin: 0;
+    padding: 0 calc(var(--space-unit) * 6);
+    font-size: 0.8125rem;
+  }
+
+  .doc-inspector-actions > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+  }
+
+  .doc-inspector-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space-unit) * 3);
+  }
+
+  .doc-inspector-facts > .tags {
+    margin: 0;
   }
 
   @media (max-width: 47.99rem) {

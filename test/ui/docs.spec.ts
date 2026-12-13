@@ -106,10 +106,13 @@ test.describe("the server's text is the page's", () => {
         title: "Ship the cache",
         project: "docs-corpus",
       });
+      // One per file: the store refuses a memory that repeats another, and
+      // two corpus files can share a worker's store.
+      const run = crypto.randomUUID().slice(0, 8);
       const memory = await mcp<{ id: string }>(request, "save_memory", {
         type: "decision",
-        title: "Cache before ranking",
-        body: "The cache ships before the ranking change.",
+        title: `Cache before ranking ${run}`,
+        body: `The cache ships before the ranking change (${file}, ${run}).`,
         project: "docs-corpus",
         tags: ["mentions"],
       });
@@ -142,9 +145,10 @@ test.describe("the server's text is the page's", () => {
         await expect(cards).toHaveCount(2);
         await expect(cards.first()).toContainText("Cache before ranking");
         await expect(cards.first()).toContainText("decision");
+        // On a doc, a card opens the item in the pane beside it.
         await expect(cards.first()).toHaveAttribute(
           "href",
-          `/memories?open=${encodeURIComponent(memory.id)}`,
+          `/docs/${doc.docId}?open=${encodeURIComponent(memory.id)}`,
         );
       }
       await expect(page.locator(".doc-marker")).toHaveCount(quotes.length);
