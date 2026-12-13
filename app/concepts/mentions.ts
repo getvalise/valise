@@ -25,6 +25,13 @@ export function mentionKind(id: string): MentionKind {
   return id.startsWith("memory:") ? "memory" : "todo";
 }
 
+/** A whole `todo:tdo_…` or `memory:mem_…` id, or null for anything else. */
+export function inspectable(id: string | null): string | null {
+  if (!id) return null;
+  const match = id.match(MENTION);
+  return match?.[0] === id ? id : null;
+}
+
 /** The console page that opens the thing an id names. */
 export function mentionHref(id: string): string {
   const page = mentionKind(id) === "memory" ? "/memories" : "/todos";

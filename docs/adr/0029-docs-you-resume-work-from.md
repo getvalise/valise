@@ -8,6 +8,78 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-13, the inspector beside a doc
+  (todo:tdo_49703e66-17ba-4574-9b8d-31c507bb5af1). On `/docs/<doc id>` a
+  to-do or memory card opens that item in the console's right-hand pane
+  instead of leaving for `/todos` or `/memories`, so the doc stays where it
+  was read. The interaction contract:
+  - Job: see what a doc points at (a to-do's state and status, a memory's
+    claim) and come back to the same line of the doc. Changing the item is a
+    second job, done in its own pane.
+  - Place: `?open=<id>` on the doc's URL (P3), beside `revision` and
+    `resolved`, which the inspector's links carry. Every card on the page
+    links there: in the body, in the refs, in a thread's comments, and in the
+    pane itself, where a card replaces what the pane shows. A doc-page link
+    that changes the doc's own state (Reply, Edit, history, a comment) drops
+    `open` and closes the pane: one pane, or one modal, at a time.
+  - Default view: no pane. Open, the pane is `Modal size="pane"`, the same
+    element and width as on `/todos`. A to-do shows its state, project and
+    tags, its status line, what it is blocked on, its body read-only, and
+    its refs. A memory shows its type, project and tags, its body and when
+    it was last updated. The header carries the title and one link, "Open
+    in To-dos" or "Open in Memories", to the item's own pane, where it is
+    edited.
+  - Desktop: the pane docks on the window's right edge and the page gives up
+    its width, as on `/todos`. Whether the threads sit beside the body or
+    under it depends on the width the page has, not the window's: a
+    container query on `.doc-frame` puts them beside the body from 61.25rem
+    (919 pixels) of page, which is what a 1024-pixel window without a pane
+    gives, so a doc with no pane open lays out as before. At 1280 with
+    the default pane the threads go under the body; on a wide window they
+    stay beside it. The clicked card keeps its offset from the top of the
+    viewport when the pane opens and closes (P4), including a card in a
+    thread that the narrower page moves under the body. When the page
+    cannot scroll that far, a card in the first thread moved near the
+    page's end, it scrolls to its end and the card stays in view; padding
+    the page with blank space to make room was rejected. `Modal` takes a
+    `holdTarget` in place of its parent element. The doc finds the card
+    again by its link and its place among cards with that link, because
+    react-markdown remounts its links on every render and the element
+    clicked is gone by the time the pane opens.
+  - Phone, below 48rem: the pane is the bottom sheet at half height, with
+    the grip to take it to full. Opening scrolls by the overlap so the
+    clicked card sits on the sheet's edge, as a row does on `/todos`.
+  - Comment threads: the pane is outside `.doc-body`, so text selected in
+    it raises no Comment button and never becomes a quote. Markers and
+    "Show in text" keep working with the pane open.
+  - The doc's refs: a `memory:` ref is a card too, as a `todo:` ref was,
+    and the header's cards are titled through `MentionTitles`; before, a
+    ref card named only its short id.
+  - Close: the close button, or Escape, with `replace`. Neither runs the
+    doc's loader: `shouldRevalidate` skips a change of `open` alone.
+  - Failure: an id that is malformed opens nothing. An id that is gone or
+    not the reader's opens the pane with "This to-do is not in your Valise.
+    It may have been deleted." (or memory), and the doc renders as usual. A
+    failed read says "Could not load this to-do." with the same Open in
+    To-dos link.
+  - Loading budget: a click opens the pane on its own frame, titled from the
+    card's title, and one `GET /inspect?id=` fills it; the doc route's
+    loader does not run, only the root's, as on any console navigation: one D1 read for a
+    memory, two for a to-do (the row, then its updates for the status
+    line). Without scripting, or on a reload, the doc's loader makes the
+    same reads and renders the pane open; with scripting off it shows in
+    the page's flow with a Close link, as on `/todos`.
+  - Not in this change: editing in the inspector. `TodoCard` and
+    `MemoryDetail` post to, link to and close back to their own routes;
+    mounting them here means routing every form and href through the doc.
+    It is an open question below.
+  - Evidence: `test/ui/doc-inspector.spec.ts` at 1280 and 390, scripting on
+    and off: open from the body, a ref and a thread comment; the clicked
+    card's offset held on open and close; above the sheet on a phone;
+    Escape; a reload restoring the pane; an unknown id; a card inside the
+    pane replacing it; selection in the pane offering no Comment.
+    Screenshots in `docs/design/evidence/2026-12-13-doc-inspector/`.
+
 - 2026-12-12, memory mentions (todo:tdo_f4a38b46-efe4-4702-b7f9-3a4f5c568cab).
   A `memory:mem_…` in a doc, a to-do or a memory is a card like a `todo:`
   mention: the memory icon, its title (or its body's first line) and its
@@ -720,6 +792,12 @@ and its own pull request:
 - **Threads aligned beside their quotes.** Forced by: docs whose threads the
   owner cannot find in a document-order column. Kept open by: markers and
   Show in text, which work at every width and without scripting.
+- **Editing a to-do or memory beside a doc.** Forced by: the owner wanting
+  to complete, block or retag a to-do from the doc it is named in, without
+  the round trip through "Open in To-dos". Kept open by: the inspector
+  answers the reading job, and the item's own pane is one link away.
+  `TodoCard` would need its action, edit and close URLs passed in rather
+  than built from `/todos`.
 - **Making an earlier revision current.** Forced by: an agent edit the owner
   wants undone whole. Kept open by: `fetch` with `#r-n` reads any revision,
   and saving its text is one call.

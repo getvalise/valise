@@ -526,7 +526,10 @@ the model. Owner's request of 2026-11-08, extended to memories on
   text (the row preview, the status line, a blocker) the id reads as the
   title, because a row is already a link and cannot hold another (P13).
 - Primary action: the card is a link to `/todos?open=…` or
-  `/memories?open=…`, the pane in place.
+  `/memories?open=…`, the pane in place. On a doc it is `?open=…` on the
+  doc's own URL instead: the item opens read-only in the pane beside the
+  doc, which stays where it was read (`MentionHref` in
+  `app/components/mention.tsx`; ADR-0029, amendment of 2026-12-13).
 - Disclosed: the full title and state in the tooltip; a long title truncates.
 - Failure: an id the reader does not own, or a deleted to-do, is still a card,
   "To-do 1a2b3c4d" or "Memory 1a2b3c4d", and still links; nothing is dropped
@@ -544,7 +547,8 @@ the model. Owner's request of 2026-11-08, extended to memories on
 - Evidence: `test/ui/todos.spec.ts`, "a to-do id in a body is a card", "a
   to-do card with a long title fits the pane", "a memory pane fetches the
   titles", and "a memory id in a to-do body is a card";
-  `test/ui/docs.spec.ts`, the corpus, for a doc naming both.
+  `test/ui/docs.spec.ts`, the corpus, for a doc naming both;
+  `test/ui/doc-inspector.spec.ts` for the pane beside a doc.
 
 ## P8. An empty value is the control that fills it
 

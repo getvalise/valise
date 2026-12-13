@@ -43,6 +43,7 @@ export function Modal({
   mobileSheet = false,
   closeHref,
   headerActions,
+  holdTarget,
 }: {
   open: boolean;
   /** The accessible name, and the seed for the heading's id. Always a string. */
@@ -73,6 +74,11 @@ export function Modal({
   mobileSheet?: boolean;
   closeHref?: string;
   headerActions?: ReactNode;
+  /**
+   * What opening and closing the pane holds in place (P4), when that is not
+   * the element the dialog sits in: the card on a doc that opened it.
+   */
+  holdTarget?: () => Measured | null;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement & { scrollTop: number }>(null);
@@ -93,6 +99,9 @@ export function Modal({
       });
     }
   }, [sheet, fullSheet]);
+  // Read when the pane opens or closes, not when it renders.
+  const held = useRef(() => holdTarget?.() ?? null);
+  held.current = () => holdTarget?.() ?? null;
   // Opened by the server render, not a click: nothing was clicked to hold.
   const fromServer = useRef(!hydrated);
   // Only a drag carrying files; text dragged between fields stays the
@@ -108,8 +117,8 @@ export function Modal({
     if (open && !dialog.open) {
       if (!pane) dialog.showModal();
       else if (fromServer.current || paneHandoff) dialog.show();
-      else holdRow(dialog, () => dialog.show());
-      if (pane && mobileSheet) revealAboveSheet(dialog);
+      else holdRow(dialog, () => dialog.show(), held.current());
+      if (pane && mobileSheet) revealAboveSheet(dialog, held.current());
       fromServer.current = false;
       // Opening starts at the heading, not a scroll offset restored from the
       // non-modal server render. Edits inside an open dialog keep their place.
@@ -142,7 +151,7 @@ export function Modal({
         return;
       }
       if (document.querySelector("dialog:modal")) return;
-      if (ref.current) closeDialog(ref.current, true);
+      if (ref.current) closeDialog(ref.current, true, held.current());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -230,7 +239,7 @@ export function Modal({
             aria-label="Close"
             className="ghost small stitch-button"
             onClick={() => {
-              if (ref.current) closeDialog(ref.current, pane);
+              if (ref.current) closeDialog(ref.current, pane, held.current());
             }}
             type="button"
           >
@@ -304,10 +313,15 @@ let paneHandoff = false;
  * under the pointer. The browser's own scroll anchoring may pick another
  * node, so the row is measured rather than trusted to it.
  */
-function holdRow(dialog: HTMLDialogElement, change: () => void) {
+function holdRow(
+  dialog: HTMLDialogElement,
+  change: () => void,
+  target: Measured | null = null,
+) {
   // This repo compiles without the DOM lib; these are the two calls it needs.
-  const row = (dialog as unknown as { parentElement: Measured | null })
-    .parentElement;
+  const row =
+    target ??
+    (dialog as unknown as { parentElement: Measured | null }).parentElement;
   const before = row?.getBoundingClientRect().top;
   change();
   if (!row || before === undefined) return;
@@ -324,10 +338,14 @@ function holdRow(dialog: HTMLDialogElement, change: () => void) {
  * half would leave it under the sheet it opened. Scroll by the overlap only,
  * so the open row sits on the sheet's edge, still visible and marked.
  */
-function revealAboveSheet(dialog: HTMLDialogElement) {
+function revealAboveSheet(
+  dialog: HTMLDialogElement,
+  target: Measured | null = null,
+) {
   if (window.innerWidth >= 768) return;
-  const row = (dialog as unknown as { parentElement: Bounded | null })
-    .parentElement;
+  const row = (target ??
+    (dialog as unknown as { parentElement: Bounded | null })
+      .parentElement) as Bounded | null;
   if (!row) return;
   const hidden =
     row.getBoundingClientRect().bottom -
@@ -339,14 +357,18 @@ function revealAboveSheet(dialog: HTMLDialogElement) {
     });
 }
 
-type Measured = { getBoundingClientRect(): { top: number } };
+export type Measured = { getBoundingClientRect(): { top: number } };
 type Bounded = { getBoundingClientRect(): { top: number; bottom: number } };
 type Scrollable = {
   scrollBy(options: { top: number; behavior: "instant" }): void;
 };
 
-function closeDialog(dialog: HTMLDialogElement, pane: boolean) {
-  if (pane) holdRow(dialog, () => dialog.close());
+function closeDialog(
+  dialog: HTMLDialogElement,
+  pane: boolean,
+  target: Measured | null = null,
+) {
+  if (pane) holdRow(dialog, () => dialog.close(), target);
   else dialog.close();
 }
 
