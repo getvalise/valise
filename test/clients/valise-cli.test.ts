@@ -2241,7 +2241,8 @@ describe("status for the Mac app", () => {
     expect(out.trim().split("\n")).toHaveLength(1);
   });
 
-  it("reports no sign-in and no watcher on a fresh machine", () => {
+  it("reports no sign-in and no watcher on a fresh machine", async () => {
+    const { VERSION } = await cli("version.mjs");
     const home = mkdtempSync(path.join(tmpdir(), "valise-status-fresh-"));
     const status = JSON.parse(
       execFileSync(process.execPath, [VALISE, "status", "--json"], {
@@ -2250,11 +2251,16 @@ describe("status for the Mac app", () => {
       }),
     );
     expect(status).toMatchObject({
+      version: VERSION,
       signed_in: false,
       scope: null,
       sessions_sent: 0,
       watcher: { running: false, pid: null, started_at: null },
     });
+    const printed = execFileSync(process.execPath, [VALISE, "--version"], {
+      encoding: "utf8",
+    });
+    expect(printed.trim()).toBe(`valise ${VERSION}`);
   });
 
   it("appends the watcher's output to its log when asked, for an agent inside the app bundle", async () => {

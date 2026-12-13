@@ -5,7 +5,11 @@
  * Line Tools, not Xcode.
  *
  *   node clients/valise-mac/build.mjs           build dist/Valise.app
+ *   node clients/valise-mac/build.mjs --install build, replace /Applications/Valise.app, and reopen
  *   node clients/valise-mac/build.mjs --test    run the Swift tests only
+ *
+ * Set CODESIGN_IDENTITY to a "Developer ID Application: ..." identity to sign
+ * with hardened runtime + timestamps; omitted, the app is ad-hoc signed ("-").
  *
  * The engine is the Node running this script, with the bundled CLI injected,
  * so build with the Node the app should carry (22 or later). Ad-hoc signing
@@ -158,13 +162,32 @@ chmodSync(path.join(contents, "MacOS", "Valise"), 0o755);
 chmodSync(path.join(contents, "Resources", "valise"), 0o755);
 
 // Inside out: the engine first, then the bundle that seals it.
-run("codesign", [
+const identity = process.env.CODESIGN_IDENTITY || "-";
+const hardened = identity !== "-";
+const engineSignArgs = [
   "--force",
   "--sign",
-  "-",
+  identity,
+  ...(hardened
+    ? [
+        "--options",
+        "runtime",
+        "--timestamp",
+        "--entitlements",
+        path.join(here, "Bundle", "valise-engine.entitlements"),
+      ]
+    : []),
   path.join(contents, "Resources", "valise"),
-]);
-run("codesign", ["--force", "--sign", "-", app]);
+];
+const appSignArgs = [
+  "--force",
+  "--sign",
+  identity,
+  ...(hardened ? ["--options", "runtime", "--timestamp"] : []),
+  app,
+];
+run("codesign", engineSignArgs);
+run("codesign", appSignArgs);
 run("codesign", ["--verify", "--deep", "--strict", app]);
 
 // The packaged engine answers, against an empty config, before the app ships.
@@ -176,3 +199,16 @@ JSON.parse(
   ),
 );
 console.log(`Built ${path.relative(process.cwd(), app)}`);
+
+if (process.argv.includes("--install")) {
+  const target = "/Applications/Valise.app";
+  try {
+    execFileSync("osascript", ["-e", 'tell application "Valise" to quit'], {
+      stdio: "ignore",
+    });
+  } catch {}
+  rmSync(target, { recursive: true, force: true });
+  run("ditto", [app, target]);
+  run("open", [target]);
+  console.log(`Installed and opened ${target}`);
+}
