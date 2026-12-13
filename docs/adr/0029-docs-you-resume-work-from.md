@@ -8,6 +8,52 @@ and `docs:write`).
 
 ## Amendments
 
+- 2026-12-13, the comment rail (owner request of 2026-12-13,
+  todo:tdo_4c2df43b-6028-4945-8982-8d31f241d066). This settles the open
+  question "Threads aligned beside their quotes".
+  - Beside the body, each anchored card starts level with the first line of
+    its quote. When the card above reaches further down, it starts under
+    that card instead. Whole-doc and detached threads come first, stacked
+    under "Comments". The order is still `fetch`'s, so placing a card only
+    ever adds space above it and never reorders the cards. The card's top
+    margin is the only thing that changes. A thread written on the page
+    takes its place in that order at once, so it lands at its quote
+    without a reload.
+  - Placement runs after hydration and again when the body, a card or the
+    window changes size. An open reply pushes the cards under it down. A
+    resolved card becomes its one line where it was, and a card it had
+    pushed down moves back up toward its own quote, no higher. "Beside"
+    means the rail starts right of the body's box, measured, not a
+    breakpoint, so a pane that narrows the page also stacks the cards.
+    The offset is a `--placed` property that only the side-by-side
+    container query turns into a margin. Opening or closing the inspector
+    therefore stacks or places the cards in the same layout pass its hold
+    measures, and the clicked card stays where it was. Under the body,
+    without scripting, and while the body's editor is open, the cards stack
+    as before.
+  - "+ Add comment" sits under "Comments", above the threads. Placed cards
+    can run the rail down to the last quote, so under the threads it could
+    be screens away. History, sessions, "Resume in a session" and Archive
+    still follow the threads.
+  - The rail's grids (`.doc-aside`, `.doc-threads`, `.doc-thread`) have a
+    `minmax(0, 1fr)` track, as `.doc-article` does. A code block in a
+    comment grew the auto track to its longest line and pushed the rail
+    past the window.
+  - Project and tags are the `.facts` list the other panes use. Project is
+    `ProjectField`, and both offer the owner's vocabulary, which reads docs
+    too. In the header's flex row, the project editor, laid over the value
+    as P6 says, had only the chip's width and collapsed under Save.
+  - A sent comment clears its stored draft, so the next one opens empty. A
+    refused one writes it back, so the reload a stale refusal asks for
+    still finds it. Cmd+Enter or Ctrl+Enter sends a comment or a reply.
+  - Reply, Resolve and Reopen are `Button variant="link"`, the console's
+    one text button. A to-do's Block this and Cancel to-do and Activity's
+    reset link use it too, in place of `.ghost-link`, which is gone. A raw
+    `<button>` with its own class loses to the base button's hover fill,
+    which is how Reply and Resolve came to turn purple.
+  - Evidence: `docs/design/evidence/2026-12-13-doc-comment-rail/` at 1280
+    and 390 pixels, and `test/ui/doc-comment-rail.spec.ts`.
+
 - 2026-12-13, the inspector beside a doc
   (todo:tdo_49703e66-17ba-4574-9b8d-31c507bb5af1). On `/docs/<doc id>` a
   to-do or memory card opens that item in the console's right-hand pane
@@ -600,9 +646,10 @@ Default populated view, the doc. The title, editable in place (P6), and the
 meta line. Project, tags and refs under it, each with the editor its shape
 calls for (P7, P8); a `todo:` ref is the to-do's card. The body rendered as
 markdown at reading width. At 1024 pixels and wider, the threads sit in a
-column to the right of the body; below that width they follow the body
-under "Comments". Either way they come in `fetch`'s order: whole-doc
-threads, detached threads, then document order.
+column to the right of the body, each anchored one level with its quote
+(amendment of 2026-12-13); below that width they follow the body under
+"Comments". Either way they come in `fetch`'s order: whole-doc threads,
+detached threads, then document order.
 
 How a quote is marked. The server renders, for each anchored open thread, a
 numbered marker at the end of its quote: a link to `#thread-<id>` with a
@@ -629,7 +676,7 @@ that in a bar fixed to the bottom of the visual viewport (`visualViewport`),
 clear of the phone's selection menu and its keyboard. It opens the comment
 modal (P15, `?comment=new`) with the quote and one field; Comment posts the
 quote, its context and the revision the page shows. "+ Add comment" under
-the threads opens the same modal without a quote, for the whole doc.
+"Comments" opens the same modal without a quote, for the whole doc.
 
 Secondary actions.
 
@@ -799,9 +846,6 @@ and its own pull request:
 - **Searching all of a long doc.** Forced by: a search that misses a doc on
   words past its first 16 KB. Kept open by: docs written for resuming are
   short, and `fetch` reads the whole body.
-- **Threads aligned beside their quotes.** Forced by: docs whose threads the
-  owner cannot find in a document-order column. Kept open by: markers and
-  Show in text, which work at every width and without scripting.
 - **Editing a to-do or memory beside a doc.** Forced by: the owner wanting
   to complete, block or retag a to-do from the doc it is named in, without
   the round trip through "Open in To-dos". Kept open by: the inspector

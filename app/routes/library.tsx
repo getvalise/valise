@@ -38,6 +38,7 @@ import { AddRow } from "~/components/item-list";
 import { ListToolbar, SortMenu } from "~/components/list-toolbar";
 import { Markdown } from "~/components/markdown";
 import { Modal } from "~/components/modal";
+import { ProjectField } from "~/components/project-field";
 import { TagFilter } from "~/components/tag-filter";
 import { TagInput, TagSet } from "~/components/tag-input";
 import {
@@ -2262,32 +2263,16 @@ function AssetCard({
                   spelled
                 />
               </Editable>
-              <Editable
+              <ProjectField
                 action={back}
                 cancelHref={back}
                 editHref={libraryEditHref(back, editKey(id, "project"))}
                 editing={openField(editing, id) === "project"}
                 hidden={{ intent: "asset-field", id, field: "project" }}
+                project={asset.project}
+                projects={vocabulary.projects}
                 save="fetch"
-                defaultValue={asset.project ?? ""}
-                label="Project"
-                empty={asset.project ? undefined : "Add a project"}
-                editor={
-                  <Combobox
-                    label="Project"
-                    name="value"
-                    defaultValue={asset.project ?? ""}
-                    creatable
-                    autoFocus
-                    options={vocabulary.projects.map((value) => ({
-                      value,
-                      label: value,
-                    }))}
-                  />
-                }
-              >
-                {asset.project ? <ProjectChip project={asset.project} /> : null}
-              </Editable>
+              />
               {asPage && beside.length ? (
                 <details className="library-beside">
                   <summary>
@@ -2635,7 +2620,7 @@ function SourceCard({
                   source={source}
                 />
               </div>
-              <Editable
+              <ProjectField
                 action={back}
                 cancelHref={back}
                 editHref={libraryEditHref(back, editKey(id, "project"))}
@@ -2646,25 +2631,10 @@ function SourceCard({
                   field: "project",
                   revision: String(source.revision),
                 }}
+                project={source.project}
+                projects={projects}
                 save="fetch"
-                defaultValue={source.project ?? ""}
-                label="Project"
-                empty={source.project ? undefined : "Add a project"}
-                editor={
-                  <Combobox
-                    label="Project"
-                    name="value"
-                    defaultValue={source.project ?? ""}
-                    creatable
-                    autoFocus
-                    options={projects.map((value) => ({ value, label: value }))}
-                  />
-                }
-              >
-                {source.project ? (
-                  <ProjectChip project={source.project} />
-                ) : null}
-              </Editable>
+              />
               <SourceAttachments
                 answer={answer?.attachTo === id ? answer : undefined}
                 attaching={attaching}

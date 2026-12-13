@@ -625,6 +625,16 @@ function ButtonSpecimens() {
         <Button variant="ghost">Ghost</Button>
         <Button disabled>Disabled</Button>
       </div>
+      <p className="eyebrow m-0">Text button</p>
+      <p className="m-0 flex flex-wrap items-center gap-3">
+        <Button type="button" variant="link">
+          + Reply
+        </Button>
+        <Button type="button" variant="link">
+          Resolve
+        </Button>
+        <a href="#marker">Show in text</a>
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="xs">Extra small</Button>
         <Button size="sm">Small</Button>

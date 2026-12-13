@@ -12,6 +12,7 @@ import { FileTree } from "~/components/file-tree";
 import { Icon } from "~/components/icon";
 import { offer } from "~/components/list-filters";
 import { Markdown } from "~/components/markdown";
+import { ProjectField } from "~/components/project-field";
 import { TagInput, TagSet } from "~/components/tag-input";
 import { Pill, ProjectChip } from "~/components/ui";
 import { type ListFilters, listHref, withTag } from "~/concepts/list-filters";
@@ -141,34 +142,20 @@ export function SkillDetail({
         <div>
           <dt>Project</dt>
           <dd>
-            <Editable
+            <ProjectField
               {...field("project")}
-              defaultValue={skill.project ?? ""}
-              editor={
-                <Combobox
-                  autoFocus
-                  creatable
-                  defaultValue={skill.project ?? ""}
-                  label="Project"
-                  name="value"
-                  openOnFocus={false}
-                  options={offer(vocabulary.projects)}
-                />
+              href={
+                skill.project
+                  ? listHref("/skills", {
+                      ...filters,
+                      page: undefined,
+                      project: skill.project,
+                    })
+                  : undefined
               }
-              empty={skill.project ? undefined : "Add a project"}
-              label="Project"
-            >
-              {skill.project ? (
-                <ProjectChip
-                  href={listHref("/skills", {
-                    ...filters,
-                    page: undefined,
-                    project: skill.project,
-                  })}
-                  project={skill.project}
-                />
-              ) : null}
-            </Editable>
+              project={skill.project}
+              projects={vocabulary.projects}
+            />
           </dd>
         </div>
         <div>

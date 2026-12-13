@@ -1,4 +1,11 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Form, Link, useFetcher, useLocation, useNavigate } from "react-router";
 import { useHydrated, ViaFetcher } from "~/components/editable";
 import { Markdown } from "~/components/markdown";
@@ -79,6 +86,11 @@ const browser = globalThis as unknown as {
     removeItem(key: string): void;
   };
   navigator?: { clipboard?: { writeText(text: string): Promise<void> } };
+  ResizeObserver?: new (
+    callback: () => void,
+  ) => { observe(target: unknown): void; disconnect(): void };
+  addEventListener(type: "resize", listener: () => void): void;
+  removeEventListener(type: "resize", listener: () => void): void;
 };
 
 function registry() {
@@ -108,6 +120,19 @@ export function writeDraft(docId: string, draft: CommentDraft | null) {
   } catch {
     // Storage refused (private mode): the draft lives only in the field.
   }
+}
+
+/**
+ * Cmd+Enter, or Ctrl+Enter, sends the form a comment or reply is written
+ * in, as the inline editors and the to-do composer do. A blank one is not
+ * sent: `required` lets whitespace through.
+ */
+function sendOnModEnter(form: RefObject<HTMLFormElement | null>) {
+  return (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    if (event.currentTarget.value.trim()) form.current?.requestSubmit();
+  };
 }
 
 /**
@@ -315,6 +340,106 @@ export function DocBody({
   );
 }
 
+type Card = {
+  style: {
+    setProperty(name: string, value: string): void;
+    removeProperty(name: string): string;
+  };
+  getAttribute(name: string): string | null;
+  getBoundingClientRect(): Box;
+};
+type Rail = Card & { children: ArrayLike<Card>; ownerDocument: ReaderDocument };
+
+/**
+ * Beside the body, each anchored card starts level with the first line of
+ * its quote, or under the card above it when that one reaches further down
+ * (ADR-0029, amendment of 2026-12-13). The cards keep `fetch`'s order, which
+ * is document order after the whole-doc and detached ones, so placing them
+ * only ever adds space above a card. Under the body, or with the body's
+ * editor open, they stack. Placed again when the body, a card or the window
+ * changes size, so an open reply pushes the cards under it down.
+ */
+function usePlacedBesideQuotes(
+  list: RefObject<HTMLOListElement | null>,
+  threads: DocThread[],
+  enabled: boolean,
+) {
+  const key = threads
+    .map((thread) => `${thread.threadId}:${thread.start}:${thread.end}`)
+    .join("|");
+  useEffect(() => {
+    const rail = list.current as unknown as Rail | null;
+    const doc = rail?.ownerDocument as
+      | (ReaderDocument & { querySelector(selector: string): unknown })
+      | undefined;
+    if (!rail || !doc) return;
+    const cards = () => Array.from(rail.children);
+    const clear = () => {
+      for (const card of cards()) card.style.removeProperty("--placed");
+    };
+    if (!enabled) return clear;
+    const byId = new Map(threads.map((thread) => [thread.threadId, thread]));
+    let frame = 0;
+    const place = () => {
+      const body = doc.querySelector("[data-doc-body]") as ReaderRoot | null;
+      if (!body) return clear();
+      // Under the body the stylesheet ignores the offsets, so they are kept
+      // for when the rail is beside it again: a pane closing puts it back in
+      // the same layout pass, before this runs. Measured rather than a
+      // breakpoint, because a pane beside the doc narrows the page.
+      if (
+        rail.getBoundingClientRect().left <
+        body.getBoundingClientRect().left + body.getBoundingClientRect().width
+      )
+        return;
+      clear();
+      // One read, then one write: each card's top is where it stacks plus
+      // the shift carried down from the cards above, and the shift grows
+      // to whatever this card's quote needs. A write per card would lay
+      // the page out once per thread.
+      const index = indexText(body);
+      const wanted = cards().map((card) => {
+        const thread = byId.get(card.getAttribute("data-thread") ?? "");
+        if (!thread || thread.start === null || thread.end === null)
+          return { card, need: 0 };
+        const at = anchorQuote(index.text, thread);
+        const range = at ? rangeOf(index, at) : null;
+        return {
+          card,
+          need: range
+            ? range.getBoundingClientRect().top -
+              card.getBoundingClientRect().top
+            : 0,
+        };
+      });
+      let shift = 0;
+      for (const { card, need } of wanted) {
+        const margin = Math.round(Math.max(0, need - shift));
+        if (margin) card.style.setProperty("--placed", `${margin}px`);
+        shift += margin;
+      }
+    };
+    const schedule = () => {
+      browser.cancelAnimationFrame(frame);
+      frame = browser.requestAnimationFrame(place);
+    };
+    place();
+    const body = doc.querySelector("[data-doc-body]");
+    const observer = browser.ResizeObserver
+      ? new browser.ResizeObserver(schedule)
+      : null;
+    if (body) observer?.observe(body);
+    for (const card of cards()) observer?.observe(card);
+    browser.addEventListener("resize", schedule);
+    return () => {
+      browser.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      browser.removeEventListener("resize", schedule);
+      clear();
+    };
+  }, [key, enabled]);
+}
+
 /** Threads in `fetch`'s order, as cards; a resolved one becomes a line (P5). */
 export function ThreadList({
   docId,
@@ -324,6 +449,7 @@ export function ThreadList({
   replying,
   readOnly,
   revisionHref,
+  beside = false,
 }: {
   docId: string;
   threads: DocThread[];
@@ -332,30 +458,44 @@ export function ThreadList({
   replying: string | undefined;
   readOnly: boolean;
   revisionHref: (revision: number) => string;
+  /** Place each anchored card level with its quote when beside the body. */
+  beside?: boolean;
 }) {
-  // A thread resolved here stays where it was, as one line, until the page
-  // is left: the loader no longer lists it as open, and a card that
-  // vanished on Resolve would move every card under it (P4, P5).
+  const list = useRef<HTMLOListElement>(null);
+  // The loader's order, which is `fetch`'s, so a thread written here lands
+  // at its quote. A thread resolved here stays where it was, as one line,
+  // until the page is left: the loader no longer lists it as open, and a
+  // card that vanished on Resolve would move every card under it (P4, P5).
   const [shown, setShown] = useState(threads);
   useEffect(() => {
     setShown((before) => {
-      const now = new Map(threads.map((thread) => [thread.threadId, thread]));
-      const kept = before.map(
-        (thread) =>
-          now.get(thread.threadId) ?? { ...thread, state: "resolved" as const },
-      );
-      const added = threads.filter(
-        (thread) => !before.some((one) => one.threadId === thread.threadId),
-      );
-      return [...kept, ...added];
+      const open = new Set(threads.map((thread) => thread.threadId));
+      const next = [...threads];
+      before.forEach((thread, index) => {
+        if (open.has(thread.threadId)) return;
+        // After the nearest card above it that is still shown.
+        let at = 0;
+        for (let above = index - 1; above >= 0; above -= 1) {
+          const found = next.findIndex(
+            (one) => one.threadId === before[above].threadId,
+          );
+          if (found >= 0) {
+            at = found + 1;
+            break;
+          }
+        }
+        next.splice(at, 0, { ...thread, state: "resolved" as const });
+      });
+      return next;
     });
   }, [threads]);
   const number = new Map(
     markers.map((marker) => [marker.threadId, marker.number]),
   );
+  usePlacedBesideQuotes(list, shown, beside && shown.length > 0);
   if (!shown.length) return null;
   return (
-    <ol aria-label="Comments" className="doc-threads">
+    <ol aria-label="Comments" className="doc-threads" ref={list}>
       {shown.map((thread) => (
         <ThreadCard
           action={action}
@@ -393,6 +533,7 @@ function ThreadCard({
   const hydrated = useHydrated();
   const [open, setOpen] = useState(replying);
   const [text, setText] = useState("");
+  const replyForm = useRef<HTMLFormElement>(null);
   const posted = state.formData?.get("intent");
   const resolved =
     posted === "resolve"
@@ -409,7 +550,11 @@ function ThreadCard({
   const id = `thread-${thread.threadId}`;
   if (resolved)
     return (
-      <li className="doc-thread doc-thread-resolved" id={id}>
+      <li
+        className="doc-thread doc-thread-resolved"
+        data-thread={thread.threadId}
+        id={id}
+      >
         <state.Form action={action} method="post" preventScrollReset>
           <input name="thread" type="hidden" value={thread.threadId} />
           <ViaFetcher />
@@ -420,14 +565,9 @@ function ThreadCard({
           {readOnly ? null : (
             <>
               {" · "}
-              <button
-                className="doc-link-button"
-                name="intent"
-                type="submit"
-                value="reopen"
-              >
+              <Button name="intent" type="submit" value="reopen" variant="link">
                 Reopen
-              </button>
+              </Button>
             </>
           )}
         </state.Form>
@@ -437,6 +577,7 @@ function ThreadCard({
   return (
     <li
       className="doc-thread"
+      data-thread={thread.threadId}
       data-waiting={thread.waitingOn ?? undefined}
       id={id}
     >
@@ -478,13 +619,9 @@ function ThreadCard({
       {readOnly ? null : (
         <div className="doc-thread-actions">
           {open ? null : hydrated ? (
-            <button
-              className="doc-link-button"
-              onClick={() => setOpen(true)}
-              type="button"
-            >
+            <Button onClick={() => setOpen(true)} type="button" variant="link">
               + Reply
-            </button>
+            </Button>
           ) : (
             <Link preventScrollReset to={`?reply=${thread.threadId}#${id}`}>
               + Reply
@@ -498,14 +635,9 @@ function ThreadCard({
           >
             <input name="thread" type="hidden" value={thread.threadId} />
             <ViaFetcher />
-            <button
-              className="doc-link-button"
-              name="intent"
-              type="submit"
-              value="resolve"
-            >
+            <Button name="intent" type="submit" value="resolve" variant="link">
               Resolve
-            </button>
+            </Button>
           </state.Form>
           {number !== undefined ? (
             <a href={`#marker-${thread.threadId}`}>Show in text</a>
@@ -518,6 +650,7 @@ function ThreadCard({
           className="doc-reply"
           method="post"
           preventScrollReset
+          ref={replyForm}
         >
           <input name="intent" type="hidden" value="reply" />
           <input name="thread" type="hidden" value={thread.threadId} />
@@ -527,6 +660,7 @@ function ThreadCard({
             autoFocus={hydrated}
             name="body"
             onChange={(event) => setText(event.target.value)}
+            onKeyDown={sendOnModEnter(replyForm)}
             required
             rows={3}
             value={hydrated ? text : undefined}
@@ -540,7 +674,10 @@ function ThreadCard({
             </Button>
             {hydrated ? (
               <Button
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  setOpen(false);
+                  setText("");
+                }}
                 size="sm"
                 type="button"
                 variant="ghost"
@@ -577,10 +714,13 @@ export function CommentModal({
 }) {
   const navigate = useNavigate();
   const hydrated = useHydrated();
+  const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<CommentDraft>(refused?.draft ?? {});
   useEffect(() => {
-    if (refused) return;
-    setDraft(readDraft(docId) ?? {});
+    // Sending cleared the stored draft; a refusal hands it back, and the
+    // reload its message asks for must find it (ADR-0029, failure states).
+    if (refused) writeDraft(docId, refused.draft);
+    else setDraft(readDraft(docId) ?? {});
   }, [docId, refused]);
   const update = (change: CommentDraft) => {
     const next = { ...draft, ...change };
@@ -603,7 +743,11 @@ export function CommentModal({
         action={action}
         className="grid gap-3 *:m-0"
         method="post"
+        // Sent, the draft is the server's: a refusal hands it back, and a
+        // saved comment must not reopen in the next one.
+        onSubmit={() => writeDraft(docId, null)}
         preventScrollReset
+        ref={form}
       >
         <input name="intent" type="hidden" value="comment" />
         <input name="revision" type="hidden" value={revision} />
@@ -647,6 +791,7 @@ export function CommentModal({
                 ? (event) => update({ body: event.target.value })
                 : undefined
             }
+            onKeyDown={sendOnModEnter(form)}
             required
             rows={5}
             value={hydrated ? (draft.body ?? "") : undefined}

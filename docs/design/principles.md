@@ -618,10 +618,11 @@ caret rather than walking the list. `app/components/combobox.tsx` implements
 both, and `test/ui/console.spec.ts` walks the four caret keys.
 
 **Held.** Offered, with create-on-miss: `MEMORY_TYPES` plus any drifted type
-on a memory's type, and the projects and tags written across all three
-concepts (`readVocabulary` in `app/concepts/vocabulary.ts`) on the filter bar,
-every tag editor, a memory's and a to-do's project, and the skill publish
-form. A pointer's kind offers `TODO_REF_KINDS` with what each one means. The
+on a memory's type, and the projects and tags written on skills, memories,
+to-dos, the library and docs (`readVocabulary` in `app/concepts/vocabulary.ts`)
+on the filter bar, every tag editor, every project field, and the skill publish
+form. A project field is `ProjectField` in `app/components/project-field.tsx`
+on every page that has one, so it looks and behaves the same everywhere. A pointer's kind offers `TODO_REF_KINDS` with what each one means. The
 to-do composer suggests keys, facet values and tags for the word at the caret.
 `test/ui/console.spec.ts` picks an offered value in each.
 

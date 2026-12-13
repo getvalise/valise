@@ -18,7 +18,11 @@ const buttonVariants = cva(
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost:
           "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
-        link: "text-primary underline-offset-4 hover:underline",
+        // The console's one text button: an action that reads as a link in
+        // running text or a card (Reply, Resolve, Reopen). It inherits the
+        // surrounding size and colour, keeps a 24px target (V6) and never
+        // takes a fill, on hover or otherwise.
+        link: "cursor-pointer font-normal text-inherit [font-size:inherit] underline underline-offset-3 hover:decoration-2",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",
@@ -31,6 +35,14 @@ const buttonVariants = cva(
         "icon-lg": "size-10",
       },
     },
+    // After size, so a text button drops the box's height and padding
+    // whatever size it is given.
+    compoundVariants: [
+      {
+        variant: "link",
+        class: "h-auto min-h-[24px] rounded-none p-0 has-[>svg]:px-0",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

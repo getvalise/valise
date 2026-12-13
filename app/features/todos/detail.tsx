@@ -13,6 +13,7 @@ import { LeaseCountdown } from "~/components/lease-countdown";
 import { offer } from "~/components/list-filters";
 import { Markdown } from "~/components/markdown";
 import { Modal } from "~/components/modal";
+import { ProjectField } from "~/components/project-field";
 import { QuickAddInput } from "~/components/quick-add";
 import {
   asksToReconcile,
@@ -196,39 +197,17 @@ export function TodoDetail({
           <div>
             <dt>Project</dt>
             <dd>
-              <Editable
+              <ProjectField
                 {...field("project")}
-                defaultValue={project ?? ""}
-                editor={
-                  <Combobox
-                    autoFocus
-                    creatable
-                    defaultValue={project ?? ""}
-                    label="Project"
-                    name="value"
-                    openOnFocus={false}
-                    options={offer(vocabulary.projects)}
-                  />
-                }
-                empty={project ? undefined : "Add a project"}
-                label="Project"
-              >
-                {/* A span, as the held copy under the editor is: the chip
-                    then sits on the same line box open or closed (P6). */}
-                {project ? (
-                  <span>
-                    <ProjectChip
-                      href={listHref("/todos", {
-                        ...filters,
-                        page: undefined,
-                        project,
-                      })}
-                      preventScrollReset
-                      project={project}
-                    />
-                  </span>
-                ) : null}
-              </Editable>
+                href={listHref("/todos", {
+                  ...filters,
+                  page: undefined,
+                  project: project ?? undefined,
+                })}
+                preventScrollReset
+                project={project ?? null}
+                projects={vocabulary.projects}
+              />
             </dd>
           </div>
           <div>

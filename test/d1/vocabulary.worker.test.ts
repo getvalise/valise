@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
+import { createDoc } from "~/concepts/docs";
 import { archiveMemory, saveMemory } from "~/concepts/memories";
 import { publishSkill } from "~/concepts/skills";
 import { createTodo } from "~/concepts/todos";
@@ -16,6 +17,8 @@ const provenance = {
 afterEach(async () => {
   for (const table of [
     "search_docs",
+    "doc_revisions",
+    "docs",
     "todos",
     "memory_revisions",
     "skill_versions",
@@ -65,6 +68,19 @@ describe("readVocabulary", () => {
       "skills-only",
     ]);
     expect(vocabulary.projects).toEqual(["valise", "tools"]);
+  });
+
+  it("offers what a doc was filed under, so a doc's fields offer it back", async () => {
+    await createDoc(
+      db,
+      { title: "Plan", body: "Text.", project: "plans", tags: ["roadmap"] },
+      "agent",
+      provenance,
+    );
+    expect(await readVocabulary(db, "local")).toEqual({
+      projects: ["plans"],
+      tags: ["roadmap"],
+    });
   });
 
   it("leaves out what was archived, and a record with no project", async () => {

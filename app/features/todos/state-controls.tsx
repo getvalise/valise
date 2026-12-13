@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { editKey, useEditMode, ViaFetcher } from "~/components/editable";
 import { Icon } from "~/components/icon";
 import { Mentions } from "~/components/mention";
+import { Button } from "~/components/ui/button";
 import { type ListFilters, listHref } from "~/concepts/list-filters";
 import { withMentionTitles } from "~/concepts/mentions";
 import { type ConsoleTodo } from "~/concepts/todos";
@@ -173,19 +174,22 @@ export function Blocker({
         className="todo-state todo-state-actions"
         inert={open}
       >
-        <Link
-          className="ghost-link"
-          onClick={start}
-          preventScrollReset
-          to={listHref("/todos", filters, { edit: editKey(todo.id, "state") })}
-        >
-          Block this
-        </Link>
+        <Button asChild variant="link">
+          <Link
+            onClick={start}
+            preventScrollReset
+            to={listHref("/todos", filters, {
+              edit: editKey(todo.id, "state"),
+            })}
+          >
+            Block this
+          </Link>
+        </Button>
         {/* Canceling is one press and Reopen undoes it, so it asks for
             nothing (P5). A reason goes in a comment. */}
         <StateButton
           back={closed}
-          className="ghost-link"
+          text
           filters={filters}
           form={RowForm}
           label="Cancel to-do"
@@ -293,7 +297,6 @@ export function EndedLine({
       </span>
       <StateButton
         {...shared}
-        className="ghost small"
         label="Reopen"
         next="pending"
         note={`reopened a ${state} to-do from the console`}
@@ -301,7 +304,6 @@ export function EndedLine({
       {state === "failed" ? (
         <StateButton
           {...shared}
-          className="ghost small"
           label="Cancel to-do"
           next="canceled"
           note="canceled from the console"
@@ -321,7 +323,7 @@ function StateButton({
   next,
   note,
   label,
-  className,
+  text = false,
 }: {
   todo: ConsoleTodo;
   filters: ListFilters;
@@ -331,7 +333,8 @@ function StateButton({
   next: "pending" | "canceled";
   note: string;
   label: string;
-  className: string;
+  /** The text button, beside Block this; otherwise a small ghost button. */
+  text?: boolean;
 }) {
   return (
     <RowForm
@@ -345,13 +348,23 @@ function StateButton({
       <input name="id" type="hidden" value={todo.id} />
       <input name="state" type="hidden" value={next} />
       <input name="note" type="hidden" value={note} />
-      <button
-        aria-label={`${label}: ${todo.title}`}
-        className={className}
-        type="submit"
-      >
-        {label}
-      </button>
+      {text ? (
+        <Button
+          aria-label={`${label}: ${todo.title}`}
+          type="submit"
+          variant="link"
+        >
+          {label}
+        </Button>
+      ) : (
+        <button
+          aria-label={`${label}: ${todo.title}`}
+          className="ghost small"
+          type="submit"
+        >
+          {label}
+        </button>
+      )}
     </RowForm>
   );
 }

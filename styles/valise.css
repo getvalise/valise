@@ -263,6 +263,14 @@
       grid-template-columns: minmax(0, 68ch) minmax(17rem, 21rem);
       gap: calc(var(--space-unit) * 10);
     }
+    /* Beside the body, a card drops to its quote by the offset the reader
+       measured. The offset applies only here, so when a pane narrows the
+       page and the rail stacks, it goes in the same layout pass that the
+       pane's hold measures, not a frame later. ADR-0029, amendment of
+       2026-12-13. */
+    .doc-threads > li {
+      margin-top: var(--placed, 0px);
+    }
   }
   @container doc-frame (width < 61.25rem) {
     .doc-aside {
@@ -291,12 +299,6 @@
   }
   .doc-archived {
     font-weight: 600;
-  }
-  .doc-details {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: calc(var(--space-unit) * 3);
   }
   .doc-refs {
     list-style: none;
@@ -412,9 +414,13 @@
       padding-bottom: 4rem;
     }
   }
+  /* Each grid down the rail takes its column's width, not its widest
+     unbreakable run: an auto track grows to a code block's longest line and
+     pushes the rail past the window, as .doc-article's comment says. */
   .doc-aside {
     min-width: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: calc(var(--space-unit) * 4);
     align-content: start;
   }
@@ -427,6 +433,7 @@
     margin: 0;
     padding: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: calc(var(--space-unit) * 3);
   }
   .doc-thread {
@@ -435,6 +442,7 @@
     background: var(--card);
     padding: calc(var(--space-unit) * 3);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: calc(var(--space-unit) * 2);
     font-size: 0.93rem;
     scroll-margin-top: 1rem;
@@ -469,6 +477,14 @@
     color: var(--brand-ink);
     margin-right: 0.4em;
   }
+  /* A block of code scrolls inside the card; a long path in running text
+     breaks rather than widening it. */
+  .doc-comment pre {
+    overflow-x: auto;
+  }
+  .doc-comment :not(pre) > code {
+    overflow-wrap: anywhere;
+  }
   .doc-comment .prose > :first-child {
     margin-top: 0;
   }
@@ -486,17 +502,6 @@
     gap: calc(var(--space-unit) * 3);
     font-size: 0.85rem;
     align-items: center;
-  }
-  .doc-link-button {
-    background: none;
-    border: 0;
-    padding: 0;
-    min-height: 24px;
-    color: inherit;
-    font: inherit;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    cursor: pointer;
   }
   .doc-reply,
   .doc-form-actions {
@@ -2285,8 +2290,7 @@
  * reader, as Editable's own field carries an aria-label and no visible one.
  */
   .tag-input .combobox > label,
-  .editable.editing > .combobox > label,
-  .todo-card .editable-form > .combobox > label {
+  .editable-form > .combobox > label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -4680,7 +4684,6 @@
     padding: 0;
   }
 
-  .list-controls .ghost-link,
   .list-controls .sorts a {
     display: inline-flex;
     align-items: center;
@@ -7710,25 +7713,6 @@
     padding: calc(var(--space-unit) * 2);
     background: var(--paper);
     outline: 1px solid var(--rule);
-  }
-
-  .ghost-link {
-    color: var(--ink-3);
-    font-size: 0.8125rem;
-  }
-
-  /* The same quiet action as a button, where it posts a form. */
-  button.ghost-link {
-    min-height: 24px;
-    padding: 0;
-    border: 0;
-    background: none;
-    cursor: pointer;
-  }
-
-  button.ghost-link:hover {
-    color: var(--ink);
-    text-decoration: underline;
   }
 
   /* A fact's value may now be an editable, which must not inherit the label. */

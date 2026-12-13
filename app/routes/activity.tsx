@@ -2,6 +2,7 @@ import { Form, Link } from "react-router";
 import { Icon, type IconName } from "~/components/icon";
 import { ItemList, ItemRow } from "~/components/item-list";
 import { ApplicationShell, Empty, ProjectChip } from "~/components/ui";
+import { Button } from "~/components/ui/button";
 import { authorLabel } from "~/concepts/agent-names";
 import {
   groupTrail,
@@ -67,9 +68,9 @@ export default function Activity({ loaderData }: Route.ComponentProps) {
         </label>
         <button type="submit">Show</button>
         {window.day || window.project ? (
-          <Link className="ghost-link" to="/activity">
-            Last {TRAIL_DAYS} days, every project
-          </Link>
+          <Button asChild variant="link">
+            <Link to="/activity">Last {TRAIL_DAYS} days, every project</Link>
+          </Button>
         ) : null}
       </Form>
 

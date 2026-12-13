@@ -1,29 +1,34 @@
-/** The owner's written vocabulary, including library categories/collections. P9, ADR-0016. */
+/**
+ * The owner's written vocabulary across skills, memories, to-dos, the library
+ * and docs, including library categories/collections. P9, ADR-0016.
+ */
 export type Vocabulary = { projects: string[]; tags: string[] };
 
 export async function readVocabulary(
   db: D1Database,
   userId: string,
 ): Promise<Vocabulary> {
+  // D1 refuses a compound SELECT of more than five terms, so the six
+  // record tables are read as two compounds of three.
+  const records = (column: string) => `
+      SELECT ${column} FROM (
+        SELECT ${column} FROM skills WHERE user_id = ?1 AND deleted_at IS NULL
+        UNION ALL SELECT ${column} FROM memories WHERE user_id = ?1 AND deleted_at IS NULL
+        UNION ALL SELECT ${column} FROM todos WHERE user_id = ?1
+      )
+      UNION ALL SELECT ${column} FROM (
+        SELECT ${column} FROM assets WHERE user_id = ?1 AND archived_at IS NULL AND state = 'ready'
+          AND (expires_at IS NULL OR expires_at > unixepoch())
+        UNION ALL SELECT ${column} FROM sources WHERE user_id = ?1 AND archived_at IS NULL
+        UNION ALL SELECT ${column} FROM docs WHERE user_id = ?1 AND archived_at IS NULL
+      )`;
   const [projects, tags] = await db.batch<{ value: string }>([
     db
-      .prepare(`SELECT project AS value FROM (
-      SELECT project FROM skills WHERE user_id = ?1 AND deleted_at IS NULL
-      UNION ALL SELECT project FROM memories WHERE user_id = ?1 AND deleted_at IS NULL
-      UNION ALL SELECT project FROM todos WHERE user_id = ?1
-      UNION ALL SELECT project FROM assets WHERE user_id = ?1 AND archived_at IS NULL AND state = 'ready'
-        AND (expires_at IS NULL OR expires_at > unixepoch())
-      UNION ALL SELECT project FROM sources WHERE user_id = ?1 AND archived_at IS NULL
+      .prepare(`SELECT project AS value FROM (${records("project")}
     ) WHERE project IS NOT NULL AND project <> '' GROUP BY project ORDER BY COUNT(*) DESC, project`)
       .bind(userId),
     db
-      .prepare(`SELECT tag.value AS value FROM (
-      SELECT tags_json FROM skills WHERE user_id = ?1 AND deleted_at IS NULL
-      UNION ALL SELECT tags_json FROM memories WHERE user_id = ?1 AND deleted_at IS NULL
-      UNION ALL SELECT tags_json FROM todos WHERE user_id = ?1
-      UNION ALL SELECT tags_json FROM assets WHERE user_id = ?1 AND archived_at IS NULL AND state = 'ready'
-        AND (expires_at IS NULL OR expires_at > unixepoch())
-      UNION ALL SELECT tags_json FROM sources WHERE user_id = ?1 AND archived_at IS NULL
+      .prepare(`SELECT tag.value AS value FROM (${records("tags_json")}
     ) AS record, json_each(record.tags_json) AS tag
     WHERE tag.value <> '' GROUP BY tag.value ORDER BY COUNT(*) DESC, tag.value`)
       .bind(userId),
