@@ -318,6 +318,48 @@ is the override to `pending`.
 The coordinator's SQLite `coordinator_todos.state` is untyped text, so it needs
 no migration. `test/mcp/todo-outcomes.worker.test.ts` covers each path.
 
+## Amendment, 2026-12-26: the coordinator recovers from a lost D1 reply
+
+A claim or an override commits its fencing token to D1 before the local write.
+When the reply was lost, or the object was evicted in between, D1 held N+1 and
+the coordinator N. Every later claim, override and close computed N+1, which
+the `fencing_token < N+1` guard refused, and the holder of N was refused too.
+The to-do answered `stale fencing token` to everyone until the coordinator's
+storage was lost.
+
+The coordinator now adopts D1's row when that row's token is higher than the
+local one. Only a claim or an override raises the token, so a higher one is a
+transition that committed. At an equal or lower token the local row stays,
+because D1 lags it. A row with a holder is adopted as `claimed` whatever its
+`state` column says: an ordinary claim writes the holder with the fence and
+leaves the state to the mirror. The adopted row is queued for the mirror and
+its expiry sets the alarm. What it replaces (a lease, a queued mirror, a lapsed
+holder) carried a token D1 already refuses.
+
+An agent whose claim reply was lost claims again and gets the committed token
+back, under the 2026-11-24 rule for a holder's own live lease. Everyone else is
+refused with that holder named until the lease ends. A to-do in
+`uncertain_reopens` is not adopted; the console's retry still settles it
+(ADR-0018). A claim that finds the to-do closed between its two reads is
+refused with a request to claim again, because a reopen needs exclusive
+admission.
+
+A mirror leaves the queue once D1 shows its generation or a later one. It used
+to leave only at the generation the flush had read at its start, so a to-do
+that changed during a flush, or a mirror whose reply was lost, stayed queued
+and set the alarm one second ahead without end.
+
+The alarm catches each to-do's failure and always sets the next alarm. An
+expiry or a mirror that D1 refuses is tried again after 60 seconds, and one
+that throws after 10. The retry time is stored on that to-do's own row
+(`coordinator_todos.release_retry_at`, `mirror_queue.retry_at`), so other
+leases expire on time, and the to-do's next transition clears it. A mirror
+that throws no longer fails the console override that flushed it: the override
+has already committed.
+
+`test/mcp/todo-transition-races.worker.test.ts` covers the lost replies, both
+mirror races, and the alarm under refused and throwing writes.
+
 ## Consequences
 
 ADR-0018 extends the per-ticket FIFO with shared readiness/exclusive graph

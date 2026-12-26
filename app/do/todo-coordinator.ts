@@ -67,6 +67,12 @@ type CoordinatorTodo = {
 /** The lease a revival grants, the same default a claim gets. */
 const DEFAULT_LEASE_SECONDS = 30 * 60;
 
+/** The wait after D1 refused a write: asked again at once, it refuses again. */
+const REFUSED_RETRY_SECONDS = 60;
+
+/** The wait after a write threw, when D1 may be back shortly. */
+const FAILED_RETRY_SECONDS = 10;
+
 const LOCAL_COLUMNS = `todo_id as todoId, state, lease_holder as leaseHolder,
   holder_session as holderSession, lease_expires_at as leaseExpiresAt,
   fencing_token as fencingToken, mirror_generation as mirrorGeneration,
@@ -134,6 +140,10 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
       return this.graph.run(reopening, async () => {
         const todo = await this.load(todoId);
         if (todo === null) return missing();
+        // The second read can adopt a close whose reply was lost. Reopening
+        // it needs the exclusive admission this call did not take.
+        if (todo.state === "done" && !reopening)
+          return conflict(todo, "todo is done; claim it again to reopen it");
         const live = todo.state === "claimed" && !isExpired(todo, nowSeconds());
         // The holder claiming again lost its token, to a compaction or a
         // restart. It gets the same token back and a renewed lease, not a
@@ -1046,37 +1056,65 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
     );
   }
 
+  /**
+   * One to-do's failure stays its own: every step catches per to-do, and the
+   * next alarm is set whatever happened, because without one nothing expires
+   * until another call reaches this object.
+   */
   async alarm(): Promise<void> {
     this.userId;
-    await this.flushMirrors();
-    const now = nowSeconds();
-    const expired = this.ctx.storage.sql
-      .exec<CoordinatorTodo>(
-        `SELECT ${LOCAL_COLUMNS}
-           FROM coordinator_todos
-          WHERE state = 'claimed' AND lease_expires_at <= ?`,
-        now,
-      )
-      .toArray();
-    for (const todo of expired) {
-      await this.serialize(todo.todoId, async () => {
-        // The scan predates waiting for an in-flight transition. A renewal,
-        // re-claim or override may already have replaced this expired lease.
-        const current = this.read(todo.todoId);
-        if (current?.state !== "claimed" || !isExpired(current, nowSeconds()))
-          return;
-        await this.releaseClaim(
-          current.todoId,
-          current.leaseHolder ?? "system",
-          current.fencingToken,
-          "lease expired",
-          null,
-          true,
-        );
-      });
+    try {
+      await this.flushMirrors();
+      const now = nowSeconds();
+      const expired = this.ctx.storage.sql
+        .exec<{ todoId: string }>(
+          `SELECT todo_id as todoId
+             FROM coordinator_todos
+            WHERE state = 'claimed' AND lease_expires_at <= ?
+              AND COALESCE(release_retry_at, 0) <= ?`,
+          now,
+          now,
+        )
+        .toArray();
+      for (const { todoId } of expired)
+        await this.serialize(todoId, () => this.expire(todoId));
+      await this.flushMirrors();
+    } finally {
+      await this.scheduleNextAlarm();
     }
-    await this.flushMirrors();
-    await this.scheduleNextAlarm();
+  }
+
+  /** Releases an expired lease, or puts its next attempt off. */
+  private async expire(todoId: string): Promise<void> {
+    // The scan predates waiting for an in-flight transition. A renewal,
+    // re-claim or override may already have replaced this expired lease.
+    const current = this.read(todoId);
+    if (current?.state !== "claimed" || !isExpired(current, nowSeconds()))
+      return;
+    let retrySeconds = REFUSED_RETRY_SECONDS;
+    try {
+      const released = await this.releaseClaim(
+        todoId,
+        current.leaseHolder ?? "system",
+        current.fencingToken,
+        "lease expired",
+        null,
+        true,
+      );
+      if (released.ok) return;
+    } catch (error) {
+      console.error("todo expiry failed", todoId, error);
+      retrySeconds = FAILED_RETRY_SECONDS;
+    }
+    // Only the lease that was refused waits. A refusal that adopted D1's row
+    // left a higher token here, and that row keeps its own expiry.
+    this.ctx.storage.sql.exec(
+      `UPDATE coordinator_todos SET release_retry_at = ?
+        WHERE todo_id = ? AND state = 'claimed' AND fencing_token = ?`,
+      nowSeconds() + retrySeconds,
+      todoId,
+      current.fencingToken,
+    );
   }
 
   async resetForDevelopment(): Promise<void> {
@@ -1149,19 +1187,33 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
         this.ctx.storage.sql.exec(
           `ALTER TABLE coordinator_todos ADD COLUMN ${column} TEXT`,
         );
+    // When a refused expiry is tried again. `write` replaces the whole row
+    // without naming it, so any transition clears it.
+    if (!columns.includes("release_retry_at"))
+      this.ctx.storage.sql.exec(
+        "ALTER TABLE coordinator_todos ADD COLUMN release_retry_at INTEGER",
+      );
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS mirror_queue (
         todo_id TEXT PRIMARY KEY,
-        mirror_generation INTEGER NOT NULL
+        mirror_generation INTEGER NOT NULL,
+        retry_at INTEGER
       )
     `);
+    const queueColumns = this.ctx.storage.sql
+      .exec<{ name: string }>("PRAGMA table_info(mirror_queue)")
+      .toArray()
+      .map((column) => column.name);
+    if (!queueColumns.includes("retry_at"))
+      this.ctx.storage.sql.exec(
+        "ALTER TABLE mirror_queue ADD COLUMN retry_at INTEGER",
+      );
   }
 
   private async load(todoId: string): Promise<CoordinatorTodo | null> {
-    const userId = this.userId;
-    let stored: CoordinatorTodo | null;
+    this.userId;
     try {
-      stored = this.read(todoId);
+      this.read(todoId);
     } catch (error) {
       if (
         !(error instanceof Error) ||
@@ -1170,11 +1222,14 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
         throw error;
       }
       this.migrate();
-      stored = this.read(todoId);
     }
     // D1 owns identity, not the live lease. Check even a cached row so a
     // restore cannot leave this atom coordinating another user's to-do.
-    const source = await this.env.DB.prepare(
+    return this.reconcile(todoId, await this.readSource(todoId));
+  }
+
+  private readSource(todoId: string): Promise<CoordinatorTodo | null> {
+    return this.env.DB.prepare(
       `SELECT todo_id as todoId, state, lease_holder as leaseHolder,
                 holder_session as holderSession,
                 lease_expires_at as leaseExpiresAt, fencing_token as fencingToken,
@@ -1182,15 +1237,34 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
                 completed_at as completedAt
            FROM todos WHERE todo_id = ? AND user_id = ?`,
     )
-      .bind(todoId, userId)
+      .bind(todoId, this.userId)
       .first<CoordinatorTodo>();
+  }
+
+  /** Settles the local row against the D1 row just read, and returns it. */
+  private async reconcile(
+    todoId: string,
+    source: CoordinatorTodo | null,
+  ): Promise<CoordinatorTodo | null> {
     if (source === null) {
       this.forget(todoId);
       return null;
     }
     // Another RPC can advance the lease while the ownership read is in flight.
-    stored = this.read(todoId);
-    if (stored !== null) return stored;
+    const stored = this.read(todoId);
+    if (stored !== null) {
+      // The token orders the two. At the same token the local row is the
+      // newer one and D1 lags it. A higher token in D1 is a claim or an
+      // override that committed there and whose reply never got back, so
+      // nothing still held here can be written again. An uncertain reopen
+      // keeps waiting for the console to settle it (ADR-0018).
+      if (
+        source.fencingToken <= stored.fencingToken ||
+        this.isUncertain(todoId)
+      )
+        return stored;
+      return this.adopt(source, stored);
+    }
     this.ctx.storage.sql.exec(
       `INSERT OR IGNORE INTO coordinator_todos
         (todo_id, state, lease_holder, holder_session, lease_expires_at,
@@ -1207,6 +1281,31 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
       source.completedAt,
     );
     return this.read(todoId);
+  }
+
+  /**
+   * Takes over a transition D1 committed without this object. An ordinary
+   * claim writes the holder with the fence and leaves the state to the
+   * mirror, so a row with a holder is a claim whatever state D1 shows.
+   */
+  private async adopt(
+    source: CoordinatorTodo,
+    stored: CoordinatorTodo,
+  ): Promise<CoordinatorTodo> {
+    const held = source.leaseHolder !== null;
+    const adopted: CoordinatorTodo = {
+      ...source,
+      state: held ? "claimed" : source.state,
+      blockedOn: held ? null : source.blockedOn,
+      completedAt: held ? null : source.completedAt,
+      mirrorGeneration:
+        Math.max(stored.mirrorGeneration, source.mirrorGeneration) + 1,
+      lapsedHolder: null,
+      lapsedSession: null,
+    };
+    this.queueMirror(adopted);
+    await this.scheduleNextAlarm();
+    return adopted;
   }
 
   private read(todoId: string): CoordinatorTodo | null {
@@ -1444,64 +1543,94 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
     this.ctx.storage.sql.exec(
       `INSERT INTO mirror_queue (todo_id, mirror_generation)
        VALUES (?, ?)
-       ON CONFLICT(todo_id) DO UPDATE SET mirror_generation = excluded.mirror_generation`,
+       ON CONFLICT(todo_id) DO UPDATE
+         SET mirror_generation = excluded.mirror_generation, retry_at = NULL`,
       todo.todoId,
       todo.mirrorGeneration,
     );
   }
 
+  /** Never throws for D1: a mirror that failed stays queued for the alarm. */
   private async flushMirrors(): Promise<void> {
     const queued = this.ctx.storage.sql
-      .exec<{ todoId: string; mirrorGeneration: number }>(
-        `SELECT todo_id as todoId, mirror_generation as mirrorGeneration
-           FROM mirror_queue`,
+      .exec<{ todoId: string }>(
+        `SELECT todo_id as todoId
+           FROM mirror_queue
+          WHERE COALESCE(retry_at, 0) <= ?`,
+        nowSeconds(),
       )
       .toArray();
-    for (const queuedTodo of queued) {
-      const todo = this.read(queuedTodo.todoId);
+    for (const { todoId } of queued) {
+      // Read now, not with the queue: the to-do may have moved on while an
+      // earlier mirror was in flight.
+      const todo = this.read(todoId);
       if (todo === null) {
         this.ctx.storage.sql.exec(
           "DELETE FROM mirror_queue WHERE todo_id = ?",
-          queuedTodo.todoId,
+          todoId,
         );
         continue;
       }
-      const updatedAt = nowSeconds();
-      const result = await this.env.DB.prepare(
-        `UPDATE todos
-            SET state = ?, lease_holder = ?, holder_session = ?,
-                lease_expires_at = ?, blocked_on = ?, completed_at = ?,
-                updated_at = ?, mirror_generation = ?
-          WHERE todo_id = ? AND user_id = ? AND fencing_token = ? AND mirror_generation < ?`,
-      )
-        .bind(
-          todo.state,
-          todo.leaseHolder,
-          todo.holderSession,
-          todo.leaseExpiresAt,
-          todo.blockedOn,
-          todo.completedAt,
-          updatedAt,
-          todo.mirrorGeneration,
-          todo.todoId,
-          this.userId,
-          todo.fencingToken,
-          todo.mirrorGeneration,
-        )
-        .run();
-      if (result.meta.changes !== 1) {
-        // Discard missing/foreign cached rows rather than retrying their
-        // mirrors forever. Owned rows retain the usual fence/retry behavior.
-        await this.load(todo.todoId);
-        continue;
+      let retrySeconds = REFUSED_RETRY_SECONDS;
+      try {
+        if (await this.mirror(todo)) {
+          this.ctx.storage.sql.exec(
+            `DELETE FROM mirror_queue
+              WHERE todo_id = ? AND mirror_generation <= ?`,
+            todoId,
+            todo.mirrorGeneration,
+          );
+          continue;
+        }
+      } catch (error) {
+        console.error("todo mirror failed", todoId, error);
+        retrySeconds = FAILED_RETRY_SECONDS;
       }
+      // A newer generation, queued meanwhile or by adopting D1's row, does
+      // not wait.
       this.ctx.storage.sql.exec(
-        `DELETE FROM mirror_queue
-          WHERE todo_id = ? AND mirror_generation = ?`,
-        queuedTodo.todoId,
-        queuedTodo.mirrorGeneration,
+        `UPDATE mirror_queue SET retry_at = ?
+          WHERE todo_id = ? AND mirror_generation <= ?`,
+        nowSeconds() + retrySeconds,
+        todoId,
+        todo.mirrorGeneration,
       );
     }
+  }
+
+  /** Whether D1 now shows this generation of the to-do, or a later one. */
+  private async mirror(todo: CoordinatorTodo): Promise<boolean> {
+    const result = await this.env.DB.prepare(
+      `UPDATE todos
+          SET state = ?, lease_holder = ?, holder_session = ?,
+              lease_expires_at = ?, blocked_on = ?, completed_at = ?,
+              updated_at = ?, mirror_generation = ?
+        WHERE todo_id = ? AND user_id = ? AND fencing_token = ? AND mirror_generation < ?`,
+    )
+      .bind(
+        todo.state,
+        todo.leaseHolder,
+        todo.holderSession,
+        todo.leaseExpiresAt,
+        todo.blockedOn,
+        todo.completedAt,
+        nowSeconds(),
+        todo.mirrorGeneration,
+        todo.todoId,
+        this.userId,
+        todo.fencingToken,
+        todo.mirrorGeneration,
+      )
+      .run();
+    if (result.meta.changes === 1) return true;
+    // Discards a missing or foreign row, and adopts a newer one.
+    const source = await this.readSource(todo.todoId);
+    await this.reconcile(todo.todoId, source);
+    return (
+      source !== null &&
+      source.fencingToken === todo.fencingToken &&
+      source.mirrorGeneration >= todo.mirrorGeneration
+    );
   }
 
   private async d1Conflict(todoId: string): Promise<TodoFailure> {
@@ -1512,20 +1641,22 @@ export class TodoCoordinator extends DurableObject<CoordinatorEnv> {
   }
 
   private async scheduleNextAlarm(): Promise<void> {
+    // A deferred release or mirror moves only its own row's time.
     const nextLease = this.ctx.storage.sql
-      .exec<{ leaseExpiresAt: number }>(
-        `SELECT MIN(lease_expires_at) as leaseExpiresAt
+      .exec<{ at: number | null }>(
+        `SELECT MIN(MAX(lease_expires_at, COALESCE(release_retry_at, 0))) as at
            FROM coordinator_todos
           WHERE state = 'claimed'`,
       )
-      .toArray()[0];
-    const hasMirror = this.ctx.storage.sql
-      .exec<{ count: number }>("SELECT COUNT(*) as count FROM mirror_queue")
-      .toArray()[0]?.count;
-    const retryAt = hasMirror ? Date.now() + 1000 : undefined;
-    const leaseAt = nextLease?.leaseExpiresAt
-      ? nextLease.leaseExpiresAt * 1000
-      : undefined;
+      .one().at;
+    const nextMirror = this.ctx.storage.sql
+      .exec<{ at: number | null }>(
+        "SELECT MIN(COALESCE(retry_at * 1000, ?)) as at FROM mirror_queue",
+        Date.now() + 1000,
+      )
+      .one().at;
+    const retryAt = nextMirror ?? undefined;
+    const leaseAt = nextLease ? nextLease * 1000 : undefined;
     const next = [retryAt, leaseAt]
       .filter((value): value is number => value !== undefined)
       .reduce<number | undefined>(

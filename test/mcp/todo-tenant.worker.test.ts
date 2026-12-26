@@ -168,7 +168,7 @@ describe("coordinator tenant identity", () => {
       await runInDurableObject(other.stub, async (_instance, state) => {
         if (queued) {
           state.storage.sql.exec(
-            "INSERT INTO mirror_queue VALUES (?, 2)",
+            "INSERT INTO mirror_queue (todo_id, mirror_generation) VALUES (?, 2)",
             owner.id,
           );
         }
