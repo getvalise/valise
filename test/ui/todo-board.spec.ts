@@ -563,7 +563,7 @@ test("a canceled to-do leaves the board for a link at Done's foot; a failed one 
   browser,
   baseURL,
 }) => {
-  const { board, prefix, project } = seed(baseURL!);
+  const { board, project } = seed(baseURL!);
   await goto(page, board);
   const [canceled, failed] = await idsIn(column(page, 0));
   const done = await cards(column(page, 5)).count();
@@ -611,7 +611,6 @@ test("a canceled to-do leaves the board for a link at Done's foot; a failed one 
     baseURL!,
     `SELECT title FROM todos WHERE todo_id = '${canceled}'`,
   );
-  expect(prefix).toBeTruthy();
   await page.goto(
     `/todos?project=${project}&done=show&q=${encodeURIComponent(title)}`,
   );
