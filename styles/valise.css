@@ -803,6 +803,30 @@
     }
   }
 
+  /* Focused only by "Skip to content"; the next Tab shows where it went. */
+  .workspace-inset:focus {
+    outline: none;
+  }
+
+  /* The first focusable element on every page, drawn only while focused.
+     Moved off screen rather than hidden, so it stays in the tab order. */
+  .skip-link {
+    position: fixed;
+    top: calc(var(--space-unit) * 2);
+    left: calc(var(--space-unit) * 2);
+    z-index: 60;
+    padding: calc(var(--space-unit) * 2) calc(var(--space-unit) * 4);
+    border-radius: var(--radius);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 600;
+    transform: translateY(-200%);
+  }
+
+  .skip-link:focus {
+    transform: none;
+  }
+
   .workspace-inset > .workspace {
     width: 100%;
     max-width: 72rem;
@@ -1281,6 +1305,29 @@
     margin-block-end: 1.5rem;
     padding: 1rem;
     min-width: 0;
+  }
+
+  /* No core yet: one line, so the list below starts where /docs' does. */
+  .core-memory-empty {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-block-end: 0;
+    padding: 0.5rem 1rem;
+  }
+
+  .core-memory-empty > h2 {
+    margin: 0;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+
+  .core-memory-empty > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    margin-inline-start: auto;
+    font-size: 0.875rem;
   }
 
   .core-memory-head {
@@ -4751,12 +4798,6 @@
   /* ------------------------------------------------------------ activity --- */
 
   /* One list of sessions; a day heading opens the first session of its day. */
-  .activity-filters {
-    align-items: end;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-  }
-
   .activity-trail,
   .activity-run ul {
     margin: 0;
@@ -6055,17 +6096,23 @@
     font-size: 0.75rem;
   }
 
-  /* A chip is shorter than 24px; its hit area is not, and takes no space. P10. */
-  a.tag {
+  /* A chip, a type and a host link are shorter than 24px; their hit areas are
+     not, and take no space. P10. */
+  a.tag,
+  a.facet,
+  .library-host-link {
     position: relative;
   }
 
-  a.tag::after {
+  a.tag::after,
+  a.facet::after,
+  .library-host-link::after {
     content: "";
     position: absolute;
     top: 50%;
     right: 0;
     left: 0;
+    min-width: 24px;
     height: 24px;
     transform: translateY(-50%);
   }

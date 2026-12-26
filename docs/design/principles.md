@@ -51,6 +51,11 @@ Three columns: the sidebar, the content, and a detail pane on the right.
   over the page on hover or keyboard focus and can be pinned (cookie
   `sidebar_state`, ⌘B). Opening it moves nothing: not the page, not its own
   icons. `test/ui/sidebar.spec.ts`.
+- "Skip to content" is the first focusable element on every console page,
+  drawn only while it has focus. It moves focus to the content column
+  (`#content`), so a keyboard user passes the sidebar in one press
+  ([WCAG 2.4.1](https://www.w3.org/WAI/WCAG22/Understanding/bypass-blocks.html)).
+  `test/ui/sidebar.spec.ts`.
 - Every item list has the same parts, in the same order: the page header
   (title and lede), the toolbar (`app/components/list-toolbar.tsx`: search, a
   faceted filter per column, Reset, the list's own view controls on the right),
@@ -622,7 +627,9 @@ on a memory's type, and the projects and tags written on skills, memories,
 to-dos, the library and docs (`readVocabulary` in `app/concepts/vocabulary.ts`)
 on the filter bar, every tag editor, every project field, and the skill publish
 form. A project field is `ProjectField` in `app/components/project-field.tsx`
-on every page that has one, so it looks and behaves the same everywhere. A pointer's kind offers `TODO_REF_KINDS` with what each one means. The
+on every page that has one, so it looks and behaves the same everywhere. Activity
+filters by the same projects through the shared toolbar's facet, not a text
+box, where a typo read as an empty trail. A pointer's kind offers `TODO_REF_KINDS` with what each one means. The
 to-do composer suggests keys, facet values and tags for the word at the caret.
 `test/ui/console.spec.ts` picks an offered value in each.
 
@@ -680,7 +687,12 @@ is P8.
 **Held.** `test/ui/console.spec.ts` measures the pen's computed opacity in a
 fine-pointer and a coarse-pointer context and asserts every hit area is at
 least 24×24 in both. `.check-circle::after` and `.task-box::after` carry the
-24px area around marks of 18px and 14px, taking no layout space.
+24px area around marks of 18px and 14px, taking no layout space. A tag, a
+memory's type link (`a.facet`) and a bookmark's host link carry the same area,
+because each sits on a row that is itself a link: a near miss would open the
+row instead of filtering or leaving. `test/ui/hit-areas.spec.ts`. A memory
+row's usage reads "1 hit · 0 fetches" in words; the tooltip only adds the
+thirty-day window, which the pane states too.
 
 ## P11. Progressive enhancement has a second half
 

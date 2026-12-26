@@ -166,7 +166,7 @@ person-requested overview.
 | --- | --- |
 | User job | Read and correct what every agent session in a project is told before it starts, without finding it among hundreds of memories. |
 | Default populated view | `/memories?project=<name>` shows the project's core above the list: the title "Core memory", the body rendered, "1,240 of 3,000 characters", and who saved it last and when. `/memories` with no project filter shows the global core the same way, with a cap of 2,000. |
-| Primary action | Edit: a single-field editor over the whole body (P2, P6), Save writes a revision. With no core yet, the block reads "No core memory for <name> yet" and offers Create, the same editor empty. |
+| Primary action | Edit: a single-field editor over the whole body (P2, P6), Save writes a revision. With no core yet, the block is one line, the title, "None yet" and Create, so the list starts above the fold on a phone; Create opens the same editor empty, which says what a core is for and its cap. (One line since 2026-12-26; before, a card with two sentences put the first memory at y=530 of 844.) |
 | Disclosed secondary details | History, tags and links: the block's title opens the ordinary memory pane, which already shows them. |
 | Failure states | Over the cap: refused inline with the numbers and the longest and oldest lines, the typed text kept. Changed by an agent since the page loaded: refused with a reload instruction, the typed text kept. A second core for the project created meanwhile: refused, linking the existing one. |
 | Loading budget | One indexed read of at most one row beside the list's existing query. No model call. |

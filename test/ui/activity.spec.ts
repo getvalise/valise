@@ -48,9 +48,50 @@ test("activity lists what agents changed, by session, and links to each item", a
     new RegExp(`/todos\\?open=${encodeURIComponent(todo.id)}`),
   );
 
-  // The filters are a native GET form, and the day narrows to one UTC day.
+  // The day narrows to one UTC day.
   await goto(page, "/activity?day=2000-01-01");
   await expect(page.getByText("Nothing was saved")).toBeVisible();
+});
+
+test("activity's toolbar offers known projects and keeps the day beside them", async ({
+  page,
+  request,
+}) => {
+  const project = `trail-facet-${crypto.randomUUID().slice(0, 8)}`;
+  await mcp(request, "create_todo", { title: "Facet proof", project });
+  const today = new Date().toISOString().slice(0, 10);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goto(page, "/activity");
+  const toolbar = page.locator(".list-toolbar");
+  // The trail has no text search, so the toolbar offers none.
+  await expect(toolbar.getByRole("searchbox")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Project" })).toHaveCount(0);
+
+  await toolbar.getByLabel("Day").fill(today);
+  await toolbar.getByRole("button", { name: "Show day" }).click();
+  await expect(page).toHaveURL(`/activity?day=${today}`);
+
+  // A project is picked from the ones written (P9), and keeps the day.
+  await toolbar.locator('button[data-facet="project"]').click();
+  await page.getByPlaceholder("Project").fill(project);
+  await page.getByRole("option", { name: project }).click();
+  await expect(page).toHaveURL(`/activity?project=${project}&day=${today}`);
+  await expect(page.locator(".activity-event")).toHaveCount(1);
+  await expect(page.getByTestId("activity-outcomes")).toContainText(
+    `in ${project}`,
+  );
+
+  // A day heading keeps the project; Reset drops both and clears the field.
+  await expect(page.locator(".activity-day a")).toHaveAttribute(
+    "href",
+    `/activity?project=${project}&day=${today}`,
+  );
+  await toolbar.getByRole("link", { name: "Reset" }).click();
+  await expect(page).toHaveURL("/activity");
+  await expect(toolbar.getByLabel("Day")).toHaveValue("");
+  expect(
+    await page.evaluate("document.documentElement.scrollWidth <= innerWidth"),
+  ).toBe(true);
 });
 
 test("activity fits 320px and works without scripts", async ({
@@ -79,9 +120,14 @@ test("activity fits 320px and works without scripts", async ({
   });
   const page = await context.newPage();
   await goto(page, "/activity", false);
-  await page.getByLabel("Project").fill(project);
-  await page.getByRole("button", { name: "Show", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`project=${project}`));
+  const today = new Date().toISOString().slice(0, 10);
+  await page.getByLabel("Day").fill(today);
+  await page.getByRole("button", { name: "Show day" }).click();
+  await page.getByLabel("Project").selectOption(project);
+  await page.getByRole("button", { name: "Filter" }).click();
+  // Without scripts too, one filter keeps the other.
+  await expect(page).toHaveURL(new RegExp(`day=${today}.*project=${project}`));
+  await expect(page.getByLabel("Project")).toHaveValue(project);
   await expect(page.locator(".activity-event")).toHaveCount(2);
   await expect(
     page.locator(".activity-event").getByRole("img", { name: "Memory" }),

@@ -61,10 +61,13 @@ export function ListToolbar({
   facetsActive = false,
   children,
   extra = {},
+  search = true,
 }: {
   /** The list's own path; `.` on /memories would resolve to /. */
   path: string;
   filters: ListFilters;
+  /** Off for a list with no text search, such as the activity trail. */
+  search?: boolean;
   live?: { query: string; onQueryChange: (value: string) => void };
   /** The type column's values as written, with counts. Memories only. */
   types?: { type: string; count: number }[];
@@ -109,41 +112,43 @@ export function ListToolbar({
     (filters.tags?.length ?? 0) > 0;
   return (
     <div className="list-toolbar flex flex-wrap items-center gap-2">
-      <Form
-        action={path}
-        className="contents"
-        method="get"
-        preventScrollReset
-        role="search"
-      >
-        <SearchInput filters={filters} live={live} />
-        {filters.project ? (
-          <input name="project" type="hidden" value={filters.project} />
-        ) : null}
-        {filters.type ? (
-          <input name="type" type="hidden" value={filters.type} />
-        ) : null}
-        {filters.tags?.map((tag) => (
-          <input key={tag} name="tag" type="hidden" value={tag} />
-        ))}
-        {filters.showDone ? (
-          <input name="done" type="hidden" value="show" />
-        ) : null}
-        {filters.blocked ? (
-          <input name="state" type="hidden" value="blocked" />
-        ) : null}
-        {filters.showDeleted ? (
-          <input name="deleted" type="hidden" value="show" />
-        ) : null}
-        {filters.sort ? (
-          <input name="sort" type="hidden" value={filters.sort} />
-        ) : null}
-        {Object.entries(extra).map(([name, value]) =>
-          value ? (
-            <input key={name} name={name} type="hidden" value={value} />
-          ) : null,
-        )}
-      </Form>
+      {search ? (
+        <Form
+          action={path}
+          className="contents"
+          method="get"
+          preventScrollReset
+          role="search"
+        >
+          <SearchInput filters={filters} live={live} />
+          {filters.project ? (
+            <input name="project" type="hidden" value={filters.project} />
+          ) : null}
+          {filters.type ? (
+            <input name="type" type="hidden" value={filters.type} />
+          ) : null}
+          {filters.tags?.map((tag) => (
+            <input key={tag} name="tag" type="hidden" value={tag} />
+          ))}
+          {filters.showDone ? (
+            <input name="done" type="hidden" value="show" />
+          ) : null}
+          {filters.blocked ? (
+            <input name="state" type="hidden" value="blocked" />
+          ) : null}
+          {filters.showDeleted ? (
+            <input name="deleted" type="hidden" value="show" />
+          ) : null}
+          {filters.sort ? (
+            <input name="sort" type="hidden" value={filters.sort} />
+          ) : null}
+          {Object.entries(extra).map(([name, value]) =>
+            value ? (
+              <input key={name} name={name} type="hidden" value={value} />
+            ) : null,
+          )}
+        </Form>
+      ) : null}
       {projectValues.length > 0 || filters.project ? (
         <FacetFilter
           hrefFor={([project]) => href({ ...filters, project })}
@@ -278,7 +283,15 @@ export function FacetFilter({
   const hydrated = useHydrated();
   const navigate = useNavigate();
   const location = useLocation();
-  if (!hydrated) return <ScriptlessFacet {...{ title, name, path, options }} />;
+  if (!hydrated)
+    return (
+      <ScriptlessFacet
+        {...{ title, name, path, options }}
+        // A second tag adds to the ones chosen; a second project replaces it.
+        keep={hrefFor(multiple ? selected : [])}
+        value={multiple ? undefined : selected[0]}
+      />
+    );
   const chosen = new Set(selected);
   const pick = (value: string) => {
     const next = multiple
@@ -392,20 +405,40 @@ function ScriptlessFacet({
   name,
   path,
   options,
+  keep,
+  value,
 }: {
   title: string;
   name: string;
   path: string;
   options: FacetOption[];
+  /** The list's URL without this pick; its parameters ride along. */
+  keep: string;
+  /** The value in force, when the facet holds one. */
+  value?: string;
 }) {
+  const kept = [...new URLSearchParams(keep.split("?")[1] ?? "")];
+  // A value no row carries any more is still the filter in force.
+  const offered =
+    value === undefined || options.some((option) => option.value === value)
+      ? options
+      : [{ value, label: value }, ...options];
   return (
     <Form action={path} className="flex items-center gap-1" method="get">
+      {kept.map(([key, one]) => (
+        <input key={`${key}=${one}`} name={key} type="hidden" value={one} />
+      ))}
       <label className="sr-only" htmlFor={`facet-${name}`}>
         {title}
       </label>
-      <select className="h-8 w-auto" id={`facet-${name}`} name={name}>
+      <select
+        className="h-8 w-auto max-w-48"
+        defaultValue={value}
+        id={`facet-${name}`}
+        name={name}
+      >
         <option value="">{title}</option>
-        {options.map((option) => (
+        {offered.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
           </option>

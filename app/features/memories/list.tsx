@@ -212,6 +212,14 @@ function stampMs(ms: number): string {
   return new Date(ms).toISOString().replace("T", " ").slice(0, 16);
 }
 
+function count(value: number, one: string, many: string): string {
+  return `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
+}
+
+function times(value: number): string {
+  return value === 1 ? "once" : `${value.toLocaleString("en-US")} times`;
+}
+
 const MEMORY_SORTS: readonly (readonly ["updated" | MemorySort, string])[] = [
   ["updated", "Recently updated"],
   ["last-fetched", "Last fetched"],
@@ -219,15 +227,20 @@ const MEMORY_SORTS: readonly (readonly ["updated" | MemorySort, string])[] = [
   ["in-results", "Most in results"],
 ];
 
-/** How often agents fetched it, with the last time in the tooltip. */
+/**
+ * How often search offered it and how often an agent then fetched it, in
+ * words: a phone has no hover to explain a glyph (P10). The tooltip adds the
+ * window and the last fetch, which the pane also states.
+ */
 function Fetched({ usage }: { usage: MemoryUsage }) {
   if (usage.fetches === 0 && usage.appearances === 0) return null;
   return (
     <span
-      className="fetched font-mono"
-      title={`${usage.fetches} fetches and ${usage.appearances} appearances in the top ten search results in the call log's thirty days${usage.lastFetched ? `; last fetched ${stampMs(usage.lastFetched).slice(0, 10)}` : ""}`}
+      className="fetched"
+      title={`In the last thirty days: in a search's first ten results ${times(usage.appearances)}, fetched ${times(usage.fetches)}${usage.lastFetched ? `; last fetched ${stampMs(usage.lastFetched).slice(0, 10)}` : ""}`}
     >
-      {usage.fetches}↓ {usage.appearances}◎
+      {count(usage.appearances, "hit", "hits")} ·{" "}
+      {count(usage.fetches, "fetch", "fetches")}
     </span>
   );
 }

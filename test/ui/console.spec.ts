@@ -677,7 +677,10 @@ test("shows how often agents fetched each memory, and sorts by it", async ({
   await page.goto(`/memories?q=${marker}`);
   const rows = page.locator("ul.memories > li").filter({ hasText: marker });
   const row = (title: string) => rows.filter({ hasText: `${marker} ${title}` });
-  await expect(row("read").locator(".fetched")).toContainText("2↓");
+  // In words, on the row: a phone has no hover to explain a glyph (P10).
+  await expect(row("read").locator(".fetched")).toHaveText(
+    /^\d+ hits? · 2 fetches$/,
+  );
   // A memory nobody fetched carries no count at all.
   await expect(row("quiet").locator(".fetched")).toHaveCount(0);
 
@@ -4784,7 +4787,7 @@ test("shows delivered search appearances separately from fetched memories", asyn
     has: page.locator("a.item-title", { hasText: marker }),
   });
   // Fetches and search appearances are two counts on the row.
-  await expect(row.locator(".fetched")).toHaveText("1↓ 2◎");
+  await expect(row.locator(".fetched")).toHaveText("2 hits · 1 fetch");
   const facts = page.getByRole("dialog").locator(".facts");
   await expect(
     facts.locator("div", {
