@@ -174,8 +174,11 @@ test("browses reading material, keeps reference folders explicit, discloses prov
       });
     }
     await pane.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    // The URL first: the dialog shuts before the navigation, so a count taken
+    // straight after the click missed the details pane that opened next.
     await expect(page).not.toHaveURL(/processing=/);
+    await expect(page).not.toHaveURL(/details=/);
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
     await showView(page, "Bookmarks");
     await itemDetails(card);
     await card.getByRole("link", { name: "Edit notes", exact: true }).click();

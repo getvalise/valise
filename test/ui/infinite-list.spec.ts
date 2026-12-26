@@ -328,15 +328,27 @@ test("extends memories after filters and fetched sorting, and opens unloaded det
   await mcp(request, "fetch", { id });
   await mcp(request, "fetch", { id });
   await goto(page, `${href}&page=2`);
-  await page
-    .getByRole("button", { name: "Sort memories", exact: true })
-    .click();
+  // The menu fades out slower than the sorted rows arrive, as on a busy
+  // machine, so focus returns to its button after the scroll below.
+  await page.addStyleTag({
+    content:
+      '[data-slot="dropdown-menu-content"][data-state="closed"] { animation-duration: 1s !important; }',
+  });
+  const sort = page.getByRole("button", { name: "Sort memories", exact: true });
+  await sort.click();
   await page.getByRole("menuitem", { name: "Most fetched" }).click();
   await expect(page).not.toHaveURL(/page=/);
   await expect(rows).toHaveCount(30);
   await expect(rows.first()).toHaveText(last[0]);
   await page.locator(".infinite-list").scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate<number>("scrollY");
+  expect(scrolled).toBeGreaterThan(1000);
   await expect(rows).toHaveCount(35);
+  // The returned focus leaves the list where it was scrolled to (P4).
+  await expect(sort).toBeFocused();
+  expect(await page.evaluate<number>("scrollY")).toBeGreaterThanOrEqual(
+    scrolled,
+  );
   await page
     .getByRole("searchbox", { name: "Search", exact: true })
     .fill("Memory 0");

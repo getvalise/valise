@@ -3,6 +3,47 @@ import { type Browser, chromium, expect, type Page } from "@playwright/test";
 import { freePort } from "./server";
 
 /**
+ * Playwright starts Chromium with `--disable-renderer-backgrounding`, so a tab
+ * behind another one keeps its speed. Chromium 156 decides priority in
+ * `PMProcessPriorityPolicy` instead, which ignores that switch: on macOS every
+ * renderer but the front tab's drops to priority 4 from 47, and these specs
+ * read the console in a tab behind the page under capture. On 2026-12-26 at a
+ * load of 45, 0.2 s of script took up to 9.6 s in such a tab; with the policy
+ * off it took 0.2 s. The headless shell the other specs run on is not affected.
+ *
+ * Chromium keeps only the last `--disable-features`, so this repeats the list
+ * Playwright 1.64 passes (`disabledFeatures`, playwright-core's coreBundle.js),
+ * less its Edge entries.
+ */
+const DISABLED_FEATURES = [
+  "PMProcessPriorityPolicy",
+  "AvoidUnnecessaryBeforeUnloadCheckSync",
+  "DestroyProfileOnBrowserClose",
+  "DialMediaRouteProvider",
+  "GlobalMediaControls",
+  "HttpsUpgrades",
+  "LensOverlay",
+  "MediaRouter",
+  "PaintHolding",
+  "ThirdPartyStoragePartitioning",
+  "BlockOriginHeaderModificationOnRedirect",
+  "AvoidCorsURLLoaderRestartOnRedirect",
+  "Translate",
+  "AutoDeElevate",
+  "OptimizationHints",
+  "NetworkTimeServiceQuerying",
+  "AimEnabled",
+];
+
+/**
+ * A click or navigation stuck in this browser otherwise runs into the test's
+ * own timeout, which for a context the test launched itself reports no line:
+ * on 2026-12-04 the X post test failed with only "Test timeout of 120000ms
+ * exceeded". Half that budget, so the stuck call fails first and is named.
+ */
+const STUCK_MS = 60_000;
+
+/**
  * The real unpacked MV3 extension in a fresh Chromium profile, built into
  * `dir` so parallel workers never share one build. Popups open through
  * `Extensions.triggerAction`, so they are real action popups at their real
@@ -18,8 +59,10 @@ export async function launchExtension(dir: string) {
     args: [
       "--enable-unsafe-extension-debugging",
       `--remote-debugging-port=${debugPort}`,
+      `--disable-features=${DISABLED_FEATURES.join(",")}`,
     ],
   });
+  context.setDefaultTimeout(STUCK_MS);
   const cdp = await context.browser()!.newBrowserCDPSession();
   const { id } = await cdp.send("Extensions.loadUnpacked", { path: dir });
   let attached: Browser | undefined;
@@ -124,6 +167,7 @@ export async function launchExtension(dir: string) {
     attached = await chromium.connectOverCDP(`http://localhost:${debugPort}`, {
       timeout: 90_000,
     });
+    attached.contexts()[0].setDefaultTimeout(STUCK_MS);
     const popup = attached
       .contexts()[0]
       .pages()

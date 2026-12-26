@@ -2231,7 +2231,11 @@ function AssetCard({
         <Link
           className="library-details-link"
           aria-expanded={disclosed}
-          to={disclosed ? libraryBrowseHref(back) : back}
+          to={
+            disclosed
+              ? libraryBrowseHref(back)
+              : libraryWithout(back, "processing", "review")
+          }
           preventScrollReset
         >
           <span className="sr-only">

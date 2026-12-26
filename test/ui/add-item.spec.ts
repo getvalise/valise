@@ -142,9 +142,19 @@ test("create labels stay visible and hover or focus never shifts the list", asyn
   const plusBefore = await plus.boundingBox();
   // The label translates during reveal. Transformed rectangle coordinates
   // can round width by ~0.00006px; compare layout width to detect reflow.
-  const labelWidthBefore = await text.evaluate(
-    "element => getComputedStyle(element).width",
-  );
+  // A function, not a string: Playwright evaluates a string that holds a
+  // function without calling it, and the answer is undefined.
+  const labelWidth = () =>
+    text.evaluate(
+      (element) =>
+        (
+          globalThis as unknown as {
+            getComputedStyle(element: unknown): { width: string };
+          }
+        ).getComputedStyle(element).width,
+    );
+  const labelWidthBefore = await labelWidth();
+  expect(labelWidthBefore).toMatch(/^[\d.]+px$/);
   await add.hover();
   for (let frame = 0; frame < 12; frame += 1) {
     // Check during the transition too: no width/gap reflow between endpoints.
@@ -152,9 +162,7 @@ test("create labels stay visible and hover or focus never shifts the list", asyn
       "new Promise(resolve => requestAnimationFrame(resolve))",
     );
     expect(await plus.boundingBox()).toEqual(plusBefore);
-    expect(
-      await text.evaluate("element => getComputedStyle(element).width"),
-    ).toBe(labelWidthBefore);
+    expect(await labelWidth()).toBe(labelWidthBefore);
   }
   await expect(text).toHaveCSS("opacity", "1");
   expect((await text.boundingBox())!.width).toBeGreaterThan(30);
