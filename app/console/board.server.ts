@@ -28,13 +28,16 @@ export async function readBoard(
     store.board.config(filters.project ?? null),
     store.board.cards({ ...filters, page: undefined }, since, BOARD_LIMIT),
   ]);
+  // Without a Done column no foot names what left the board.
+  const hasDone = doneIndex(config.columns) >= 0;
   return {
     columns: config.columns,
     source: config.source,
     unreadable: Boolean(config.unreadable),
     cards: found.cards,
     left: Math.max(0, found.inScope - found.cards.length),
-    olderDone: doneIndex(config.columns) >= 0 ? found.olderDone : 0,
+    olderDone: hasDone ? found.olderDone : 0,
+    canceled: hasDone ? found.canceled : 0,
   };
 }
 

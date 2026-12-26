@@ -336,16 +336,20 @@ function holdRow(
 /**
  * On a phone the pane is a bottom sheet, and holding a row tapped in the lower
  * half would leave it under the sheet it opened. Scroll by the overlap only,
- * so the open row sits on the sheet's edge, still visible and marked.
+ * so the open row sits on the sheet's edge, still visible and marked. A pane
+ * outside any row has no row to show: its parent is the whole page, and
+ * revealing that scrolled a phone to the end of the list.
  */
 function revealAboveSheet(
   dialog: HTMLDialogElement,
   target: Measured | null = null,
 ) {
   if (window.innerWidth >= 768) return;
+  const { parentElement } = dialog as unknown as {
+    parentElement: (Bounded & { closest(selector: string): unknown }) | null;
+  };
   const row = (target ??
-    (dialog as unknown as { parentElement: Bounded | null })
-      .parentElement) as Bounded | null;
+    (parentElement?.closest("li") ? parentElement : null)) as Bounded | null;
   if (!row) return;
   const hidden =
     row.getBoundingClientRect().bottom -

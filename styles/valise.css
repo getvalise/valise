@@ -6531,7 +6531,7 @@
     background: color-mix(in oklch, var(--accent) 70%, var(--background));
   }
 
-  .board-card.is-blocked {
+  .board-card:is(.is-blocked, .is-failed) {
     box-shadow: inset var(--strap) 0 0 var(--danger);
     background: color-mix(in oklch, var(--danger) 4%, var(--background));
   }

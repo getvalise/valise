@@ -227,6 +227,21 @@ describe("order", () => {
     expect(capped.inScope).toBe(3);
   });
 
+  it("leaves canceled to-dos off, counted under the same filters, and keeps failed ones", async () => {
+    await todo("open", 100);
+    await todo("failed", 200, [], { state: "failed" });
+    await todo("canceled", 300, [], { state: "canceled" });
+    await todo("elsewhere", 400, [], { state: "canceled", project: "other" });
+    const board = await listBoardTodos(db, user, { project: "p" }, 0, 500);
+    expect(board.cards.map((card) => card.id)).toEqual([
+      "todo:open",
+      "todo:failed",
+    ]);
+    expect(board.inScope).toBe(2);
+    expect(board.canceled).toBe(1);
+    expect((await listBoardTodos(db, user, {}, 0, 500)).canceled).toBe(2);
+  });
+
   it("counts each card's updates with a body, its comments and its files", async () => {
     await todo("busy", 100);
     await todo("bare", 200);

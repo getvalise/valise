@@ -1,7 +1,14 @@
-import { useActionData, useFetchers, useSearchParams } from "react-router";
+import { useEffect } from "react";
+import {
+  useActionData,
+  useFetchers,
+  useRevalidator,
+  useSearchParams,
+} from "react-router";
 import { editTarget } from "~/components/editable";
 import { InfiniteList, useLiveList } from "~/components/infinite-list";
 import { Mentions } from "~/components/mention";
+import { MissingItem } from "~/components/missing-item";
 import { OnboardingChecklist } from "~/components/onboarding-checklist";
 import { AccountGreeting, ApplicationShell, Empty } from "~/components/ui";
 import { listHref } from "~/concepts/list-filters";
@@ -61,6 +68,18 @@ function TodoList({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
   );
   // j and k walk the order on screen, blocked rows first.
   const shown = [...sections.blocked, ...sections.rest];
+  // A link inside the page, such as a mention, can open a to-do the filters
+  // or the page leave out. `shouldRevalidate` skipped the loader for it, so
+  // ask once: the answer is its detail, or that it is missing.
+  const { revalidate } = useRevalidator();
+  const unread =
+    opened !== undefined &&
+    opened !== loaderData.detail?.id &&
+    opened !== loaderData.missing &&
+    ![...shown, ...loaderData.todos].some((todo) => todo.id === opened);
+  useEffect(() => {
+    if (unread) void revalidate();
+  }, [unread, opened, revalidate]);
   const vocabulary = { ...loaderData.vocabulary, facets: loaderData.facets };
   const card = (todo: (typeof shown)[number], blocked: boolean) => {
     const index = shown.indexOf(todo);
@@ -143,6 +162,9 @@ function TodoList({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
             vocabulary={{ ...loaderData.vocabulary, facets: loaderData.facets }}
           />
         ) : null}
+        {opened && opened === loaderData.missing ? (
+          <MissingItem closeHref={listHref("/todos", filters)} noun="to-do" />
+        ) : null}
       </ApplicationShell>
     </Mentions.Provider>
   );
@@ -199,6 +221,9 @@ function BoardPage({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
             todo={detail}
             vocabulary={vocabulary}
           />
+        ) : null}
+        {opened && opened === loaderData.missing ? (
+          <MissingItem closeHref={listHref("/todos", filters)} noun="to-do" />
         ) : null}
         {editing === EDIT_COLUMNS ? (
           <BoardColumnsEditor
