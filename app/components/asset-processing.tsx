@@ -65,7 +65,9 @@ export function AssetProcessing({
   const details = compact && params.get("processing") === assetId;
   function pane(open: boolean, review = false) {
     const next = new URLSearchParams(params);
-    if (open) next.set("details", `asset:${assetId}`);
+    // Closing returns to this item's details if they were open, and to the
+    // list if they were not. Another item's details close now.
+    if (next.get("details") !== `asset:${assetId}`) next.delete("details");
     next.delete("edit");
     if (open) next.set("processing", assetId);
     else next.delete("processing");

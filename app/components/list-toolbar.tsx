@@ -1,5 +1,5 @@
 import { Popover as PopoverPrimitive } from "radix-ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Form, Link, useLocation, useNavigate } from "react-router";
 import { useHydrated } from "~/components/editable";
 import { Icon } from "~/components/icon";
@@ -626,6 +626,7 @@ export function SortMenu({
   options: { label: string; href: string; current: boolean }[];
 }) {
   const hydrated = useHydrated();
+  const trigger = useRef<HTMLButtonElement>(null);
   const current = options.find((one) => one.current) ?? options[0];
   if (!hydrated)
     return (
@@ -643,13 +644,27 @@ export function SortMenu({
     );
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+      <DropdownMenuTrigger asChild ref={trigger}>
         <Button aria-label={label} className="h-8" size="sm" variant="outline">
           <Icon name="sort" />
           {current?.label}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align="end"
+        // Radix returns focus once the menu has faded out and scrolls the
+        // trigger into view. The sorted list is often there first, so a
+        // reader already scrolling it was thrown back to the top.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          // This repo compiles without the DOM lib; focus takes an option here.
+          (
+            trigger.current as {
+              focus(options: { preventScroll: boolean }): void;
+            } | null
+          )?.focus({ preventScroll: true });
+        }}
+      >
         {options.map((option) => (
           <DropdownMenuItem asChild key={option.href}>
             <Link preventScrollReset to={option.href}>
