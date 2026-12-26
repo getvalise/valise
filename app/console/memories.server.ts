@@ -74,11 +74,20 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const selected = opened
     ? await memoriesStore.get(opened.slice("memory:".length))
     : null;
+  // `?open=` named something this account cannot open. Only the reader's own
+  // archived memory is told apart; gone and someone else's read the same.
+  const missing =
+    selected === null && opened && opened === params.get("open")
+      ? (await actor.store.mentions([opened]))[opened]?.state === "archived"
+        ? ("archived" as const)
+        : ("missing" as const)
+      : null;
   const cores = await memoriesStore.cores(filters.project ?? null);
   return {
     filters,
     editing,
     opened,
+    missing,
     // The project's core above its list, the global core above the unfiltered
     // one (ADR-0025). `?core=edit` opens its editor, with scripting or not.
     core: {

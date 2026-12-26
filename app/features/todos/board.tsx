@@ -436,6 +436,7 @@ export function TodoBoard({
                   editing={editing}
                   filters={filters}
                   index={index}
+                  canceled={config.done ? view.canceled : 0}
                   olderDone={config.done ? view.olderDone : 0}
                 />
               </KanbanBoard>
@@ -462,6 +463,7 @@ function cardClass(item: Item, opened: string | undefined) {
     "board-card",
     state === "done" ? "is-done" : "",
     state === "blocked" ? "is-blocked" : "",
+    state === "failed" ? "is-failed" : "",
     state === "claimed" ? "is-claimed" : "",
     item.id === opened ? "is-open" : "",
     movable(item.card) ? "" : "is-locked",
@@ -545,7 +547,9 @@ function BoardCardBody({
       !tag.toLowerCase().startsWith(COLUMN_PREFIX),
   );
   const tasks = taskProgress(card.body);
-  const known = ["pending", "claimed", "blocked", "done"].includes(card.state);
+  const known = ["pending", "claimed", "blocked", "done", "failed"].includes(
+    card.state,
+  );
   return (
     <>
       <CheckCircle
@@ -583,6 +587,15 @@ function BoardCardBody({
         <p className="board-blocked" title={`Blocked on ${card.blockedOn}`}>
           <Icon name="alert" size={13} />
           <span>Blocked on {card.blockedOn}</span>
+        </p>
+      ) : null}
+      {card.state === "failed" ? (
+        <p
+          className="board-blocked"
+          title="Failed. Open it to reopen or cancel it."
+        >
+          <Icon name="alert" size={13} />
+          <span>Failed</span>
         </p>
       ) : null}
       <div className="board-card-facts" {...guard}>
@@ -832,16 +845,25 @@ function ColumnFoot({
   filters,
   editing,
   olderDone,
+  canceled,
 }: {
   column: BoardColumn;
   index: number;
   filters: ListFilters;
   editing: string | undefined;
   olderDone: number;
+  canceled: number;
 }) {
   const navigate = useNavigate();
   if (column.done) {
-    return olderDone > 0 ? (
+    // The named place for what the board leaves out (P5).
+    const left = [
+      olderDone > 0
+        ? `${olderDone} done before the last ${DONE_WINDOW_DAYS} days`
+        : null,
+      canceled > 0 ? `${canceled} canceled` : null,
+    ].filter((part) => part !== null);
+    return left.length > 0 ? (
       <p className="board-column-foot">
         <Link
           to={listHref("/todos", {
@@ -850,7 +872,7 @@ function ColumnFoot({
             showDone: true,
           })}
         >
-          {olderDone} done before the last {DONE_WINDOW_DAYS} days
+          {left.join(" · ")}
         </Link>
       </p>
     ) : null;

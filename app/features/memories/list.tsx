@@ -1,9 +1,11 @@
+import { useRef } from "react";
 import { Link, useNavigate } from "react-router";
 import { Editable, editKey, openField } from "~/components/editable";
 import { InfiniteList, useLiveList } from "~/components/infinite-list";
 import { ItemList, ItemRow } from "~/components/item-list";
 import { ListToolbar, SortMenu } from "~/components/list-toolbar";
 import { MarkdownExcerpt } from "~/components/markdown";
+import { MissingItem } from "~/components/missing-item";
 import { Modal } from "~/components/modal";
 import { Empty, ListControls, ProjectChip, TagLinks } from "~/components/ui";
 import { listHref, withTag } from "~/concepts/list-filters";
@@ -79,6 +81,14 @@ export function MemoryList({
         />
       </Modal>
     );
+  // Archiving from the pane keeps the URL and closes the pane; it does not
+  // reopen to say what the reader just did.
+  const lastShown = useRef<string | undefined>(undefined);
+  if (memory) lastShown.current = memory.id;
+  const missing =
+    loaderData.missing && lastShown.current !== loaderData.opened
+      ? loaderData.missing
+      : null;
   const paneInList = live.rows.some((row) => row.id === memory?.id);
 
   return (
@@ -180,6 +190,13 @@ export function MemoryList({
         </ItemList>
       )}
       {paneInList ? null : pane}
+      {missing ? (
+        <MissingItem
+          archived={missing === "archived"}
+          closeHref={closed}
+          noun="memory"
+        />
+      ) : null}
       <InfiniteList
         paused={live.pending}
         filters={filters}

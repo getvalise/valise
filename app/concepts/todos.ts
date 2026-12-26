@@ -459,7 +459,8 @@ export async function listTodos(
 
 /**
  * The board's cards: open to-dos in manual order, then done ones completed
- * since `doneSince`, newest first, at most `limit`. A card's rank is the one
+ * since `doneSince`, newest first, at most `limit`. Canceled to-dos have no
+ * card; `canceled` counts them. A card's rank is the one
  * a person gave it on the board or, never moved, its creation time, so a new
  * capture lands last. `inScope` counts every card the filters match, so the
  * board can say how many past `limit` it left out; `olderDone` counts the
@@ -475,14 +476,16 @@ export async function listBoardTodos(
   cards: (ConsoleTodo & { rank: number; updates: number; files: number })[];
   inScope: number;
   olderDone: number;
+  canceled: number;
 }> {
-  const window = `AND (state <> 'done' OR COALESCE(completed_at, updated_at) >= ?)`;
+  const window = `AND state <> 'canceled'
+       AND (state <> 'done' OR COALESCE(completed_at, updated_at) >= ?)`;
   const [listed, counted] = await db.batch<
     TodoRow & {
       board_rank: number;
       update_count: number;
       file_count: number;
-    } & { in_scope: number; older_done: number }
+    } & { in_scope: number; older_done: number; canceled: number }
   >([
     todoListStatement(
       db,
@@ -510,10 +513,11 @@ export async function listBoardTodos(
     ).bind(userId, ...todoListParams(filters), doneSince, limit),
     todoListStatement(
       db,
-      `SELECT COALESCE(SUM(state <> 'done'
-                OR COALESCE(completed_at, updated_at) >= ?), 0) AS in_scope,
+      `SELECT COALESCE(SUM(state <> 'canceled' AND (state <> 'done'
+                OR COALESCE(completed_at, updated_at) >= ?)), 0) AS in_scope,
               COALESCE(SUM(state = 'done'
-                AND COALESCE(completed_at, updated_at) < ?), 0) AS older_done`,
+                AND COALESCE(completed_at, updated_at) < ?), 0) AS older_done,
+              COALESCE(SUM(state = 'canceled'), 0) AS canceled`,
       "",
     ).bind(doneSince, doneSince, userId, ...todoListParams(filters)),
   ]);
@@ -527,6 +531,7 @@ export async function listBoardTodos(
     })),
     inScope: totals?.in_scope ?? 0,
     olderDone: totals?.older_done ?? 0,
+    canceled: totals?.canceled ?? 0,
   };
 }
 

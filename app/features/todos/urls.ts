@@ -19,6 +19,8 @@ export function shouldRevalidate({
   if (formMethod || currentUrl.pathname !== nextUrl.pathname) {
     return defaultShouldRevalidate;
   }
+  // `revalidate()` from the list, for an opened to-do it has not loaded.
+  if (currentUrl.href === nextUrl.href) return defaultShouldRevalidate;
   // The board reads a card's thread, files and relations only when it opens,
   // so opening one asks the loader; the cards keep their ranks, so nothing on
   // the board moves for it. Closing one asks nothing.

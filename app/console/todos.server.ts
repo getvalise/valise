@@ -114,6 +114,15 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     window,
     todos: todos.map(enrich),
     detail: detail ? enrich(detail) : null,
+    // `?open=` named something this account cannot open: gone, someone
+    // else's or never an id. One value for all three.
+    missing:
+      opened &&
+      opened === params.get("open") &&
+      !detail &&
+      !todos.some((todo) => todo.id === opened)
+        ? opened
+        : null,
     mentions,
     now: Math.floor(Date.now() / 1000),
     vocabulary,

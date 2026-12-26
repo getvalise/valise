@@ -37,6 +37,7 @@ import { Icon } from "~/components/icon";
 import { AddRow } from "~/components/item-list";
 import { ListToolbar, SortMenu } from "~/components/list-toolbar";
 import { Markdown } from "~/components/markdown";
+import { MissingItem } from "~/components/missing-item";
 import { Modal } from "~/components/modal";
 import { ProjectField } from "~/components/project-field";
 import { TagFilter } from "~/components/tag-filter";
@@ -276,6 +277,17 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   // the fallback pane instead.
   const mounted = view === "pages" ? htmlFiles : assets;
   const detailsSource = sourceIdOf(params.get("details") ?? "");
+  // The opened bookmark when no row on screen holds it: another page, other
+  // filters, the archive, or another tab. Its pane opens anyway.
+  const listedSource = sources.find(
+    (source) => source.sourceId === detailsSource,
+  );
+  const detachedSource =
+    detailsSource &&
+    !params.has("processing") &&
+    !(listedSource && view === "bookmarks")
+      ? (listedSource ?? (await sourcesStore.get(detailsSource)))
+      : null;
   const [
     openArticle,
     openEnrichment,
@@ -290,7 +302,9 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     sourcesStore.enrichmentStatus(),
     library.ratings(
       "source",
-      sources.map((source) => source.sourceId),
+      [...sources, ...(detachedSource ? [detachedSource] : [])].map(
+        (source) => source.sourceId,
+      ),
     ),
     sourcesStore.highlightCounts(sources.map((source) => source.sourceId)),
   ]);
@@ -340,6 +354,20 @@ export async function loader({ context, request }: Route.LoaderArgs) {
         )
       : false;
   const historyAsset = assetIdOf(cursors.history ?? "");
+  // The URL named something this account cannot open: gone, someone else's
+  // or never an id. The noun comes from the URL, never from what is stored.
+  const missing =
+    params.has("processing") || detailAssetId
+      ? selectedAsset
+        ? null
+        : "document"
+      : detailsSource
+        ? listedSource || detachedSource
+          ? null
+          : "bookmark"
+        : params.get("details")
+          ? "item"
+          : null;
   return {
     archived,
     pages,
@@ -377,13 +405,14 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     back: libraryHref(archived, undefined, project, selectedTags, cursors),
     processing,
     processingAsset,
-    processingUnavailable:
-      Boolean(params.has("processing") || detailAssetId) && !selectedAsset,
+    detachedSource,
+    missing,
     importBackupIds: await library.importBackups(
-      sources.flatMap((source) =>
-        source.assets
-          .filter((asset) => asset.contentType === "application/json")
-          .map((asset) => asset.assetId),
+      [...sources, ...(detachedSource ? [detachedSource] : [])].flatMap(
+        (source) =>
+          source.assets
+            .filter((asset) => asset.contentType === "application/json")
+            .map((asset) => asset.assetId),
       ),
     ),
     vocabulary,
@@ -773,7 +802,10 @@ export async function action({ context, request }: Route.ActionArgs) {
             409,
           );
         }
-        return redirect(back);
+        // Nothing is left to open, so the URL stops naming it.
+        return redirect(
+          libraryWithout(back, "details", "processing", "review"),
+        );
       }
       case "source-create": {
         const kind = z
@@ -908,13 +940,14 @@ export async function action({ context, request }: Route.ActionArgs) {
           !(await sources.setArchived(sourceId, intent === "source-archive"))
         )
           throw new Response("Not found.", { status: 404 });
-        return redirect(back);
+        // It leaves this view, and its pane with it.
+        return redirect(libraryWithout(back, "details"));
       }
       case "source-delete": {
         const sourceId = sourceIdOf(id);
         if (sourceId === null || !(await sources.delete(sourceId)))
           throw new Response("Not found.", { status: 404 });
-        return redirect(back);
+        return redirect(libraryWithout(back, "details"));
       }
       default:
         throw new Response("Unknown intent.", { status: 400 });
@@ -1124,11 +1157,6 @@ export default function Library({ loaderData }: Route.ComponentProps) {
       {answer?.error && !answer.id ? (
         <p className="empty" role="alert">
           {answer.error}
-        </p>
-      ) : null}
-      {loaderData.processingUnavailable ? (
-        <p role="alert">
-          That document is unavailable. You can still browse your Library below.
         </p>
       ) : null}
 
@@ -1447,6 +1475,54 @@ export default function Library({ loaderData }: Route.ComponentProps) {
           />
         </section>
       )}
+
+      {loaderData.detachedSource ? (
+        <SourceCard
+          answer={answer}
+          archived={loaderData.detachedSource.archivedAt !== null}
+          article={loaderData.openArticle}
+          attaching={
+            loaderData.attaching ===
+            sourceRef(loaderData.detachedSource.sourceId)
+          }
+          back={back}
+          detailOnly
+          editing={editing}
+          enrichment={loaderData.openEnrichment}
+          expanded
+          highlightCount={loaderData.openHighlights.length}
+          highlights={loaderData.openHighlights}
+          history={
+            loaderData.history?.id ===
+            sourceRef(loaderData.detachedSource.sourceId)
+              ? loaderData.history.revisions
+              : null
+          }
+          importBackupIds={loaderData.importBackupIds}
+          linkable={linkable}
+          maxBytes={loaderData.maxBytes}
+          nextLinks={loaderData.nextLinks}
+          projects={loaderData.vocabulary.projects}
+          source={loaderData.detachedSource}
+          stars={loaderData.ratings[loaderData.detachedSource.sourceId] ?? null}
+          tags={loaderData.tags}
+        />
+      ) : null}
+      {loaderData.missing ? (
+        <MissingItem
+          closeHref={libraryWithout(
+            back,
+            "details",
+            "processing",
+            "review",
+            "edit",
+            "history",
+            "attach",
+            "linksAfter",
+          )}
+          noun={loaderData.missing}
+        />
+      ) : null}
 
       {previewing?.objectId ? (
         <FilePreview
@@ -2400,7 +2476,10 @@ function SourceCard({
   highlightCount,
   maxBytes,
   stars,
+  detailOnly = false,
 }: {
+  /** The pane without the row, for a bookmark no row on screen holds. */
+  detailOnly?: boolean;
   /** The owner's 1 to 3 stars, or null when unrated. */
   stars: 1 | 2 | 3 | null;
   /** The opened source's live highlights, oldest first; empty when closed. */
@@ -2472,6 +2551,157 @@ function SourceCard({
     attaching ||
     !!history ||
     answer?.id === id;
+  const pane = disclosed ? (
+    <DetailPane
+      closeHref={libraryBrowseHref(back)}
+      heading={
+        <SourceHeading
+          article={article}
+          back={back}
+          field={field}
+          source={source}
+          stars={stars}
+        />
+      }
+      title={source.title}
+    >
+      <div className="stack">
+        {snapshot ? <SnapshotSection snapshot={snapshot} /> : null}
+        <SummarySection enrichment={enrichment} text={text} />
+        {article ? (
+          <ArticleSection
+            article={article}
+            sourceId={source.sourceId}
+            archived={source.assets.length > 0}
+          />
+        ) : null}
+        {text.from === "article" ? (
+          <ShownWholeNote enrichment={enrichment} text={text} />
+        ) : null}
+        <Editable
+          {...field("notes")}
+          defaultValue={notes}
+          empty={notes ? undefined : "Add notes"}
+          label="Notes"
+          multiline
+          rows={8}
+        >
+          <Markdown>{notes}</Markdown>
+        </Editable>
+        {text.from === "notes" ? (
+          <ShownWholeNote enrichment={enrichment} text={text} />
+        ) : null}
+        <HighlightsSection highlights={highlights} sourceId={source.sourceId} />
+        {/* A set and its suggestions read as one group. */}
+        <div className="grid gap-2">
+          <Editable
+            {...field("tags")}
+            defaultValue={writtenTags.join(", ")}
+            editor={
+              <TagInput
+                autoFocus
+                defaultValue={writtenTags}
+                name="value"
+                options={libraryTags(tags, raindropSource(source))}
+              />
+            }
+            label="Tags"
+            noPen
+          >
+            <TagSet
+              action={back}
+              editHref={field("tags").editHref}
+              hidden={field("tags").hidden}
+              options={libraryTags(tags, raindropSource(source))}
+              tags={writtenTags}
+              spelled
+            />
+          </Editable>
+          <SuggestedTags back={back} enrichment={enrichment} source={source} />
+        </div>
+        <ProjectField
+          action={back}
+          cancelHref={back}
+          editHref={libraryEditHref(back, editKey(id, "project"))}
+          editing={openField(editing, id) === "project"}
+          hidden={{
+            intent: "source-field",
+            id,
+            field: "project",
+            revision: String(source.revision),
+          }}
+          project={source.project}
+          projects={projects}
+          save="fetch"
+        />
+        <SourceAttachments
+          answer={answer?.attachTo === id ? answer : undefined}
+          attaching={attaching}
+          back={back}
+          documents={documents}
+          maxBytes={maxBytes}
+          nextLinks={nextLinks}
+          offered={offered}
+          source={source}
+        />
+        {raindropSource(source) ? (
+          <details className="library-import">
+            <summary className="eyebrow">Import details</summary>
+            <p className="muted">
+              Imported from Raindrop
+              {collection ? `, collection ${collection}` : ""}. The original
+              import receipt is retained for export and recovery.
+            </p>
+            {supporting.map((asset) => (
+              <p key={asset.assetId}>{asset.title} · retained import backup</p>
+            ))}
+          </details>
+        ) : null}
+        <SourceHistory back={back} revisions={history} source={source} />
+        {answer?.id === id && answer.error && !answer.attachTo ? (
+          <p className="empty" role="alert">
+            {answer.error}
+          </p>
+        ) : null}
+        <div className="row library-actions">
+          <Form action={back} method="post" preventScrollReset>
+            <input name="id" type="hidden" value={id} />
+            <button
+              aria-describedby={semantics}
+              aria-label={`${archived ? "Restore" : "Archive"} ${source.title}`}
+              className="ghost small gap-1.5"
+              name="intent"
+              type="submit"
+              value={archived ? "source-restore" : "source-archive"}
+            >
+              <Icon name={archived ? "restore" : "archive"} />
+              {archived ? "Restore" : "Archive"}
+            </button>
+          </Form>
+          <Form action={back} method="post" preventScrollReset>
+            <input name="id" type="hidden" value={id} />
+            <button
+              aria-describedby={semantics}
+              aria-label={`Delete permanently: ${source.title}`}
+              className="danger small gap-1.5"
+              name="intent"
+              type="submit"
+              value="source-delete"
+            >
+              <Icon name="delete" />
+              Delete permanently
+            </button>
+          </Form>
+        </div>
+        <p className="sr-only" id={semantics}>
+          Archive hides this saved page and keeps its notes and history. Delete
+          permanently removes the saved page, its history and connections;
+          original documents remain.
+        </p>
+      </div>
+    </DetailPane>
+  ) : null;
+  if (detailOnly) return pane;
   return (
     <Card as="li" className="todo-card library-item">
       <input name="id" type="hidden" value={id} />
@@ -2530,165 +2760,7 @@ function SourceCard({
             {disclosed ? `Close ${source.title}` : `Open ${source.title}`}
           </span>
         </Link>
-        {disclosed ? (
-          <DetailPane
-            closeHref={libraryBrowseHref(back)}
-            heading={
-              <SourceHeading
-                article={article}
-                back={back}
-                field={field}
-                source={source}
-                stars={stars}
-              />
-            }
-            title={source.title}
-          >
-            <div className="stack">
-              {snapshot ? <SnapshotSection snapshot={snapshot} /> : null}
-              <SummarySection enrichment={enrichment} text={text} />
-              {article ? (
-                <ArticleSection
-                  article={article}
-                  sourceId={source.sourceId}
-                  archived={source.assets.length > 0}
-                />
-              ) : null}
-              {text.from === "article" ? (
-                <ShownWholeNote enrichment={enrichment} text={text} />
-              ) : null}
-              <Editable
-                {...field("notes")}
-                defaultValue={notes}
-                empty={notes ? undefined : "Add notes"}
-                label="Notes"
-                multiline
-                rows={8}
-              >
-                <Markdown>{notes}</Markdown>
-              </Editable>
-              {text.from === "notes" ? (
-                <ShownWholeNote enrichment={enrichment} text={text} />
-              ) : null}
-              <HighlightsSection
-                highlights={highlights}
-                sourceId={source.sourceId}
-              />
-              {/* A set and its suggestions read as one group. */}
-              <div className="grid gap-2">
-                <Editable
-                  {...field("tags")}
-                  defaultValue={writtenTags.join(", ")}
-                  editor={
-                    <TagInput
-                      autoFocus
-                      defaultValue={writtenTags}
-                      name="value"
-                      options={libraryTags(tags, raindropSource(source))}
-                    />
-                  }
-                  label="Tags"
-                  noPen
-                >
-                  <TagSet
-                    action={back}
-                    editHref={field("tags").editHref}
-                    hidden={field("tags").hidden}
-                    options={libraryTags(tags, raindropSource(source))}
-                    tags={writtenTags}
-                    spelled
-                  />
-                </Editable>
-                <SuggestedTags
-                  back={back}
-                  enrichment={enrichment}
-                  source={source}
-                />
-              </div>
-              <ProjectField
-                action={back}
-                cancelHref={back}
-                editHref={libraryEditHref(back, editKey(id, "project"))}
-                editing={openField(editing, id) === "project"}
-                hidden={{
-                  intent: "source-field",
-                  id,
-                  field: "project",
-                  revision: String(source.revision),
-                }}
-                project={source.project}
-                projects={projects}
-                save="fetch"
-              />
-              <SourceAttachments
-                answer={answer?.attachTo === id ? answer : undefined}
-                attaching={attaching}
-                back={back}
-                documents={documents}
-                maxBytes={maxBytes}
-                nextLinks={nextLinks}
-                offered={offered}
-                source={source}
-              />
-              {raindropSource(source) ? (
-                <details className="library-import">
-                  <summary className="eyebrow">Import details</summary>
-                  <p className="muted">
-                    Imported from Raindrop
-                    {collection ? `, collection ${collection}` : ""}. The
-                    original import receipt is retained for export and recovery.
-                  </p>
-                  {supporting.map((asset) => (
-                    <p key={asset.assetId}>
-                      {asset.title} · retained import backup
-                    </p>
-                  ))}
-                </details>
-              ) : null}
-              <SourceHistory back={back} revisions={history} source={source} />
-              {answer?.id === id && answer.error && !answer.attachTo ? (
-                <p className="empty" role="alert">
-                  {answer.error}
-                </p>
-              ) : null}
-              <div className="row library-actions">
-                <Form action={back} method="post" preventScrollReset>
-                  <input name="id" type="hidden" value={id} />
-                  <button
-                    aria-describedby={semantics}
-                    aria-label={`${archived ? "Restore" : "Archive"} ${source.title}`}
-                    className="ghost small gap-1.5"
-                    name="intent"
-                    type="submit"
-                    value={archived ? "source-restore" : "source-archive"}
-                  >
-                    <Icon name={archived ? "restore" : "archive"} />
-                    {archived ? "Restore" : "Archive"}
-                  </button>
-                </Form>
-                <Form action={back} method="post" preventScrollReset>
-                  <input name="id" type="hidden" value={id} />
-                  <button
-                    aria-describedby={semantics}
-                    aria-label={`Delete permanently: ${source.title}`}
-                    className="danger small gap-1.5"
-                    name="intent"
-                    type="submit"
-                    value="source-delete"
-                  >
-                    <Icon name="delete" />
-                    Delete permanently
-                  </button>
-                </Form>
-              </div>
-              <p className="sr-only" id={semantics}>
-                Archive hides this saved page and keeps its notes and history.
-                Delete permanently removes the saved page, its history and
-                connections; original documents remain.
-              </p>
-            </div>
-          </DetailPane>
-        ) : null}
+        {pane}
       </section>
     </Card>
   );

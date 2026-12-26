@@ -188,3 +188,22 @@ test("a member gets no admin pages", async ({ browser }) => {
     await context.close();
   }
 });
+
+test("a member's name with nowhere to break wraps at 320px", async ({
+  page,
+  request,
+}) => {
+  const tag = crypto.randomUUID().slice(0, 8);
+  const name = `a_member_whose_name_is_an_address_${tag}`;
+  const made = await request.post(
+    `/__dev/member?email=${encodeURIComponent(`${name}@example.com`)}`,
+  );
+  expect(made.ok()).toBe(true);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await goto(page, "/people");
+  await expect(page.getByRole("heading", { level: 3, name })).toBeVisible();
+  const overflow = await page.evaluate<number>(
+    "document.documentElement.scrollWidth - document.documentElement.clientWidth",
+  );
+  expect(overflow).toBeLessThanOrEqual(1);
+});

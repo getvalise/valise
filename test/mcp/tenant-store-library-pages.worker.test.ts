@@ -127,10 +127,33 @@ describe("library pages on the tenant store", () => {
     expect(page.openEnrichment).toBeNull();
     expect(page.selectedAsset).toBeNull();
     expect(page.processingAsset).toBeNull();
-    expect(page.processingUnavailable).toBe(true);
+    expect(page.missing).toBe("document");
+    expect(page.detachedSource).toBeNull();
     expect(page.history?.revisions).toEqual([]);
     const theirs = await loader(args(await requestFor(OTHER, "/library")));
     expect(theirs.sources.map((s) => s.title)).toEqual(["Member bookmark"]);
+  });
+
+  it("answers for another tenant's item exactly as for one that never existed", async () => {
+    const gone = "00000000-0000-4000-8000-000000000000";
+    for (const [theirs, never, noun] of [
+      [`source:${THEIR_SOURCE}`, `source:src_${gone}`, "bookmark"],
+      [`asset:${THEIR_ASSET}`, `asset:ast_${gone}`, "document"],
+    ] as const) {
+      const answers = [];
+      for (const id of [theirs, never]) {
+        const page = await loader(
+          args(await requestFor(OWNER, `/library?details=${id}`)),
+        );
+        expect(page.missing).toBe(noun);
+        answers.push(
+          JSON.stringify(page)
+            .replaceAll(id, "ID")
+            .replaceAll(encodeURIComponent(id), "ID"),
+        );
+      }
+      expect(answers[0]).toBe(answers[1]);
+    }
   });
 
   it("refuses every write to another tenant's file, folder and bookmark", async () => {

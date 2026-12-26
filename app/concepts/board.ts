@@ -49,6 +49,8 @@ export type BoardView = {
   left: number;
   /** Done to-dos completed before the window, under the same filters. */
   olderDone: number;
+  /** Canceled to-dos under the same filters; they have no card. */
+  canceled: number;
 };
 
 /** MeOS's six, with its `column:` vocabulary, so cards it placed land here. */

@@ -558,6 +558,67 @@ test("a card's circle completes it with scripting off", async ({
   }
 });
 
+test("a canceled to-do leaves the board for a link at Done's foot; a failed one stays, marked", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { board, project } = seed(baseURL!);
+  await goto(page, board);
+  const [canceled, failed] = await idsIn(column(page, 0));
+  const done = await cards(column(page, 5)).count();
+  localSql(
+    baseURL!,
+    `UPDATE todos SET state = 'canceled' WHERE todo_id = '${canceled}';
+     UPDATE todos SET state = 'failed' WHERE todo_id = '${failed}';`,
+  );
+  const noScript = await browser.newContext({
+    baseURL,
+    javaScriptEnabled: false,
+  });
+  for (const view of [page, await noScript.newPage()]) {
+    await view.goto(board);
+    await expect(card(view, canceled)).toHaveCount(0);
+    await expect(cards(column(view, 5))).toHaveCount(done);
+    // Red strap and icon beside the word, so colour is not the only signal.
+    const marked = card(view, failed);
+    await expect(marked).toHaveClass(/is-failed/);
+    await expect(marked.locator(".board-blocked")).toHaveText("Failed");
+    await expect(marked.locator(".board-blocked svg")).toHaveCount(1);
+    await expect(marked.locator(".board-move")).toHaveCount(0);
+  }
+  await noScript.close();
+  // Its pane says what to do about it, and does it.
+  await card(page, failed).locator(".board-card-open").click();
+  const pane = page.locator("dialog.modal[open]");
+  await expect(pane.locator(".todo-ended")).toContainText(
+    "Failed. Reopen it to retry, or cancel it.",
+  );
+  await pane.getByRole("button", { name: /^Reopen: / }).click();
+  await expect(card(page, failed)).not.toHaveClass(/is-failed/);
+
+  const foot = column(page, 5).locator(".board-column-foot a");
+  await expect(foot).toHaveText(
+    /^\d+ done before the last 14 days · 1 canceled$/,
+  );
+  await foot.click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("done") === "show" &&
+      url.searchParams.get("project") === project,
+  );
+  const [{ title }] = localQuery<{ title: string }>(
+    baseURL!,
+    `SELECT title FROM todos WHERE todo_id = '${canceled}'`,
+  );
+  await page.goto(
+    `/todos?project=${project}&done=show&q=${encodeURIComponent(title)}`,
+  );
+  await expect(
+    page.locator(".todo-card", { hasText: title }).first(),
+  ).toContainText("canceled");
+});
+
 test("a card's footer counts its sub-tasks, updates and files", async ({
   page,
   baseURL,

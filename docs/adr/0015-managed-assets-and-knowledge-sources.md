@@ -148,6 +148,17 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   source waiting. A repair that removes an article also removes the
   enrichments that read it.
 
+- 2026-12-26, a bookmark's link opens it whatever the list shows, and a dead
+  link says so. `/library?details=source:…` drew the pane inside the
+  bookmark's row, so a link to one on another page, under other filters, in
+  the archive or on another tab opened nothing. The loader reads that one
+  bookmark by id and owner when no row holds it, one more read on those URLs
+  only, and the page draws its pane alone. A `details` id that is gone,
+  another account's or malformed opens the missing pane
+  (`docs/design/principles.md`, P3) in place of the line "That document is
+  unavailable". Archiving, restoring or deleting a bookmark and deleting a
+  document drop `details` from the URL they return to.
+  `test/ui/missing-item.spec.ts`.
 - 2026-12-03, highlights belong to a source. Owner, 2026-12-03: "I'd like
   to add something that will allow me to replace raindrop.io to valise:
   highlighting", in the reader and from the page itself. Owner decisions the

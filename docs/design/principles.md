@@ -260,6 +260,18 @@ off through `?edit=` and the redirect. `create_todo` and `fetch` return the
 same page as `url`, from `itemPath` in `app/concepts/item-path.ts`, so a model
 can answer with a link.
 
+A link outlives what it names. When `?open=` on `/todos` and `/memories` or
+`?details=` on `/library` names nothing the reader can open, the pane opens
+and says "This to-do no longer exists or is not yours", and closing it drops
+the parameter. A deleted item, another account's and an id that never existed
+get the same words, so the page never says what someone else holds; the
+reader's own archived memory says archived. `MissingItem` in
+`app/components/missing-item.tsx`. An item the reader does own opens from its
+link whatever the filters hide: a to-do or memory off the page, and a bookmark
+on another page, tab or in the archive. On `/todos` a mention clicked inside
+the page asks the loader once when the list does not hold the to-do.
+`test/ui/missing-item.spec.ts`.
+
 ## P4. Nothing moves that you did not move
 
 A mutation must not change the position of the thing it acted on, and must not
@@ -377,6 +389,11 @@ it was, read as done, until the list reopens: `useSections` holds the rows
 this page posted as done (`completing`), so the circle that reopens it is
 under the pointer (P12). With scripting off the completion is a document post,
 and the row leaves for the count beside Show done. `test/ui/todo-pane.spec.ts`.
+
+Canceled to-dos leave the same way: the list's control reads "Show done and
+canceled (n)", and the board's Done column names them at its foot, "2
+canceled", linking to the list with them shown. A failed to-do has ended too
+but waits on a person, so it stays in both views, marked.
 
 Blocked rows lead `/todos`. The job is finding the work that waits on a
 person: `list_ready` leaves blocked to-dos out, so an agent will not reopen
