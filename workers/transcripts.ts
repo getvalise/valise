@@ -1,5 +1,6 @@
 import { mcpPrincipal } from "~/auth/principal";
 import { TranscriptRefused } from "~/concepts/transcripts";
+import { dropRefusedBody } from "~/lib/refused-body";
 import { mcpTenantStore } from "~/store/tenant.server";
 
 /**
@@ -73,7 +74,10 @@ export async function handleTranscripts(
   }
 
   const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > MAX_BODY_BYTES) return answer(413, { error: "too_large" });
+  if (length > MAX_BODY_BYTES) {
+    await dropRefusedBody(request.body, MAX_BODY_BYTES);
+    return answer(413, { error: "too_large" });
+  }
   let body: Record<string, unknown>;
   try {
     const raw = await request.text();

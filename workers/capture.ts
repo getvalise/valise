@@ -1,6 +1,7 @@
 import { MAX_PASTE_BYTES, savableUrl } from "~/concepts/source-paste";
 import { SourceRefused, sourceRef } from "~/concepts/sources";
 import { readerHref } from "~/features/library/presentation";
+import { dropRefusedBody } from "~/lib/refused-body";
 import { authorizeBearerStore } from "./config";
 
 /**
@@ -80,10 +81,13 @@ export async function handleCapture(
     message:
       "The article is over 3 MB. Share the page again with the article left out.",
   });
-  if (Number(request.headers.get("content-length")) > MAX_PASTE_BYTES + 65536)
+  const limit = MAX_PASTE_BYTES + 65536;
+  if (Number(request.headers.get("content-length")) > limit) {
+    await dropRefusedBody(request.body, limit);
     return tooLarge;
+  }
   const raw = await request.text();
-  if (raw.length > MAX_PASTE_BYTES + 65536) return tooLarge;
+  if (raw.length > limit) return tooLarge;
   let body: Record<string, unknown>;
   try {
     body = JSON.parse(raw);

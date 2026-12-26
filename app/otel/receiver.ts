@@ -1,3 +1,4 @@
+import { dropRefusedBody } from "~/lib/refused-body";
 import { hourKey, otelPrefix } from "./export";
 
 /**
@@ -117,7 +118,7 @@ async function readBody(request: Request): Promise<string | null> {
     if (done) break;
     size += value.byteLength;
     if (size > MAX_BODY_BYTES) {
-      await reader.cancel();
+      await dropRefusedBody(reader, MAX_BODY_BYTES, size);
       return null;
     }
     chunks.push(value);

@@ -1,5 +1,6 @@
 import { mcpPrincipal, mcpProvenance } from "~/auth/principal";
 import { runReportInput } from "~/concepts/hook-manifest";
+import { dropRefusedBody } from "~/lib/refused-body";
 import { type ObservedCall, observeCall } from "~/mcp/observe";
 import { mcpTenantStore } from "~/store/tenant.server";
 
@@ -102,8 +103,10 @@ export async function handleHooks(
     return respond(answer(200, await runnables.manifest(env.APP_ORIGIN)));
 
   const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > MAX_REPORT_BYTES)
+  if (length > MAX_REPORT_BYTES) {
+    await dropRefusedBody(request.body, MAX_REPORT_BYTES);
     return respond(answer(413, { error: "too_large" }));
+  }
   let body: unknown;
   try {
     const raw = await request.text();

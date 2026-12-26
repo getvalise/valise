@@ -11,6 +11,7 @@ import {
   libraryPageWhere,
 } from "~/concepts/library-page";
 import type { Provenance } from "~/concepts/memories";
+import { dropRefusedBody } from "~/lib/refused-body";
 import {
   cleanName,
   cleanType,
@@ -496,6 +497,7 @@ export async function receiveAssetUpload(
   // none, so the reader below stops at the declared size either way.
   const length = request.headers.get("content-length");
   if (length !== null && Number(length) > MAX_ASSET_BYTES) {
+    await dropRefusedBody(request.body, MAX_ASSET_BYTES);
     return httpError(413, "too_large", `The limit is ${MAX_ASSET_BYTES}.`);
   }
   if (length !== null && Number(length) !== row.declaredSize) {
@@ -1285,7 +1287,7 @@ async function readBounded(
     if (done) break;
     received += value.byteLength;
     if (received > limit) {
-      await reader.cancel();
+      await dropRefusedBody(reader, limit, received);
       return null;
     }
     chunks.push(value);
