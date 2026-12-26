@@ -167,3 +167,20 @@ Interaction contract:
 `test/mcp/trail.worker.test.ts` checks tenant filtering, ordering, outcomes
 and windows; `test/ui/activity.spec.ts` the page, its links, 320px and no
 scripts; `test/journeys/j9-activity.journey.ts` the member journey.
+
+## Amendment, 2026-12-26: the trail uses the shared toolbar
+
+`/activity` filtered through a form of its own: a date, a free-text project
+box and "Show". A misspelled project returned an empty trail that read as
+"nothing happened". The page now uses `ListToolbar` like every other list
+(principle P9), with these changes to the contract above:
+
+- Secondary: the project facet offers the projects written anywhere in the
+  account (`readVocabulary`). The day stays its own control beside it, a date
+  field with "Show day", so a half-typed date never reloads the page. Each
+  filter, a line's project chip and a day heading keep the other filter; Reset
+  drops both. There is no search box, because the trail has no text search.
+- Without scripts the facet is a select and the day a form; each carries the
+  other's value as a hidden field.
+- Loading budget: one more D1 batch of two statements, the owner-scoped
+  vocabulary every other list already reads.

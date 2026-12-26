@@ -1,9 +1,17 @@
 import { Form, Link } from "react-router";
 import { Icon, type IconName } from "~/components/icon";
 import { ItemList, ItemRow } from "~/components/item-list";
-import { ApplicationShell, Empty, ProjectChip } from "~/components/ui";
+import { ListToolbar } from "~/components/list-toolbar";
+import {
+  ApplicationShell,
+  Empty,
+  ListControls,
+  ProjectChip,
+} from "~/components/ui";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { authorLabel } from "~/concepts/agent-names";
+import { type ListFilters, listHref } from "~/concepts/list-filters";
 import {
   groupTrail,
   TRAIL_DAYS,
@@ -28,24 +36,27 @@ import type { Route } from "./+types/activity";
 export async function loader({ context, request }: Route.LoaderArgs) {
   const actor = await requireConsoleActor(context, request);
   const window = trailWindow(new URL(request.url));
-  const trail = await actor.store.activity.trail(window);
-  return { window, ...trail, now: Math.floor(Date.now() / 1000) };
+  const [trail, vocabulary] = await Promise.all([
+    actor.store.activity.trail(window),
+    actor.store.vocabulary(),
+  ]);
+  return {
+    window,
+    ...trail,
+    projects: vocabulary.projects,
+    now: Math.floor(Date.now() / 1000),
+  };
 }
 
 export default function Activity({ loaderData }: Route.ComponentProps) {
-  const { window, events, counts, truncated } = loaderData;
+  const { window, events, counts, truncated, projects } = loaderData;
   const runs = groupTrail(events);
   const outcomes = trailOutcomes(counts);
   const scope = window.day
     ? `On ${dayLabel(window.day)} (UTC)`
     : `In the last ${TRAIL_DAYS} days`;
-  const withProject = (project: string | null) => {
-    const params = new URLSearchParams();
-    if (window.day) params.set("day", window.day);
-    if (project) params.set("project", project);
-    const search = params.toString();
-    return search ? `/activity?${search}` : "/activity";
-  };
+  const filters: ListFilters = { project: window.project ?? undefined };
+  const day = window.day ?? undefined;
   let lastDay = "";
   return (
     <ApplicationShell
@@ -53,26 +64,17 @@ export default function Activity({ loaderData }: Route.ComponentProps) {
       sections={<ActivityNav current="changes" />}
       title="Activity"
     >
-      <Form className="row activity-filters" method="get">
-        <label>
-          Day
-          <input defaultValue={window.day ?? ""} name="day" type="date" />
-        </label>
-        <label>
-          Project
-          <input
-            defaultValue={window.project ?? ""}
-            name="project"
-            type="text"
-          />
-        </label>
-        <button type="submit">Show</button>
-        {window.day || window.project ? (
-          <Button asChild variant="link">
-            <Link to="/activity">Last {TRAIL_DAYS} days, every project</Link>
-          </Button>
-        ) : null}
-      </Form>
+      <ListControls>
+        <ListToolbar
+          extra={{ day }}
+          facets={<DayFilter day={day} project={filters.project} />}
+          facetsActive={day !== undefined}
+          filters={filters}
+          path="/activity"
+          projects={projects}
+          search={false}
+        />
+      </ListControls>
 
       <p className="activity-outcomes" data-testid="activity-outcomes">
         {scope}
@@ -83,7 +85,7 @@ export default function Activity({ loaderData }: Route.ComponentProps) {
       {runs.length === 0 ? (
         <Empty>
           Nothing was saved, published or changed in this window. Pick another
-          day, or clear the project.
+          day or project, or reset the filters.
         </Empty>
       ) : (
         <ol className="activity-trail">
@@ -97,7 +99,7 @@ export default function Activity({ loaderData }: Route.ComponentProps) {
               <li key={run.events[0].id}>
                 {heading ? (
                   <h2 className="eyebrow activity-day">
-                    <Link to={`/activity?day=${heading}`}>
+                    <Link to={listHref("/activity", filters, { day: heading })}>
                       {dayLabel(heading)}
                     </Link>
                   </h2>
@@ -135,7 +137,11 @@ export default function Activity({ loaderData }: Route.ComponentProps) {
                         meta={
                           event.project ? (
                             <ProjectChip
-                              href={withProject(event.project)}
+                              href={listHref(
+                                "/activity",
+                                { project: event.project },
+                                { day },
+                              )}
                               project={event.project}
                             />
                           ) : undefined
@@ -156,6 +162,36 @@ export default function Activity({ loaderData }: Route.ComponentProps) {
         </p>
       ) : null}
     </ApplicationShell>
+  );
+}
+
+/**
+ * One UTC day, as its own control beside the project facet: a native date
+ * field and the button that applies it, so half a typed date never reloads
+ * the page. A GET form, so it works without scripts (P3, P11).
+ */
+function DayFilter({ day, project }: { day?: string; project?: string }) {
+  return (
+    <Form
+      action="/activity"
+      className="flex items-center gap-1"
+      // Reset clears the field too, which a kept defaultValue would not.
+      key={day ?? ""}
+      method="get"
+      preventScrollReset
+    >
+      {project ? <input name="project" type="hidden" value={project} /> : null}
+      <Input
+        aria-label="Day"
+        className="h-8 w-auto"
+        defaultValue={day}
+        name="day"
+        type="date"
+      />
+      <Button size="sm" className="h-8" type="submit" variant="outline">
+        Show day
+      </Button>
+    </Form>
   );
 }
 

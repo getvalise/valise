@@ -1,3 +1,4 @@
+import { localSql } from "./fixtures/local-d1.mjs";
 import { expect, goto, mcp, mcpCall, seed, test } from "./fixtures/session";
 
 test.beforeEach(async ({ request }) => seed(request));
@@ -22,11 +23,15 @@ test("a project's core memory is created, read, edited and refused in place", as
   await expect(
     block.getByRole("heading", { name: "Core memory" }),
   ).toBeVisible();
-  await expect(block).toContainText(`No core memory for ${project} yet.`);
-  await expect(block).toContainText("Up to 3,000 characters");
+  await expect(block).toContainText("None yet");
 
   await block.getByRole("link", { name: "Create" }).click();
   await expect(page).toHaveURL(/[?&]core=edit/);
+  // What it is for and its cap are said where it is written.
+  await expect(block).toContainText(
+    `What every agent session in ${project} reads before it starts.`,
+  );
+  await expect(block).toContainText("Up to 3,000 characters");
   const field = block.getByRole("textbox", {
     name: `Core memory for ${project}`,
   });
@@ -81,6 +86,36 @@ test("a project's core memory is created, read, edited and refused in place", as
     "href",
     new RegExp(`open=${encodeURIComponent(brief.core.project.id)}`),
   );
+});
+
+test("with no global core, one line says so and the list starts above the fold", async ({
+  page,
+  baseURL,
+}) => {
+  localSql(
+    baseURL!,
+    "DELETE FROM memories WHERE memory_type = 'core' AND project IS NULL",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goto(page, "/memories");
+  const block = page.locator(".core-memory");
+  await expect(block).toHaveText("Global core memoryNone yetCreate");
+  // One line: the heading and its link share it, with no paragraph under.
+  const head = (await block.getByRole("heading").boundingBox())!;
+  const create = (await block.getByRole("link").boundingBox())!;
+  expect(
+    Math.abs(head.y + head.height / 2 - (create.y + create.height / 2)),
+  ).toBeLessThanOrEqual(2);
+  expect(create.height).toBeGreaterThanOrEqual(24);
+  expect((await block.boundingBox())!.height).toBeLessThanOrEqual(48);
+  // The first memory starts in the top half of a phone, not at y=530.
+  const first = page.locator("ul.memories > li").first();
+  expect((await first.boundingBox())!.y).toBeLessThan(422);
+  await block.getByRole("link", { name: "Create global core memory" }).click();
+  await expect(
+    block.getByRole("textbox", { name: "Global core memory" }),
+  ).toBeVisible();
+  await expect(block).toContainText("Up to 2,000 characters");
 });
 
 test("the global core sits above the unfiltered list and fits 390px without scripts", async ({

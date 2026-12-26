@@ -45,3 +45,27 @@ test("the icon rail opens over the page without moving the page or its icons", a
   await expect(sidebar).toHaveAttribute("data-peeking", "true");
   expect(await contentLeft()).toBe(before.content);
 });
+
+test("Skip to content is the first stop, shows on focus, and passes the sidebar", async ({
+  page,
+}) => {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await goto(page, "/todos");
+    const skip = page.getByRole("link", { name: "Skip to content" });
+    await expect(skip).not.toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#content")).toBeFocused();
+    await expect(skip).not.toBeInViewport();
+    // The next stop is inside the page, not the sidebar.
+    await page.keyboard.press("Tab");
+    expect(
+      await page.evaluate(
+        "document.querySelector('#content').contains(document.activeElement)",
+      ),
+    ).toBe(true);
+  }
+});

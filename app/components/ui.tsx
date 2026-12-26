@@ -58,6 +58,9 @@ export function PageHeader({
   );
 }
 
+/** What "Skip to content" jumps to: everything right of the sidebar. */
+const CONTENT_ID = "content";
+
 /**
  * Every console page: the sidebar on the left, the page's heading and
  * sections, then its content. A detail pane docks on the right edge on its
@@ -87,8 +90,14 @@ export function ApplicationShell({
     | undefined;
   return (
     <SidebarProvider defaultOpen={root?.sidebarOpen ?? false}>
+      {/* First in the tab order, so a keyboard user passes the sidebar in
+          one press (WCAG 2.4.1). A fragment link: it works before hydration
+          and moves focus because its target takes focus. */}
+      <a className="skip-link" href={`#${CONTENT_ID}`}>
+        Skip to content
+      </a>
       <AppSidebar />
-      <SidebarInset className="workspace-inset">
+      <SidebarInset className="workspace-inset" id={CONTENT_ID} tabIndex={-1}>
         <div className="workspace-bar md:hidden">
           <SidebarTrigger />
           <span className="masthead-word">Valise</span>

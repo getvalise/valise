@@ -27,14 +27,32 @@ export function CoreMemoryBlock({
   const saving = navigation.formData?.get("intent") === "core-save";
   const failed = returned?.coreError !== undefined;
   const cap = memory?.cap ?? coreCap(project);
-  const scope = project === null ? "every project" : project;
   const closed = listHref("/memories", filters);
   const editHref = listHref("/memories", filters, { core: "edit" });
+  const title = project === null ? "Global core memory" : "Core memory";
+
+  // With nothing to read, one line: finding a memory is this page's job, so
+  // the list is not pushed down by a card about an absent one. What a core
+  // is for and its cap are in the editor Create opens (P8).
+  if (!memory && !editing && !failed)
+    return (
+      <Card className="core-memory core-memory-empty">
+        <h2>{title}</h2>
+        <span className="core-memory-meta">None yet</span>
+        <Link
+          aria-label={`Create ${title.toLowerCase()}`}
+          preventScrollReset
+          to={editHref}
+        >
+          Create
+        </Link>
+      </Card>
+    );
 
   return (
     <Card className="core-memory">
       <header className="core-memory-head">
-        <h2>{project === null ? "Global core memory" : "Core memory"}</h2>
+        <h2>{title}</h2>
         <p className="core-memory-meta">
           {memory ? (
             <>
@@ -59,6 +77,12 @@ export function CoreMemoryBlock({
           <input name="project" type="hidden" value={project ?? ""} />
           <input name="id" type="hidden" value={memory?.id ?? ""} />
           <input name="expected" type="hidden" value={memory?.text ?? ""} />
+          {memory ? null : (
+            <p>
+              What every agent session{" "}
+              {project === null ? "" : `in ${project} `}reads before it starts.
+            </p>
+          )}
           <label className="core-memory-field">
             <span className="sr-only">
               {project === null
@@ -100,19 +124,7 @@ export function CoreMemoryBlock({
             </Link>
           </div>
         </>
-      ) : (
-        <>
-          <p>
-            No core memory for {scope} yet. It is what every agent session{" "}
-            {project === null ? "" : "in this project "}reads before it starts.
-          </p>
-          <div className="core-memory-actions">
-            <Link preventScrollReset to={editHref}>
-              Create
-            </Link>
-          </div>
-        </>
-      )}
+      ) : null}
     </Card>
   );
 }
