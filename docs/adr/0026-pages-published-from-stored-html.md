@@ -205,8 +205,9 @@ open one.
 
 Default populated view. Every ready HTML file of the owner's, published or
 not, one card per file, newest first, thirty per page with the Documents
-tab's keyset paging (`pagesAfter`). The tab label counts them like the other
-two, "Pages (n)", with "+" when there is a next page. The search, project and
+tab's keyset paging (`pagesAfter`). The tab reads "Pages", with no count
+(2026-12-26; it was "Pages (n)", the loaded page's rows, so 36 and 895 both
+read "30+"). The search, project and
 tag filters apply. A published file's card shows its "Public page" or
 "Private page" badge and an Open page link; an unpublished one shows neither.
 The file kind on every document card reads "HTML", no longer "Saved page",

@@ -81,6 +81,21 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
 
 ## Amendments
 
+- 2026-12-26, the Library's words and what it shows by default. A UI review
+  on 2026-12-12 found the screen still naming tables
+  (`docs/retros/2026-10-24-library.md`): a source of kind `document` carried
+  a "Document" pill beside a tab reading "Documents (0)", tab counts were the
+  loaded page's rows, and empty and paging copy said "sources".
+
+  Interaction contract, changes only. Default view: a source of kind
+  `document` reads "Saved article" on its row and in its pane; "Document"
+  means an uploaded file. The tabs read Bookmarks, Documents and Pages with
+  no number, because a true total is a filtered count per tab on every load.
+  Empty and paging copy says bookmarks. Disclosed: the summary budget line
+  (spend, summarised, waiting, or that summaries are off) moved from above
+  the list into "What can I search?", closed by default. The bullet of
+  2026-10-29 below put it in the default view. Loading budget: unchanged.
+  Evidence: `test/ui/library-labels.spec.ts` at 1280 and 390.
 - 2026-12-03, the extension saves an X post as its article. Owner, asking
   what the extension does on an X Article, approved the fix the same day.
   On an Article's own page (`x.com/<handle>/article/<id>`) Defuddle's X

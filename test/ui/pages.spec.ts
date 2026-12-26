@@ -105,7 +105,7 @@ test("Pages at volume: open without publishing, share and stop, versions, snapsh
   const rows = pages.locator(".library-item");
   await expect(rows).toHaveCount(30);
   await expect(
-    page.getByRole("link", { name: "Pages (30+)", exact: true }),
+    page.getByRole("link", { name: "Pages", exact: true }),
   ).toBeVisible();
   await expect(rows.locator("time")).toHaveCount(30);
   const room = pages.locator(".library-item", {

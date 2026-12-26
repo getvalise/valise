@@ -146,7 +146,7 @@ import type { Route } from "./+types/library";
  */
 
 const COVERAGE =
-  "Search covers metadata, source notes and authors, bookmark summaries and key concepts, article text captured by the Chrome extension or fetched once by Valise (paywalled pages not kept), and processed file text (up to 1 MiB, by passage). Unsupported or unprocessed files have metadata-only search.";
+  "Search covers metadata, bookmark notes and authors, bookmark summaries and key concepts, article text captured by the Chrome extension or fetched once by Valise (paywalled pages not kept), and processed file text (up to 1 MiB, by passage). Unsupported or unprocessed files have metadata-only search.";
 
 /** Seconds; the empty value keeps a file until it is deleted. */
 const RETENTION = [
@@ -1142,24 +1142,17 @@ export default function Library({ loaderData }: Route.ComponentProps) {
             tags: loaderData.tags,
           }}
         >
+          {/* No counts: the loader knows how many rows this page holds, not
+              how many there are, and a total would cost a scan per tab. */}
           <nav
             aria-label="Library view"
             className="inline-flex h-8 items-center rounded-lg bg-muted p-[3px]"
           >
             {(
               [
-                [
-                  "bookmarks",
-                  `Bookmarks (${sources.length}${loaderData.nextSources ? "+" : ""})`,
-                ],
-                [
-                  "documents",
-                  `Documents (${assets.length}${loaderData.nextFiles ? "+" : ""})`,
-                ],
-                [
-                  "pages",
-                  `Pages (${loaderData.htmlFiles.length}${loaderData.nextPages ? "+" : ""})`,
-                ],
+                ["bookmarks", "Bookmarks"],
+                ["documents", "Documents"],
+                ["pages", "Pages"],
               ] as const
             ).map(([tab, label]) => (
               <Link
@@ -1187,13 +1180,11 @@ export default function Library({ loaderData }: Route.ComponentProps) {
             />
           )}
         </ListToolbar>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <details className="library-help">
-            <summary>What can I search?</summary>
-            <p className="muted">{COVERAGE}</p>
-          </details>
+        <details className="library-help text-sm">
+          <summary>What can I search?</summary>
+          <p className="muted">{COVERAGE}</p>
           <EnrichmentBudget status={loaderData.enrichment} />
-        </div>
+        </details>
       </ListControls>
 
       <Modal
@@ -1393,8 +1384,8 @@ export default function Library({ loaderData }: Route.ComponentProps) {
               </ul>
               <Empty>
                 {archived
-                  ? "No archived sources in this view."
-                  : "No sources in this view. Save one, change the filters, or open the newest page."}
+                  ? "No archived bookmarks in this view."
+                  : "No bookmarks in this view. Save one, change the filters, or open the newest page."}
               </Empty>
             </>
           ) : (
@@ -1452,7 +1443,7 @@ export default function Library({ loaderData }: Route.ComponentProps) {
             back={back}
             param="sourcesAfter"
             next={loaderData.nextSources}
-            label="sources"
+            label="bookmarks"
           />
         </section>
       )}
@@ -2486,13 +2477,7 @@ function SourceCard({
       <input name="id" type="hidden" value={id} />
       <input name="revision" type="hidden" value={source.revision} />
       <p className="row">
-        <Pill tone="label">
-          {source.kind === "reference"
-            ? "Highlight / note"
-            : source.kind === "document"
-              ? "Document"
-              : "Saved page"}
-        </Pill>
+        <Pill tone="label">{kindLabel(source.kind)}</Pill>
         {source.url ? (
           <a
             aria-label={`Visit ${pageHost(source.url)}`}
@@ -2938,16 +2923,19 @@ function SuggestedTags({
   );
 }
 
-/** Today's bookmark spend against the budget, so cost is visible before it accrues. */
+/**
+ * Today's bookmark spend against the budget, so cost is visible before it
+ * accrues. Bookkeeping, not browsing, so it is behind "What can I search?".
+ */
 function EnrichmentBudget({ status }: { status: EnrichmentStatus }) {
   if (!status.budgetMicrousd)
     return (
-      <p className="muted" role="status">
+      <p className="muted">
         Bookmark summaries are off: the daily budget is zero.
       </p>
     );
   return (
-    <p className="muted" role="status">
+    <p className="muted">
       Bookmark summaries: {formatUsd(status.spentMicrousd)} of $
       {(status.budgetMicrousd / 1e6).toFixed(2)} spent in the last 24 hours ·{" "}
       {status.done.toLocaleString("en-US")} summarised ·{" "}
@@ -3141,6 +3129,15 @@ function ArticleSection({
 }
 
 /**
+ * A bookmark's kind in the reader's words. "Document" is the next tab's name
+ * for an uploaded file, so a source of that kind never says it.
+ */
+function kindLabel(kind: Source["kind"]): string {
+  if (kind === "reference") return "Highlight / note";
+  return kind === "document" ? "Saved article" : "Saved page";
+}
+
+/**
  * A saved page's heading in its pane: what it is above the title, then who
  * wrote it and where it lives, smaller, with the way into the reader.
  */
@@ -3165,13 +3162,11 @@ function SourceHeading({
   >;
 }) {
   const kind =
-    source.kind === "reference"
-      ? "Highlight / note"
-      : source.kind === "document"
-        ? "Document"
-        : article?.detected
-          ? "Article"
-          : "Saved page";
+    source.kind !== "reference" &&
+    source.kind !== "document" &&
+    article?.detected
+      ? "Article"
+      : kindLabel(source.kind);
   return (
     <div className="pane-heading grid min-w-0 gap-1">
       <p className="eyebrow m-0">{kind}</p>
