@@ -137,7 +137,11 @@ async function consent(clientName, scope) {
   const page = await browser.newPage();
   await page.goto(authorize.href);
   const passwordField = page.getByLabel("Administrator password");
-  if (await passwordField.count()) await passwordField.fill(password);
+  if (await passwordField.count()) {
+    await passwordField.fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("button", { name: "Allow" }).waitFor();
+  }
   // Nothing listens on the callback port, so the redirect is read off the
   // request the browser makes rather than off a page that loads.
   const callback = page.waitForRequest((request) =>

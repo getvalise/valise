@@ -44,6 +44,7 @@ production or with the `previews` block in `wrangler.jsonc`.
 | `OAUTH_KV` | `valise-staging-oauth`, `7643d9f18aed496a9308ad2bfbe23edd` | `valise-oauth` |
 | `TODO_COORDINATOR` | the `valise-staging` Worker's own namespace | `valise`'s |
 | `MCP_LIMITER` | namespace `26101503` | `26101501` |
+| `LOGIN_LIMITER` | namespace `26122603` | `26122601` |
 | `VECTOR_INDEX` | none | `valise-memories-v1` |
 | `VALISE_RERANK` | `lexical` | `hybrid` |
 

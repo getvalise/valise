@@ -12,17 +12,12 @@ import {
 import { consentGrant, type McpScope, WHOLE_CASE_SCOPES } from "~/auth/scopes";
 import { recordAuthEvent } from "~/concepts/activity";
 import {
-  type GoogleEnv,
-  googleEnabled,
-  googleSignInPath,
-} from "~/lib/google.server";
-import { type OAuthEnv, oauthOptions } from "../../workers/oauth";
+  type OAuthEnv,
+  oauthOptions,
+  supportedRedirect,
+} from "../../workers/oauth";
 
-type AuthEnv = OAuthEnv &
-  GoogleEnv & {
-    SESSION_SECRET?: string;
-    VALISE_ADMIN_PASSWORD?: string;
-  };
+type AuthEnv = OAuthEnv & { SESSION_SECRET?: string };
 
 const SESSION_COOKIE_NAME = "valise_session";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -40,8 +35,8 @@ export type PasswordSessionEnv = SessionEnv & {
 export type BrowserUser = { userId: string };
 
 /**
- * The initial single-user authorization screen. A deployment supplies the
- * password as a Worker secret; no credentials are accepted from MCP clients.
+ * The consent screen. It takes no password: a signed-out browser signs in on
+ * `/login`, which every member can use, and comes back. ADR-0016.
  */
 export async function handleAuthorization(
   request: Request,
@@ -51,7 +46,9 @@ export async function handleAuthorization(
   const oauth = getOAuthApi(oauthOptions(env, defaultHandler), env);
   try {
     if (request.method === "GET") {
-      const authorization = await oauth.parseAuthRequest(request);
+      const authorization = await parseSupportedRequest(oauth, request);
+      const user = await sessionUser(env, request);
+      if (user === null) return signInFirst(request);
       const details = await oauth.describeConsent(authorization);
       const consent = await oauth.beginConsent(authorization);
       consent.headers.set("content-type", "text/html; charset=utf-8");
@@ -65,24 +62,12 @@ export async function handleAuthorization(
         for (const cookie of companion.cookies)
           consent.headers.append("set-cookie", cookie);
       }
-      const url = new URL(request.url);
-      const googleHref = googleEnabled(env)
-        ? googleSignInPath(`${url.pathname}${url.search}`)
-        : null;
       const { extensionId, scope } = grantFor(
         authorization.redirectUri,
         authorization.scope,
       );
       return new Response(
-        consentPage(
-          details,
-          extensionId,
-          scope,
-          consent.handle,
-          await sessionUser(env, request),
-          googleHref,
-          companion,
-        ),
+        consentPage(details, extensionId, scope, consent.handle, companion),
         {
           headers: consent.headers,
         },
@@ -92,22 +77,18 @@ export async function handleAuthorization(
       return new Response("Method not allowed", { status: 405 });
 
     const form = await request.formData();
-    const existingUser = await sessionUser(env, request);
-    if (
-      form.get("decision") !== "approve" ||
-      (existingUser === null &&
-        !(await hasAdminPassword(String(form.get("password") ?? ""), env)))
-    ) {
+    const user = await sessionUser(env, request);
+    if (form.get("decision") !== "approve") {
       await recordAuthEvent(env, request, {
         kind: "oauth_denied",
-        userId: existingUser?.userId ?? null,
-        detail:
-          form.get("decision") === "approve"
-            ? "wrong administrator password"
-            : "declined at the consent screen",
+        userId: user?.userId ?? null,
+        detail: "declined at the consent screen",
       });
       return new Response("Authorization denied", { status: 403 });
     }
+    // The session ended while the page was open.
+    if (user === null) return signInFirst(request);
+    const { userId } = user;
     // No scope override here: an extension's grant depends on what it asked
     // for, which an override would replace.
     const approved = await oauth.approveConsent(
@@ -131,7 +112,6 @@ export async function handleAuthorization(
         description: "The companion authorization does not match this one",
       });
     }
-    const userId = existingUser?.userId ?? "local";
     const complete = async (authRequest: AuthRequest) => {
       // The handle resolves to the request it was issued for, so this is the
       // redirect the provider delivers the code to, checked against the client.
@@ -167,16 +147,6 @@ export async function handleAuthorization(
       for (const cookie of companion.headers.getSetCookie())
         approved.headers.append("set-cookie", cookie);
     }
-    if (existingUser === null && env.SESSION_SECRET) {
-      approved.headers.append(
-        "set-cookie",
-        await createSessionCookie(
-          { DB: env.DB, SESSION_SECRET: env.SESSION_SECRET },
-          request,
-          "local",
-        ),
-      );
-    }
     approved.headers.set("location", redirectTo.toString());
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (error) {
@@ -191,6 +161,39 @@ export async function handleAuthorization(
     }
     throw error;
   }
+}
+
+/**
+ * The authorization request, refused unless its callback is on the allow-list
+ * `/register` applies. A client that arrives as a metadata document never
+ * registered, so this is the only place its callback is checked. The refusal
+ * renders here; it never redirects to the callback it refuses.
+ */
+async function parseSupportedRequest(
+  oauth: OAuthHelpers,
+  request: Request,
+): Promise<AuthRequest> {
+  const authorization = await oauth.parseAuthRequest(request);
+  const client = await oauth.lookupClient(authorization.clientId);
+  if (
+    !supportedRedirect(authorization.redirectUri, client?.redirectUris ?? [])
+  ) {
+    throw new AuthorizationError("invalid_request", {
+      description: "This MCP client redirect URI is not supported.",
+    });
+  }
+  return authorization;
+}
+
+/** Sends a signed-out browser to `/login`, and back to this request after. */
+function signInFirst(request: Request): Response {
+  const url = new URL(request.url);
+  const login = new URL("/login", url);
+  login.searchParams.set("next", `${url.pathname}${url.search}`);
+  return new Response(null, {
+    status: 303,
+    headers: { location: login.toString(), "cache-control": "no-store" },
+  });
 }
 
 /**
@@ -255,7 +258,7 @@ async function companionConsent(
     "companion_code_challenge",
   ])
     own.searchParams.delete(name);
-  const authorization = await oauth.parseAuthRequest(new Request(own));
+  const authorization = await parseSupportedRequest(oauth, new Request(own));
   const consent = await oauth.beginConsent(authorization);
   return {
     details: await oauth.describeConsent(authorization),
@@ -300,22 +303,12 @@ function consentPage(
   extensionId: string | null,
   granted: readonly McpScope[],
   handle: string,
-  user: BrowserUser | null,
-  googleHref: string | null,
   companion: Companion | null = null,
 ): string {
   const scopes = scopeList(granted);
   const localWarning = details.redirectIsLoopback
     ? '<p class="warn">This sends access to an application running on your own computer. Any local process can claim this name.</p>'
     : "";
-  const authentication =
-    user === null
-      ? '<label>Administrator password<input type="password" name="password" autocomplete="current-password" required></label>'
-      : '<p class="muted">You are signed in to Valise.</p>';
-  const google =
-    user === null && googleHref !== null
-      ? `<p class="auth-or">or</p><a class="button ghost google" href="${escapeHtml(googleHref)}"><img alt="" height="16" src="/google-g.svg" width="16">Continue with Google</a>`
-      : "";
   const coverage = WHOLE_CASE_SCOPES.every((scope) => granted.includes(scope))
     ? "<p>One approval covers the whole case. This client will not ask again:</p>"
     : "<p>This client asked for part of the case. It can do these things and nothing else:</p>";
@@ -359,13 +352,12 @@ function consentPage(
   <form class="stack" method="post">
     <input type="hidden" name="handle" value="${escapeHtml(handle)}">
     ${companion === null ? "" : `<input type="hidden" name="companion_handle" value="${escapeHtml(companion.handle)}">`}
-    ${authentication}
+    <p class="muted">You are signed in to Valise.</p>
     <div class="row">
       <button name="decision" value="approve">Allow</button>
       <button class="ghost" name="decision" value="deny">Deny</button>
     </div>
   </form>
-  ${google}
   <p class="muted">Revoke ${companion === null ? "this connection" : "either connection"} any time on the Connections page.</p>
 </section>
 </main>

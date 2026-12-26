@@ -280,6 +280,9 @@ test("an id that is gone opens a pane that says so; a malformed one opens nothin
 
   await goto(page, seeded.path);
   await page.route("**/inspect?*", (route) => route.fulfill({ status: 500 }));
+  // The pane keeps the title the card showed when clicked, and a card shows
+  // its short id until `/mentions` answers.
+  await expect(page.locator(BODY_TODO)).toContainText(seeded.todoTitle);
   await page.locator(BODY_TODO).click();
   const pane = page.getByRole("dialog", { name: seeded.todoTitle });
   await expect(pane).toContainText("Could not load this to-do.");

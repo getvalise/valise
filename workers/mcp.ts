@@ -7,6 +7,7 @@ import {
 import type { McpScope } from "~/auth/scopes";
 import { serverInstructions } from "~/concepts/hook-config";
 import type { Provenance } from "~/concepts/memories";
+import { TOOL_HINTS } from "~/mcp/annotations";
 import { parseAssetUri } from "~/mcp/asset-tools";
 import { parseAttachmentUri } from "~/mcp/attachment-resources";
 import {
@@ -298,8 +299,8 @@ function observed(
       !request.headers.has("last-event-id") &&
       !request.headers.has("mcp-session-id") &&
       acceptsEventStream(request),
-    limiterMethod: limiterMethod(request, envelope),
-    limiterName: limiterDimension(request, "mcp-name", "unclassified"),
+    limiterMethod: limiterMethod(envelope),
+    limiterName: limiterName(request, envelope),
     method,
     tool,
     requiredScope: envelope ? (requiredScope(envelope) ?? null) : null,
@@ -373,19 +374,9 @@ function headerValue(request: Request, name: string): string | null {
   return value ? value.slice(0, HEADER_CAP) : null;
 }
 
-/** The dimensions used by the rate-limit key, with bounded client input. */
-function limiterDimension(
-  request: Request,
-  header: string,
-  fallback: string,
-): string {
-  return headerValue(request, header) ?? fallback;
-}
-
 /**
- * The JSON-RPC methods a header-less call is bucketed by. Only these: an
- * unknown method stays in `rpc`, so a client cannot open buckets by naming
- * methods. The header, when sent, still wins, as before.
+ * The JSON-RPC methods with a rate-limit bucket of their own. Any other
+ * method shares `rpc`, so a client cannot open buckets by naming methods.
  */
 const LIMITER_METHODS = new Set([
   "initialize",
@@ -403,19 +394,36 @@ const LIMITER_METHODS = new Set([
 ]);
 
 /**
- * The method half of the rate-limit key. Without an `mcp-method` header every
- * call fell into one `rpc` bucket per user, so a client polling
- * `resources/list` got its own `initialize` and `tools/list` refused: OpenCode
- * 2.1 subagents lost their Valise tools that way between 2026-10-21 and 10-30.
+ * The method half of the rate-limit key, read from the call itself. The
+ * `mcp-method` header is the client's to choose, so it is not read. One `rpc`
+ * bucket for every method let a client polling `resources/list` get its own
+ * `initialize` and `tools/list` refused: OpenCode 2.1 subagents lost their
+ * Valise tools that way between 2026-10-21 and 10-30.
  * docs/operations/mcp-catalog-refresh.md.
  */
-function limiterMethod(request: Request, envelope: RpcEnvelope | null) {
+function limiterMethod(envelope: RpcEnvelope | null): string {
   const method = envelope?.method;
-  return limiterDimension(
-    request,
-    "mcp-method",
-    typeof method === "string" && LIMITER_METHODS.has(method) ? method : "rpc",
-  );
+  return typeof method === "string" && LIMITER_METHODS.has(method)
+    ? method
+    : "rpc";
+}
+
+/**
+ * The tool half of the rate-limit key: the `mcp-name` header, when it names
+ * the tool this call runs and Valise has that tool. Skill tools share one
+ * bucket, because their names come from the member's own skills. Anything
+ * else is `unclassified`, so a made-up name opens no bucket.
+ */
+function limiterName(request: Request, envelope: RpcEnvelope | null): string {
+  const name = headerValue(request, "mcp-name");
+  if (
+    name === null ||
+    envelope?.method !== "tools/call" ||
+    envelope.params?.name !== name
+  )
+    return "unclassified";
+  if (Object.hasOwn(TOOL_HINTS, name)) return name;
+  return name.startsWith(SKILL_TOOL_PREFIX) ? "skill" : "unclassified";
 }
 
 /** An empty `params` reads as no arguments, the way `tools/list` always did. */
@@ -456,8 +464,8 @@ async function rateLimit(
   envelope: RpcEnvelope | null,
 ): Promise<Response | undefined> {
   if (!env.MCP_LIMITER) return undefined;
-  const method = limiterMethod(request, envelope);
-  const name = limiterDimension(request, "mcp-name", "unclassified");
+  const method = limiterMethod(envelope);
+  const name = limiterName(request, envelope);
   const outcome = await env.MCP_LIMITER.limit({
     key: `${principal.userId}:${method}:${name}`,
   });

@@ -58,10 +58,7 @@ export function validateMcpClientRegistration({
   if (
     !Array.isArray(redirects) ||
     redirects.length === 0 ||
-    !redirects.every(supportedRedirectUri) ||
-    // A chromiumapp.org callback identifies one extension, and consent narrows
-    // its grant on that basis, so it cannot share a client with other callbacks.
-    (redirects.length > 1 && redirects.some(isChromeExtensionRedirect))
+    !redirects.every((redirect) => supportedRedirect(redirect, redirects))
   ) {
     return {
       code: "invalid_redirect_uri",
@@ -176,6 +173,25 @@ export function oauthManagementApi(env: OAuthEnv) {
   return getOAuthApi(oauthOptions(env, managementFallback), env);
 }
 
+/**
+ * Whether a client may receive a code at `redirect`. `/register` asks it for
+ * every callback a client registers, and `/authorize` for the callback of
+ * every request, because a Client ID Metadata Document never passes
+ * `/register`. ADR-0004.
+ */
+export function supportedRedirect(
+  redirect: unknown,
+  clientRedirects: readonly unknown[],
+): boolean {
+  return (
+    supportedRedirectUri(redirect) &&
+    // A chromiumapp.org callback identifies one extension, and consent narrows
+    // its grant on that basis, so it cannot share a client with other callbacks.
+    (clientRedirects.length === 1 ||
+      !clientRedirects.some(isChromeExtensionRedirect))
+  );
+}
+
 function supportedRedirectUri(value: unknown): boolean {
   if (typeof value !== "string") return false;
   let url: URL;
@@ -191,6 +207,7 @@ function supportedRedirectUri(value: unknown): boolean {
     return true;
   }
   if (url.href.startsWith("https://chatgpt.com/connector/oauth/")) return true;
+  if (url.href === "https://antigravity.google/oauth-callback") return true;
   return (
     url.protocol === "http:" &&
     (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
