@@ -6,6 +6,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "valise",
+  // Without it, a Wrangler login that sees several accounts stops every
+  // command an agent runs with "More than one account available". Not a
+  // secret; a self-hosted install writes its own config (scripts/self-host.mjs).
+  "account_id": "cf073c8346e14a9226d271688bb10ee5",
   "compatibility_date": "2026-07-14",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "main": "./workers/app.ts",

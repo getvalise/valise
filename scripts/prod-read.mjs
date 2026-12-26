@@ -12,7 +12,8 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const DATABASE = "valise";
-// The account that holds it; wrangler.jsonc names none, and this login sees several.
+// The account that holds it, as in wrangler.jsonc: this script also runs from
+// folders without that file.
 const ACCOUNT = "cf073c8346e14a9226d271688bb10ee5";
 
 // Statement keywords that write, change the schema, or change the session.

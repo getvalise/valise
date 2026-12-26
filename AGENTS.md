@@ -67,7 +67,15 @@ it, and never add one.
    when the branch is pushed. A to-do closed on a push leaves the queue lying
    while the work is still in review.
 9. Remove your worktree with `git worktree remove <path>` once the PR has
-   merged. The branch ref can stay.
+   merged. The branch ref can stay. Do it last, from the main checkout, with
+   `cd <main checkout> && git worktree remove <path>`: when the folder your
+   shell is in disappears, Claude Code drops the next command unrun.
+
+Claude Code's auto mode sometimes denies `gh pr merge`, even on a PR whose
+gate passed. Then leave the PR green, say so on the to-do, and ask the owner
+to approve the merge; do not try the merge another way. In a Workflow script,
+tell the lane agents to stop at a green PR and land the PRs from the main
+session: a script that tells lanes to merge has been denied at launch.
 
 A merge to `main` is a production deploy. If one turns out wrong, revert it
 with `git revert` in a new PR rather than rewriting `main`.
