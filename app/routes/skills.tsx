@@ -207,7 +207,7 @@ export default function Skills({ loaderData }: Route.ComponentProps) {
 
   return (
     <ApplicationShell
-      lede="Publishing creates an immutable version and moves the agent-visible head. Every skill is served three ways at once: its own MCP tool, the SEP-2640 skill:// resource, and get_skill."
+      lede="Publishing creates an immutable version and moves the agent-visible head. Every skill is served as a SEP-2640 skill:// resource and through get_skill. The ten used most also get an MCP tool of their own."
       title="Skills"
     >
       <OnboardingChecklist onboarding={loaderData.onboarding} />
