@@ -54,6 +54,8 @@ export type ConsoleEnv = OAuthEnv &
     TOKEN_PEPPER?: string;
     EMAIL_API_KEY?: string;
     EMAIL_FROM?: string;
+    /** Password attempts, by address and by email. Unset admits everyone. */
+    LOGIN_LIMITER?: RateLimit;
     /** Where the privacy policy, terms and support page live; unset hides the links. docs/operations/legal-pages.md. */
     LEGAL_ORIGIN?: string;
     /** The Capture Shortcut's iCloud link; `none` hides it. */
@@ -427,8 +429,20 @@ export function requireSameOriginAction(request: Request): void {
   throw new Response("Invalid form origin.", { status: 403 });
 }
 
+/**
+ * A `next` path on this origin, or `/todos`. The value is resolved the way a
+ * browser resolves a Location header, because a backslash, a tab or a dot
+ * segment turns a path that looks local into another host.
+ */
 export function localRedirectPath(value: string | null): string {
-  return value?.startsWith("/") && !value.startsWith("//") ? value : "/todos";
+  const fallback = "/todos";
+  const base = "https://local.invalid";
+  if (!value?.startsWith("/") || !URL.canParse(value, base)) return fallback;
+  const url = new URL(value, base);
+  // `/.//host` stays on this origin and leaves the path `//host`, which the
+  // next resolution would read as a host.
+  if (url.origin !== base || url.pathname.startsWith("//")) return fallback;
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 /**

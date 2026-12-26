@@ -119,6 +119,16 @@
         "limit": 20,
         "period": 60
       }
+    },
+    // Password attempts on /login and /reset-password, keyed by address and
+    // by email. ADR-0016, 2026-12-26.
+    {
+      "name": "LOGIN_LIMITER",
+      "namespace_id": "26122601",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
     }
   ],
   "durable_objects": {
@@ -199,6 +209,14 @@
         "namespace_id": "26110202",
         "simple": {
           "limit": 20,
+          "period": 60
+        }
+      },
+      {
+        "name": "LOGIN_LIMITER",
+        "namespace_id": "26122602",
+        "simple": {
+          "limit": 10,
           "period": 60
         }
       }

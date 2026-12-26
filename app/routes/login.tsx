@@ -1,4 +1,10 @@
-import { Form, redirect, useActionData } from "react-router";
+import {
+  data,
+  Form,
+  redirect,
+  redirectDocument,
+  useActionData,
+} from "react-router";
 import { Field } from "~/components/ui";
 import {
   administratorSignInShown,
@@ -11,6 +17,11 @@ import {
 } from "~/console/context.server";
 import { LegalFooter, legalLinks } from "~/features/legal/legal-footer";
 import { googleSignInPath } from "~/lib/google.server";
+import {
+  signInAdmitted,
+  TOO_MANY_ATTEMPTS,
+  tooManyAttempts,
+} from "~/lib/sign-in-limit.server";
 import type { Route } from "./+types/login";
 
 /** What a failed Google sign-in says, keyed by the callback's error code. */
@@ -38,6 +49,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const error = params.get("error");
   return {
     next,
+    connecting: next.startsWith("/authorize?"),
     administratorSignIn: await administratorSignInShown(context),
     legal: legalLinks(context.get(consoleContext).env.LEGAL_ORIGIN),
     googleHref: googleSignInEnabled(context) ? googleSignInPath(next) : null,
@@ -56,13 +68,19 @@ export async function action({ context, request }: Route.ActionArgs) {
   const next = form.get("next");
 
   if (!password) return { error: "A password is required." };
+  const { env } = context.get(consoleContext);
+  if (!(await signInAdmitted(env, request, email || "administrator")))
+    return data({ error: TOO_MANY_ATTEMPTS }, tooManyAttempts);
 
   const cookie = await passwordSession(context, request, password, email);
 
   if (cookie === null) return { error: "Invalid credentials." };
-  return redirect(localRedirectPath(typeof next === "string" ? next : null), {
-    headers: { "set-cookie": cookie },
-  });
+  // A document request, because `next` may be `/authorize`, which the console's
+  // router does not serve.
+  return redirectDocument(
+    localRedirectPath(typeof next === "string" ? next : null),
+    { headers: { "set-cookie": cookie } },
+  );
 }
 
 export default function Login({ loaderData }: Route.ComponentProps) {
@@ -73,7 +91,9 @@ export default function Login({ loaderData }: Route.ComponentProps) {
       <p className="eyebrow">Valise</p>
       <h1>One case, every model.</h1>
       <p className="muted">
-        Skills, memories, and to-dos that travel between your clients.
+        {loaderData.connecting
+          ? "An app asks to connect to your Valise. Sign in to see what it asks for and allow or deny it."
+          : "Skills, memories, and to-dos that travel between your clients."}
       </p>
       {loaderData.googleError ? (
         <p role="alert">{loaderData.googleError}</p>

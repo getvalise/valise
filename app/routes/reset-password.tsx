@@ -1,4 +1,4 @@
-import { Form, Link, useActionData } from "react-router";
+import { data, Form, Link, useActionData } from "react-router";
 import {
   consoleContext,
   logAuthEvent,
@@ -9,6 +9,11 @@ import {
   openPasswordReset,
   redeemPasswordReset,
 } from "~/lib/password-reset.server";
+import {
+  signInAdmitted,
+  TOO_MANY_ATTEMPTS,
+  tooManyAttempts,
+} from "~/lib/sign-in-limit.server";
 import type { Route } from "./+types/reset-password";
 
 /**
@@ -44,6 +49,8 @@ export async function action({ context, params, request }: Route.ActionArgs) {
     return { error: "Password must be at least 8 characters." };
   }
   if (password !== confirm) return { error: "Passwords do not match." };
+  if (!(await signInAdmitted(env, request)))
+    return data({ error: TOO_MANY_ATTEMPTS }, tooManyAttempts);
   const userId = await redeemPasswordReset(env.DB, {
     token: params.token,
     passwordHash: await hashPassword(password),

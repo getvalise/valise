@@ -456,3 +456,40 @@ and Google on with one while the owner row has no address, and signs the owner i
 and the administrator password. `test/mcp/google-login.worker.test.ts` covers
 `ownerSignsInWithGoogle`. The UI suite runs with Google off, so its
 administrator sign-in keeps working.
+
+### 2026-12-26: the consent page takes no password, and password attempts are limited
+
+A signed-out browser on `/authorize` saw an "Administrator password" field, and
+the POST accepted nothing else, so a member could continue only with Google.
+`/authorize` sends a signed-out browser to `/login?next=` with the whole
+request, and `/login` sends it back, so every way of signing in works and one
+form takes passwords. The request is parsed and its callback checked first, so
+a broken request shows its error instead of a sign-in form. No consent
+transaction starts until someone is signed in. A session that ends while the
+consent page is open goes the same way on Allow. The page no longer creates a
+session. `/login` answers a sign-in with a document redirect, because the
+console's router does not serve `/authorize`.
+
+`LOGIN_LIMITER` allows ten password attempts a minute per address and ten per
+email, on `/login` and on `/reset-password` (address only; its token names the
+member). `signInAdmitted` in `app/lib/sign-in-limit.server.ts` asks it before
+the password is hashed and before a `console_login_failed` row is written. An
+IPv6 address counts by its /64. A refused attempt answers 429 with "Too many
+attempts. Try again in a minute." Cloudflare counts per location, so this slows
+guessing and is not an exact count. Someone who keeps guessing one email can
+hold that member's password form at the limit; Google sign-in is not affected.
+Locking the account after some number of failures was rejected, because it would
+let anyone lock a member out for longer than a minute.
+
+Interaction contract. The job is to decide whether an app may connect. The
+default view for a signed-out person is `/login` with "An app asks to connect
+to your Valise. Sign in to see what it asks for and allow or deny it."; for a
+signed-in person it is the consent page. The primary actions are the sign-in
+button, then "Allow". Failure states: "Invalid credentials.", the 429 line, and
+a 400 in plain text for a request that cannot be honoured. No new query runs on
+either page. The app's name is shown on the consent page only, where the
+callback host stands beside it.
+
+Evidence: `test/mcp/oauth.worker.test.ts` for the round trip and the refused
+POST, `test/mcp/sign-in-limit.worker.test.ts` for the limits and the `next`
+rule, `test/ui/connect-signed-out.spec.ts` for the browser.

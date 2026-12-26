@@ -1,6 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { mintBearerToken } from "~/concepts/tokens";
+import { browserSession } from "./browser-session";
 
 /**
  * `/transcripts` behind the OAuth provider: the CLI's grant with
@@ -305,19 +306,21 @@ async function grant(scope: string): Promise<string> {
     code_challenge_method: "S256",
     state: "cli-state",
   }).toString();
-  const consent = await SELF.fetch(authorize);
+  const session = await browserSession();
+  const consent = await SELF.fetch(authorize, {
+    headers: { cookie: session },
+  });
   expect(consent.status).toBe(200);
   const page = await consent.text();
   const approved = await SELF.fetch("http://localhost/authorize", {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
-      cookie: consent.headers.get("set-cookie")?.split(";")[0] ?? "",
+      cookie: `${session}; ${consent.headers.get("set-cookie")?.split(";")[0]}`,
     },
     body: new URLSearchParams({
       handle: /name="handle" value="([^"]+)"/.exec(page)?.[1] ?? "",
       decision: "approve",
-      password: "local-test-password-for-oauth",
     }),
     redirect: "manual",
   });

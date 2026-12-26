@@ -1,12 +1,14 @@
 import { env, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WHOLE_CASE_SCOPES } from "~/auth/scopes";
 import {
   listOAuthConnections,
   revokeOAuthConnection,
 } from "~/concepts/oauth-clients";
 import { mintBearerToken, revokeBearerToken } from "~/concepts/tokens";
+import { localRedirectPath } from "~/console/context.server";
 import { type OAuthEnv, oauthOptions } from "../../workers/oauth";
+import { browserSession } from "./browser-session";
 
 describe("OAuth provider", () => {
   it("enables Client ID Metadata Document resolution", () => {
@@ -59,7 +61,10 @@ describe("OAuth provider", () => {
       code_challenge_method: "S256",
       state: "test-state",
     }).toString();
-    const consent = await SELF.fetch(authorize);
+    const session = await browserSession();
+    const consent = await SELF.fetch(authorize, {
+      headers: { cookie: session },
+    });
     expect(consent.status).toBe(200);
     const handle = /name="handle" value="([^"]+)"/.exec(
       await consent.text(),
@@ -72,19 +77,15 @@ describe("OAuth provider", () => {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
-        cookie: cookie ?? "",
+        cookie: `${session}; ${cookie}`,
       },
       body: new URLSearchParams({
         handle: handle ?? "",
         decision: "approve",
-        password: "local-test-password-for-oauth",
       }),
       redirect: "manual",
     });
     expect(approved.status).toBe(302);
-    expect(approved.headers.getSetCookie()).toEqual(
-      expect.arrayContaining([expect.stringContaining("valise_session=ses_")]),
-    );
     const redirected = new URL(approved.headers.get("location") ?? "");
     const code = redirected.searchParams.get("code");
     expect(code).toBeTruthy();
@@ -467,6 +468,7 @@ describe("OAuth provider", () => {
     const appVerifier = "m".repeat(64);
     const consent = await SELF.fetch(
       await twoProgramAuthorize(engine, app, engineVerifier, appVerifier),
+      { headers: { cookie: await browserSession() } },
     );
     expect(consent.status).toBe(200);
     const page = await consent.text();
@@ -541,7 +543,10 @@ describe("OAuth provider", () => {
       await twoProgramAuthorize(web, app, "w".repeat(64), "m".repeat(64), {
         redirect: CLAUDE_REDIRECT,
       }),
-      { redirect: "manual" },
+      {
+        headers: { cookie: await browserSession() },
+        redirect: "manual",
+      },
     );
     expect(onWeb.status).toBe(400);
     expect(await onWeb.text()).toContain("loopback");
@@ -557,7 +562,10 @@ describe("OAuth provider", () => {
         "c".repeat(64),
         "m".repeat(64),
       ),
-      { redirect: "manual" },
+      {
+        headers: { cookie: await browserSession() },
+        redirect: "manual",
+      },
     );
     expect(mismatched.status).toBe(400);
     expect(await mismatched.text()).toContain("Invalid redirect URI");
@@ -568,11 +576,13 @@ describe("OAuth provider", () => {
     const app = await register("Valise for Mac", [LOOPBACK_REDIRECT]);
     const first = await SELF.fetch(
       await twoProgramAuthorize(engine, app, "c".repeat(64), "m".repeat(64)),
+      { headers: { cookie: await browserSession() } },
     );
     const second = await SELF.fetch(
       await twoProgramAuthorize(engine, app, "c".repeat(64), "m".repeat(64), {
         state: "another-state",
       }),
+      { headers: { cookie: await browserSession() } },
     );
     const firstPage = await first.text();
     const secondPage = await second.text();
@@ -625,6 +635,107 @@ describe("OAuth provider", () => {
     expect(revoked.status).toBe(401);
     expect(revoked.headers.get("www-authenticate")).toContain("invalid_token");
   });
+
+  it("sends a signed-out browser to /login and back, whoever it is, and takes no password", async () => {
+    const clientId = await register("Sign-in first", [LOOPBACK_REDIRECT]);
+    const authorize = await loopbackAuthorize(clientId, LOOPBACK_REDIRECT);
+    const signedOut = await SELF.fetch(authorize, { redirect: "manual" });
+    expect(signedOut.status).toBe(303);
+    const login = new URL(signedOut.headers.get("location") ?? "");
+    expect(login.pathname).toBe("/login");
+    expect(localRedirectPath(login.searchParams.get("next"))).toBe(
+      `${authorize.pathname}${authorize.search}`,
+    );
+    // No consent transaction starts for a browser nobody signed in.
+    expect(signedOut.headers.getSetCookie()).toEqual([]);
+
+    // The administrator password approves nothing here.
+    const posted = await SELF.fetch(authorize, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        handle: "none",
+        decision: "approve",
+        password: "local-test-password-for-oauth",
+      }),
+      redirect: "manual",
+    });
+    expect(posted.status).toBe(303);
+    expect(new URL(posted.headers.get("location") ?? "").pathname).toBe(
+      "/login",
+    );
+  });
+
+  describe("a client that arrives as a metadata document", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** Answers `clientId` with a metadata document naming `redirects`. */
+    function serveMetadata(clientId: string, redirects: string[]) {
+      const real = globalThis.fetch;
+      vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) =>
+        (input instanceof Request ? input.url : String(input)) === clientId
+          ? Response.json({
+              client_id: clientId,
+              client_name: "Claude",
+              redirect_uris: redirects,
+              token_endpoint_auth_method: "none",
+            })
+          : real(input, init),
+      );
+    }
+
+    it.each([
+      ["a host off the list", ["https://attacker.example/cb"], 0],
+      [
+        "an extension callback beside another",
+        [`https://${EXTENSION_ID}.chromiumapp.org/`, CLAUDE_REDIRECT],
+        0,
+      ],
+    ])(
+      "is refused for %s, without a redirect to it",
+      async (_, redirects, at) => {
+        const clientId = `https://attacker.example/${crypto.randomUUID()}.json`;
+        serveMetadata(clientId, redirects);
+        const response = await SELF.fetch(
+          await loopbackAuthorize(clientId, redirects[at]),
+          { headers: { cookie: await browserSession() }, redirect: "manual" },
+        );
+        expect(response.status).toBe(400);
+        expect(response.headers.get("location")).toBeNull();
+        expect(await response.text()).toBe(
+          "This MCP client redirect URI is not supported.",
+        );
+      },
+    );
+
+    // The callbacks the clients in use publish, read on 2026-12-26.
+    it.each([
+      [
+        "Claude Code",
+        "http://localhost/callback",
+        "http://localhost:51234/callback",
+      ],
+      ["Claude", CLAUDE_REDIRECT, CLAUDE_REDIRECT],
+      [
+        "ChatGPT",
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+      ],
+      [
+        "Antigravity",
+        "https://antigravity.google/oauth-callback",
+        "https://antigravity.google/oauth-callback",
+      ],
+    ])("reaches consent for %s", async (_, published, requested) => {
+      const clientId = `https://client.example/${crypto.randomUUID()}.json`;
+      serveMetadata(clientId, [published]);
+      const response = await SELF.fetch(
+        await loopbackAuthorize(clientId, requested),
+        { headers: { cookie: await browserSession() }, redirect: "manual" },
+      );
+      expect(response.status, await response.text()).toBe(200);
+    });
+  });
 });
 
 const LOOPBACK_REDIRECT = "http://127.0.0.1:4567/callback";
@@ -657,7 +768,10 @@ async function connectLoopback(
     code_challenge_method: "S256",
     state: "loopback-state",
   }).toString();
-  const consent = await SELF.fetch(authorize);
+  const session = await browserSession();
+  const consent = await SELF.fetch(authorize, {
+    headers: { cookie: session },
+  });
   expect(consent.status).toBe(200);
   const page = await consent.text();
   expect(
@@ -667,12 +781,11 @@ async function connectLoopback(
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
-      cookie: consent.headers.get("set-cookie")?.split(";")[0] ?? "",
+      cookie: `${session}; ${consent.headers.get("set-cookie")?.split(";")[0]}`,
     },
     body: new URLSearchParams({
       handle: /name="handle" value="([^"]+)"/.exec(page)?.[1] ?? "",
       decision: "approve",
-      password: "local-test-password-for-oauth",
     }),
     redirect: "manual",
   });
@@ -719,6 +832,25 @@ async function register(name: string, redirects: string[]): Promise<string> {
   return (await registered.json<{ client_id: string }>()).client_id;
 }
 
+/** An authorization request for `clientId`, to `redirect`. */
+async function loopbackAuthorize(
+  clientId: string,
+  redirect: string,
+): Promise<URL> {
+  const authorize = new URL("http://localhost/authorize");
+  authorize.search = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirect,
+    scope: "search:read",
+    resource: "http://localhost/mcp",
+    code_challenge: await pkceChallenge("a".repeat(64)),
+    code_challenge_method: "S256",
+    state: "authorize-state",
+  }).toString();
+  return authorize;
+}
+
 /** `valise login` on a Mac: the engine's request carrying the app's. */
 async function twoProgramAuthorize(
   engine: string,
@@ -745,11 +877,10 @@ async function twoProgramAuthorize(
 }
 
 /** Allow on a consent page, sending the cookies its GET set. */
-function approve(page: string, setCookies: string[]): Promise<Response> {
+async function approve(page: string, setCookies: string[]): Promise<Response> {
   const form = new URLSearchParams({
     handle: /name="handle" value="([^"]+)"/.exec(page)?.[1] ?? "",
     decision: "approve",
-    password: "local-test-password-for-oauth",
   });
   const companion = /name="companion_handle" value="([^"]+)"/.exec(page)?.[1];
   if (companion) form.set("companion_handle", companion);
@@ -757,7 +888,10 @@ function approve(page: string, setCookies: string[]): Promise<Response> {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
-      cookie: setCookies.map((c) => c.split(";")[0]).join("; "),
+      cookie: [
+        await browserSession(),
+        ...setCookies.map((c) => c.split(";")[0]),
+      ].join("; "),
     },
     body: form,
     redirect: "manual",
@@ -822,7 +956,10 @@ async function connectExtension(
     code_challenge_method: "S256",
     state: "extension-state",
   }).toString();
-  const consent = await SELF.fetch(authorize);
+  const session = await browserSession();
+  const consent = await SELF.fetch(authorize, {
+    headers: { cookie: session },
+  });
   expect(consent.status).toBe(200);
   const page = await consent.text();
   expect(page).toContain(
@@ -836,12 +973,11 @@ async function connectExtension(
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
-      cookie: consent.headers.get("set-cookie")?.split(";")[0] ?? "",
+      cookie: `${session}; ${consent.headers.get("set-cookie")?.split(";")[0]}`,
     },
     body: new URLSearchParams({
       handle: /name="handle" value="([^"]+)"/.exec(page)?.[1] ?? "",
       decision: "approve",
-      password: "local-test-password-for-oauth",
     }),
     redirect: "manual",
   });

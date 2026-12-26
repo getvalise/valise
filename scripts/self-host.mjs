@@ -132,6 +132,11 @@ export function selfHostConfig(source, installation, resources) {
         namespace_id: String(Number.parseInt(installation.suffix, 16) + 1),
         simple: { limit: 20, period: 60 },
       },
+      {
+        name: "LOGIN_LIMITER",
+        namespace_id: String(Number.parseInt(installation.suffix, 16) + 2),
+        simple: { limit: 10, period: 60 },
+      },
     ],
     durable_objects: source.durable_objects,
     migrations: source.migrations,

@@ -309,6 +309,20 @@ claude.ai and ChatGPT connectors expect OAuth with PKCE and dynamic client regis
   console-minted bearer holds it when minted with it. A CLI sign-in made
   before 2026-11-29 lacks it and gets 403 until `valise login` runs again.
 
+- 2026-12-26, one callback allow-list for every client. `/authorize` checks the
+  request's `redirect_uri` with `supportedRedirect` (`workers/oauth.ts`), the
+  rule `/register` applies. A client that arrives as a Client ID Metadata
+  Document never registers, so until this date its document could name any
+  https callback, and an approved consent sent the code there. Turning
+  metadata documents off was rejected: Claude Code, Claude, ChatGPT, Codex,
+  OpenCode and Antigravity all connect with one. Their published callbacks were
+  read on 2026-12-26, and `https://antigravity.google/oauth-callback` joined
+  the list because Antigravity uses no loopback callback. A refused callback
+  gets a 400 that names no destination and is never redirected to. A client
+  with a callback off the list needs a line in `supportedRedirectUri` before
+  it can connect. Existing grants keep working. `test/mcp/oauth.worker.test.ts`
+  serves a metadata document per client.
+
 ## Consequences
 
 Gained: every target client connects today; a leaked read-only token cannot write; provenance comes from auth context rather than caller-supplied strings. Given up: running our own authorization server means owning token lifecycle bugs; the DCR allowlist needs a line added whenever a new client family appears. Inherited: scope granularity is per-concept, not per-item; finer sharing (public skills, per-project tokens) is a future ADR.
