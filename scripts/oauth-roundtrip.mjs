@@ -17,9 +17,9 @@
  */
 import { chromium } from "@playwright/test";
 import { DEV_ORIGIN } from "./dev-lever.mjs";
+import { DEV_PASSWORD } from "./dev-setup.mjs";
 
-const password =
-  process.env.VALISE_ADMIN_PASSWORD ?? "local-development-password-01";
+const password = process.env.VALISE_ADMIN_PASSWORD ?? DEV_PASSWORD;
 const redirectUri = "http://127.0.0.1:4567/callback";
 const verifier = "v".repeat(64);
 
