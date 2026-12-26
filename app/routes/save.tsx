@@ -9,6 +9,7 @@ import {
   requireSameOriginAction,
 } from "~/console/context.server";
 import { tagsOf } from "~/console/forms.server";
+import { dropRefusedBody } from "~/lib/refused-body";
 import type { Route } from "./+types/save";
 
 /**
@@ -50,11 +51,14 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 export async function action({ context, request }: Route.ActionArgs) {
   requireSameOriginAction(request);
   const actor = await requireConsoleActor(context, request);
-  if (Number(request.headers.get("content-length")) > MAX_PASTE_BYTES + 65536)
+  const limit = MAX_PASTE_BYTES + 65536;
+  if (Number(request.headers.get("content-length")) > limit) {
+    await dropRefusedBody(request.body, limit);
     return data(
       { error: "The copied article is over 3 MB. Save the link without it." },
       { status: 413 },
     );
+  }
   const form = await request.formData();
   const url = String(form.get("url") ?? "").trim();
   if (!savableUrl(url))

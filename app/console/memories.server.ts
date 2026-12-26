@@ -19,6 +19,7 @@ import {
   parseMemoryLinkEdit,
 } from "~/console/forms.server";
 import { openOwnerQuestions } from "~/console/memory-sections.server";
+import { dropRefusedBody } from "~/lib/refused-body";
 import { fileSize, MAX_OBJECT_BYTES, ObjectRefused } from "~/r2/objects";
 import type { Route } from "../routes/+types/memories";
 
@@ -141,10 +142,9 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 export async function action({ context, request }: Route.ActionArgs) {
   requireSameOriginAction(request);
   const actor = await requireConsoleActor(context, request);
-  if (
-    Number(request.headers.get("content-length")) >
-    MAX_OBJECT_BYTES + 64 * 1024
-  ) {
+  const limit = MAX_OBJECT_BYTES + 64 * 1024;
+  if (Number(request.headers.get("content-length")) > limit) {
+    await dropRefusedBody(request.body, limit);
     return data(
       {
         attachError: `Selected files must total at most ${fileSize(MAX_OBJECT_BYTES)} per upload. No files were attached.`,

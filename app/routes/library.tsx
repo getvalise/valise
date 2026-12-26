@@ -135,6 +135,7 @@ import {
   RatingControl,
   RatingStars,
 } from "~/features/library/rating";
+import { dropRefusedBody } from "~/lib/refused-body";
 import { fileSize } from "~/r2/objects";
 import type { Route } from "./+types/library";
 
@@ -477,7 +478,9 @@ const fieldEdit = z.object({
 export async function action({ context, request }: Route.ActionArgs) {
   requireSameOriginAction(request);
   const actor = await requireConsoleActor(context, request);
-  if (Number(request.headers.get("content-length")) > MAX_ASSET_BYTES + 65536) {
+  const limit = MAX_ASSET_BYTES + 65536;
+  if (Number(request.headers.get("content-length")) > limit) {
+    await dropRefusedBody(request.body, limit);
     return data<Answer>(
       {
         error: `Uploads are limited to ${fileSize(MAX_ASSET_BYTES)} per request. With scripting off, choose files within that combined size.`,

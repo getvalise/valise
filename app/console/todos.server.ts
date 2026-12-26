@@ -23,6 +23,7 @@ import {
 } from "~/console/forms.server";
 import { parseTodoRelationForm } from "~/console/todo-relations.server";
 import { ADDING } from "~/features/todos/urls";
+import { dropRefusedBody } from "~/lib/refused-body";
 import { fileSize, MAX_OBJECT_BYTES, ObjectRefused } from "~/r2/objects";
 import type { Route } from "../routes/+types/todos";
 import { moveOnBoard, readBoard, saveColumns } from "./board.server";
@@ -148,11 +149,10 @@ function backTo(request: Request): string {
 export async function action({ context, request }: Route.ActionArgs) {
   requireSameOriginAction(request);
   const actor = await requireConsoleActor(context, request);
-  // Refused before the body is read: every form here but a file is a few KB.
-  if (
-    Number(request.headers.get("content-length")) >
-    MAX_OBJECT_BYTES + 64 * 1024
-  ) {
+  // Refused before the body is parsed: every form here but a file is a few KB.
+  const limit = MAX_OBJECT_BYTES + 64 * 1024;
+  if (Number(request.headers.get("content-length")) > limit) {
+    await dropRefusedBody(request.body, limit);
     return data(
       { attachError: `Files are limited to ${fileSize(MAX_OBJECT_BYTES)}.` },
       { status: 413 },
