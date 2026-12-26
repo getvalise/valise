@@ -90,7 +90,7 @@ describe("the MCP call log", () => {
     expect(row.resultBytes).toBeGreaterThan(0);
   });
 
-  it("records the normalized limiter dimensions from their headers", async () => {
+  it("records the bucket the call used, not the one its headers claim", async () => {
     await callMcp("resources/templates/list", {}, "vitest", undefined, {
       "mcp-method": "x".repeat(250),
       "mcp-name": "resources/templates/list",
@@ -99,8 +99,8 @@ describe("the MCP call log", () => {
     const [row] = await logged();
     expect(row).toMatchObject({
       method: "resources/templates/list",
-      limiterMethod: "x".repeat(200),
-      limiterName: "resources/templates/list",
+      limiterMethod: "resources/templates/list",
+      limiterName: "unclassified",
     });
   });
 

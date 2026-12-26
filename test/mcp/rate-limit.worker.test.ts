@@ -194,19 +194,44 @@ describe("rate-limit buckets without mcp-method headers", () => {
     ]);
   });
 
-  it("keeps an unknown method in the shared bucket, and a sent header wins", async () => {
+  it("opens no bucket for a method or a name the client made up", async () => {
     const binding = limiter(true);
-    await send(call("x/made-up", 1), binding);
-    expect(binding.limit).toHaveBeenLastCalledWith({
-      key: "local:rpc:unclassified",
-    });
-    const headed = call("resources/list", 2);
-    headed.headers.set("mcp-method", "tools/call");
-    headed.headers.set("mcp-name", "search");
-    await send(headed, binding);
-    expect(binding.limit).toHaveBeenLastCalledWith({
-      key: "local:tools/call:search",
-    });
+    const keyOf = async (sent: Request) => {
+      await send(sent, binding);
+      return binding.limit.mock.lastCall?.[0].key;
+    };
+    const tool = (name: string, headers: Record<string, string>) => {
+      const sent = request({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: { query: "duckdb" } },
+      });
+      for (const [key, value] of Object.entries(headers))
+        sent.headers.set(key, value);
+      return sent;
+    };
+
+    expect(await keyOf(call("x/made-up", 1))).toBe("local:rpc:unclassified");
+    // The header names neither the method nor the tool of the call.
+    const polling = call("resources/list", 2);
+    polling.headers.set("mcp-method", crypto.randomUUID());
+    polling.headers.set("mcp-name", crypto.randomUUID());
+    expect(await keyOf(polling)).toBe("local:resources/list:unclassified");
+    expect(await keyOf(tool("search", { "mcp-name": "fetch" }))).toBe(
+      "local:tools/call:unclassified",
+    );
+    // A made-up tool, named the same in both places, is still made up.
+    expect(await keyOf(tool("x-1", { "mcp-name": "x-1" }))).toBe(
+      "local:tools/call:unclassified",
+    );
+    // A real tool keeps its own bucket, and skill tools share one.
+    expect(await keyOf(tool("search", { "mcp-name": "search" }))).toBe(
+      "local:tools/call:search",
+    );
+    expect(await keyOf(tool("skill_a", { "mcp-name": "skill_a" }))).toBe(
+      "local:tools/call:skill",
+    );
   });
 });
 

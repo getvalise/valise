@@ -79,9 +79,12 @@ that connection, however current the catalog is. Both SDK eras fail the
 connection on a 429 (`test/mcp/rate-limit.worker.test.ts`).
 
 `rateLimit()` in `workers/mcp.ts` keys the 60-per-minute `MCP_LIMITER` on
-`userId:mcp-method:mcp-name`. A client that sends neither header falls back to
-`rpc:unclassified`, so every call it makes for one user shares a single
-bucket: discovery, resource listing and tool calls alike.
+`userId:method:tool`. The method is the call's own JSON-RPC method when
+`LIMITER_METHODS` lists it, and `rpc` otherwise. The tool is the `mcp-name`
+header when it names the tool the call runs, and `unclassified` otherwise
+(ADR-0006, 2026-12-26). Until 2026-11-02 the method came from the `mcp-method`
+header alone, so a client that sent no headers shared `rpc:unclassified`
+between discovery, resource listing and tool calls.
 
 The tools that disappeared from child sessions between 2026-10-21 and
 2026-10-30 were this. Production `mcp_calls` shows:

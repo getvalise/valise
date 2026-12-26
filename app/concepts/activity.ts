@@ -52,9 +52,9 @@ export type McpCallRecord = {
   client: string | null;
   session: string | null;
   httpMethod: string;
-  /** Effective `mcp-method` limiter dimension, including its fallback. */
+  /** The method half of the rate-limit key, or its `rpc` fallback. */
   limiterMethod: string;
-  /** Effective `mcp-name` limiter dimension, including its fallback. */
+  /** The tool half of the rate-limit key, or its `unclassified` fallback. */
   limiterName: string;
   method: string;
   tool: string | null;
