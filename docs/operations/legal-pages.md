@@ -71,7 +71,7 @@ repository's pull request.
 | Chrome extension: reads the active tab after a click, sends address and title on open, page content on a save, only to the connected endpoint, tokens in `chrome.storage.local` never synced, consent first, optional host per endpoint | `docs/operations/chrome-capture.md` ("Connect and revoke", "Disclosure and consent", "Permissions and transport"), `docs/operations/chrome-web-store.md` |
 | Limited Use statement, verbatim | `docs/operations/chrome-web-store.md` ("Policy") |
 | Plugin headers and the failed-command search hook | `clients/valise/README.md` ("What the connector tells Valise"), `docs/operations/claude-plugin-directory.md` |
-| Transcripts: CLI only, per-project allowlist empty by default, distilled turns, no tool results, thinking or system prompts | ADR-0022 |
+| Transcripts: the CLI, which the Mac app runs too, sends every session on the machine once it is signed in and importing or watching; a cloud session sends its own through approved hooks. Turns carry messages, thinking, tool names with a one-line argument summary, tool and API errors, and system text. Successful tool results and tool definitions are not sent | `clients/valise-cli/README.md` ("What is sent"), `clients/valise-cli/distill.mjs`, ADR-0022 |
 | TypeSafe receives the query and each candidate's title, snippet and 2 KiB of body | `app/search/jev.ts`, `app/search/rerank.ts` (`rerankText`, `RERANK_BODY_BYTES`), `wrangler.jsonc` (`VALISE_RERANK: hybrid`), ADR-0013 |
 | Resend sends the verification email | `app/lib/email.server.ts`; `app/backup/monitor.ts` mails only the operator |
 | Public pages open to anyone with the link | ADR-0026 |

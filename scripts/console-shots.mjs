@@ -13,10 +13,10 @@
 import { mkdirSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import { DEV_ORIGIN } from "./dev-lever.mjs";
+import { DEV_PASSWORD } from "./dev-setup.mjs";
 
 const out = process.env.VALISE_SHOTS_DIR ?? ".context/evidence/v1-10-console";
-const password =
-  process.env.VALISE_ADMIN_PASSWORD ?? "local-development-password-01";
+const password = process.env.VALISE_ADMIN_PASSWORD ?? DEV_PASSWORD;
 
 const PAGES = [
   ["02-todos", "/todos"],
