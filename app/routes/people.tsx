@@ -162,7 +162,11 @@ export default function People({ loaderData }: Route.ComponentProps) {
         ) : (
           <ul className="card-list">
             {invites.map((invite) => (
-              <Card as="li" className="todo-card" key={invite.inviteId}>
+              <Card
+                as="li"
+                className="todo-card wrap-anywhere"
+                key={invite.inviteId}
+              >
                 <Pill tone={TONES[invite.status]}>{invite.status}</Pill>
                 <h3>
                   {invite.reusable ? "Group invite" : "One-person invite"}
@@ -203,7 +207,7 @@ export default function People({ loaderData }: Route.ComponentProps) {
         <h2 className="eyebrow">People</h2>
         <ul className="card-list">
           {users.map((user) => (
-            <Card as="li" className="todo-card" key={user.userId}>
+            <Card as="li" className="todo-card wrap-anywhere" key={user.userId}>
               <Pill tone={user.admin ? "done" : "pending"}>
                 {user.role === "owner"
                   ? "owner"
