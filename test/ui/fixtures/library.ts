@@ -17,7 +17,7 @@ export async function showView(
   await closeAddDialog(page);
   const tab = page
     .getByRole("navigation", { name: "Library view", exact: true })
-    .getByRole("link", { name: new RegExp(`^${view} \\(`) });
+    .getByRole("link", { name: view, exact: true });
   if ((await tab.getAttribute("aria-current")) !== "page") await tab.click();
   await expect(tab).toHaveAttribute("aria-current", "page", committed);
 }

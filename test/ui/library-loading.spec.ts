@@ -71,7 +71,7 @@ test("895 linked bookmarks load as bounded server pages with scripting off", asy
       }),
     ).toHaveCount(0);
     await page
-      .getByRole("link", { name: "Older sources", exact: true })
+      .getByRole("link", { name: "Older bookmarks", exact: true })
       .click();
     const older = page.url();
     expect(older).toContain("sourcesAfter=");
@@ -94,7 +94,7 @@ test("895 linked bookmarks load as bounded server pages with scripting off", asy
     await expect(sources.locator(".library-item")).toHaveCount(30);
     await expect(card).toContainText("Edited on an older bounded page.");
     await page
-      .getByRole("link", { name: "Newest sources", exact: true })
+      .getByRole("link", { name: "Newest bookmarks", exact: true })
       .click();
     await expect(
       sources.getByRole("heading", {
@@ -113,7 +113,7 @@ test("895 linked bookmarks load as bounded server pages with scripting off", asy
       }),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "Older sources", exact: true }),
+      page.getByRole("link", { name: "Older bookmarks", exact: true }),
     ).toHaveCount(0);
   } finally {
     await localSql(
