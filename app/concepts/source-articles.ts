@@ -11,6 +11,21 @@ export const MAX_ARTICLE_CHARS = 200_000;
 /** Below either bound the client reports that no article was found. */
 export const MIN_ARTICLE_WORDS = 150;
 
+/**
+ * Article text a phone took from the page the owner had open: posted by the
+ * Shortcut to `/capture`, or pasted on `/save`. ADR-0015, amendments of
+ * 2026-10-30 and 2026-11-02.
+ */
+export const PASTE_EXTRACTOR = "valise-paste-1";
+
+/**
+ * Safari Reader's text has one line break between paragraphs, which Markdown
+ * reads as a space. Each line becomes its own paragraph.
+ */
+export function linesAsParagraphs(text: string): string {
+  return text.replace(/\n+/g, "\n\n");
+}
+
 export type ArticleInput = {
   detected: boolean;
   markdown: string;
@@ -139,7 +154,16 @@ export function parseArticleSummary(
 }
 
 function fromRow(row: ArticleRow): SourceArticle {
-  return { ...row, detected: !!row.detected, truncated: !!row.truncated };
+  return {
+    ...row,
+    // Rows saved before 2026-12-27 hold the single breaks as they came.
+    markdown:
+      row.extractor === PASTE_EXTRACTOR
+        ? linesAsParagraphs(row.markdown)
+        : row.markdown,
+    detected: !!row.detected,
+    truncated: !!row.truncated,
+  };
 }
 
 /** "Saved article (1,240 words, by A and B)" or the not-detected line. */

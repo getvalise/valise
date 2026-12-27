@@ -1,9 +1,8 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { McpScope } from "~/auth/scopes";
-import { readSourceArticle } from "~/concepts/source-articles";
+import { PASTE_EXTRACTOR, readSourceArticle } from "~/concepts/source-articles";
 import { enrichSource } from "~/concepts/source-enrichment";
-import { PASTE_EXTRACTOR } from "~/concepts/source-paste";
 import { readSource, sourceIdOf } from "~/concepts/sources";
 import { mintBearerToken, revokeBearerToken } from "~/concepts/tokens";
 import { syndicationToken, X_EXTRACTOR } from "~/concepts/x-posts";

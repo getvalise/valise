@@ -267,3 +267,32 @@ test("the Library pane lists highlights that open the passage in the reader, and
     .poll(() => paintedAs(page, "valise-highlight-active"))
     .toEqual(["keeps livestock in"]);
 });
+
+test("a page shared from a phone reads one paragraph per line, and an older highlight across two still paints", async ({
+  page,
+  baseURL,
+  request,
+}) => {
+  const item = await article(request, baseURL!);
+  const lines = PARAGRAPHS.join("\n").replaceAll("'", "''");
+  // As the Shortcut's saves are stored, with a highlight made when the lines
+  // ran together as one paragraph.
+  await localSql(
+    baseURL!,
+    `UPDATE source_articles SET markdown = '${lines}', text = '${lines}',
+       extractor = 'valise-paste-1' WHERE source_id = '${item.sourceId}';
+     INSERT INTO source_highlights (highlight_id, source_id, user_id, quote, prefix, suffix,
+       note, source_agent, source_client, created_at, updated_at)
+     SELECT 'hl_${crypto.randomUUID()}', source_id, user_id,
+       'before the meadows flower. Blackthorn flowers first', 'early in spring, ',
+       ', white on bare wood', '', 'test', 'test', unixepoch(), unixepoch()
+       FROM sources WHERE source_id = '${item.sourceId}';`,
+  );
+  await goto(page, `/library/read/${item.sourceId}`);
+  await expect(page.getByLabel("Article text").locator("p")).toHaveText(
+    PARAGRAPHS,
+  );
+  await expect
+    .poll(async () => (await painted(page)).join("").replace(/\s+/g, " "))
+    .toBe("before the meadows flower. Blackthorn flowers first");
+});
