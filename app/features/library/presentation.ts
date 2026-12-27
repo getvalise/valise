@@ -1,4 +1,5 @@
 import type { Asset } from "~/concepts/assets";
+import { type ArticleImage, IMAGE_MARKDOWN } from "~/concepts/page-markdown";
 import { raindropSource } from "~/concepts/source-text";
 import type { Source } from "~/concepts/sources";
 
@@ -96,13 +97,24 @@ export function fileKind(contentType: string): string {
 
 /**
  * Article images point at the original site. Loading them would tell that
- * site when the owner reads, so each becomes a link the owner can choose.
+ * site when the owner reads, so one Valise holds a copy of shows the copy,
+ * and any other becomes a link the owner can choose.
  */
-export function withoutRemoteImages(markdown: string): string {
-  return markdown.replace(
-    /!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g,
-    (_, alt: string, url: string) => `[Image${alt ? `: ${alt}` : ""}](${url})`,
+export function withoutRemoteImages(
+  markdown: string,
+  copies: readonly ArticleImage[] = [],
+): string {
+  const held = new Map(
+    copies.flatMap((image) =>
+      "objectId" in image ? [[image.url, image.objectId] as const] : [],
+    ),
   );
+  return markdown.replace(IMAGE_MARKDOWN, (_, alt: string, url: string) => {
+    const objectId = held.get(url);
+    return objectId
+      ? `![${alt}](/files/${objectId})`
+      : `[Image${alt ? `: ${alt}` : ""}](${url})`;
+  });
 }
 
 /** Characters a reader sees: a link's words, not its URL. */

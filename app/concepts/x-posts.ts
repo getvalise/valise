@@ -1,10 +1,10 @@
 import { MAX_SOURCE_IMAGES } from "~/concepts/attachment-limits";
+import { decodeEntities } from "~/concepts/html-entities";
 import {
   type ArticleInput,
   MAX_ARTICLE_CHARS,
 } from "~/concepts/source-articles";
 import {
-  decodeEntities,
   type Fetcher,
   fetchFollowing,
   readBytesCapped,

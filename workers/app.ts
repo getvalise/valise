@@ -6,6 +6,7 @@ import {
 import { checkBackups } from "~/backup/monitor";
 import { startBackup } from "~/backup/workflow";
 import { trimActivity } from "~/concepts/activity";
+import { maintainArticleImages } from "~/concepts/article-images";
 import { maintainAssetProcessing } from "~/concepts/asset-processing";
 import {
   receiveAssetUpload,
@@ -324,6 +325,12 @@ export default {
               );
           },
         ),
+      );
+      ctx.waitUntil(
+        job("article_images", maintainArticleImages, MINUTE).then((report) => {
+          if (report.sourceId)
+            console.log(JSON.stringify({ event: "article_images", ...report }));
+        }),
       );
       // Changed transcript logs to the backups bucket: ADR-0022, 2026-11-30.
       ctx.waitUntil(

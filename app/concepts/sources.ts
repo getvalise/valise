@@ -1,3 +1,4 @@
+import { forgetArticleImagesStatements } from "~/concepts/article-images";
 import { type Asset, assetRef, readAsset } from "~/concepts/assets";
 import {
   type AllowanceSettings,
@@ -760,6 +761,8 @@ export async function deleteSource(
     db
       .prepare("DELETE FROM source_articles WHERE source_id = ?")
       .bind(sourceId),
+    // The nightly clean-up removes the bytes no `objects` row names.
+    ...forgetArticleImagesStatements(db, userId, sourceId),
     db
       .prepare("DELETE FROM source_highlights WHERE source_id = ?")
       .bind(sourceId),

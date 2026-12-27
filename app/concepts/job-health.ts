@@ -45,6 +45,7 @@ export const JOB_LABELS: Record<string, string> = {
   drift_hygiene: "Nightly project and tag clean-up",
   asset_processing: "File processing",
   source_enrichment: "Bookmark enrichment",
+  article_images: "Saved article images",
   builtin_sweep: "Built-in skill sync",
   vectors: "Memory embeddings",
   asset_vectors: "File embeddings",

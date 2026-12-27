@@ -49,6 +49,10 @@ export function Markdown({
                 <a {...props} rel="noreferrer" target="_blank" />
               );
             },
+            // A saved article can hold dozens; only those near the screen load.
+            img: ({ node: _, alt, ...props }) => (
+              <img {...props} alt={alt ?? ""} decoding="async" loading="lazy" />
+            ),
             input: ({ node }) => {
               const properties = node?.properties ?? {};
               const checked = properties.checked === true;

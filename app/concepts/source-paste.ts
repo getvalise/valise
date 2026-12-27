@@ -1,10 +1,12 @@
 import type { AllowanceSettings } from "~/concepts/attachment-limits";
+import { escapeLineStarts } from "~/concepts/page-markdown";
 import {
   type ArticleInput,
   linesAsParagraphs,
   MAX_ARTICLE_CHARS,
   MIN_ARTICLE_WORDS,
   PASTE_EXTRACTOR,
+  PASTE_HTML_EXTRACTOR,
 } from "~/concepts/source-articles";
 import {
   articleInput,
@@ -39,16 +41,17 @@ export type Pasted = {
  * article as plain text. A paywall marker is ignored: the owner's browser
  * already showed them the text, which is what a capture keeps.
  */
-export async function pastedArticle(pasted: string): Promise<Pasted> {
+export async function pastedArticle(
+  pasted: string,
+  url: string | null = null,
+): Promise<Pasted> {
   const raw = pasted.trim();
-  const page = /^</.test(raw)
-    ? (await extractPage(raw)).article
-    : plainText(raw);
-  const article = articleInput(page, PASTE_EXTRACTOR);
+  const html = /^</.test(raw);
+  const page = html ? (await extractPage(raw, url)).article : plainText(raw);
   return {
     article:
       page.wordCount >= MIN_ARTICLE_WORDS
-        ? { ...article, markdown: linesAsParagraphs(article.markdown) }
+        ? articleInput(page, html ? PASTE_HTML_EXTRACTOR : PASTE_EXTRACTOR)
         : null,
     wordCount: page.wordCount,
     title: page.title,
@@ -84,7 +87,7 @@ export async function captureBookmark(
   provenance: Provenance,
   options: { images?: CaptureImages; fetcher?: Fetcher } = {},
 ): Promise<{ source: Source; pasted: Pasted; post: XPost | null }> {
-  const pasted = await pastedArticle(capture.pasted ?? "");
+  const pasted = await pastedArticle(capture.pasted ?? "", capture.url);
   const status = pasted.article ? null : xStatusOf(capture.url);
   const post = status ? await fetchXPost(status, options.fetcher) : null;
   const images =
@@ -145,8 +148,10 @@ function plainText(raw: string) {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n");
   const wordCount = (text.match(/\S+/g) ?? []).length;
+  const kept = text.slice(0, MAX_ARTICLE_CHARS);
   return {
-    text: text.slice(0, MAX_ARTICLE_CHARS),
+    markdown: linesAsParagraphs(escapeLineStarts(kept)),
+    text: kept,
     wordCount,
     pageWordCount: wordCount,
     title: null,

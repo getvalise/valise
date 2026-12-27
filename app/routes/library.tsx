@@ -83,7 +83,7 @@ import {
   formatUsd,
   type SourceEnrichment,
 } from "~/concepts/source-enrichment";
-import { FETCH_EXTRACTOR, type FetchStatus } from "~/concepts/source-fetch";
+import { type FetchStatus, fetchedByValise } from "~/concepts/source-fetch";
 import {
   raindropSource,
   readingNotes,
@@ -3191,7 +3191,7 @@ function ArticleSection({
           xArticleNote(article)
         ) : (
           <>
-            {article.extractor === FETCH_EXTRACTOR
+            {fetchedByValise(article.extractor)
               ? `Fetched from the page by Valise on ${new Date(article.createdAt * 1000).toISOString().slice(0, 10)}: `
               : `Extracted at capture by ${article.extractor}: `}
             {article.wordCount.toLocaleString("en-US")} of{" "}
