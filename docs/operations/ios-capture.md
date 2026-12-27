@@ -127,7 +127,8 @@ curl -sS https://app.valise.run/capture \
 - A bookmark with the URL, title, tags and note. The same URL again revises
   that bookmark rather than adding a second one.
 - The article when `text` has at least 150 words, with extractor
-  `valise-paste-1`. Valise then never fetches that page.
+  `valise-paste-1`. Valise then never fetches that page. Reader's text has
+  one line break between paragraphs; each line is shown as its own paragraph.
 - With fewer words, or none, the link only; Valise fetches the page itself
   within a few minutes, without your login, so a paywalled page keeps the
   link and title.

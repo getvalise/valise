@@ -1,8 +1,10 @@
 import type { AllowanceSettings } from "~/concepts/attachment-limits";
 import {
   type ArticleInput,
+  linesAsParagraphs,
   MAX_ARTICLE_CHARS,
   MIN_ARTICLE_WORDS,
+  PASTE_EXTRACTOR,
 } from "~/concepts/source-articles";
 import {
   articleInput,
@@ -21,12 +23,6 @@ import {
 import type { Provenance } from "./memories";
 import { type Source, saveSource } from "./sources";
 
-/**
- * Article text a phone took from the page the owner had open: posted by the
- * Shortcut to `/capture`, or pasted on `/save`. ADR-0015, amendments of
- * 2026-10-30 and 2026-11-02.
- */
-export const PASTE_EXTRACTOR = "valise-paste-1";
 /** The same cap Valise's own fetch reads a page to. */
 export const MAX_PASTE_BYTES = 3 * 1024 * 1024;
 
@@ -48,10 +44,11 @@ export async function pastedArticle(pasted: string): Promise<Pasted> {
   const page = /^</.test(raw)
     ? (await extractPage(raw)).article
     : plainText(raw);
+  const article = articleInput(page, PASTE_EXTRACTOR);
   return {
     article:
       page.wordCount >= MIN_ARTICLE_WORDS
-        ? articleInput(page, PASTE_EXTRACTOR)
+        ? { ...article, markdown: linesAsParagraphs(article.markdown) }
         : null,
     wordCount: page.wordCount,
     title: page.title,

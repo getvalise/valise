@@ -1,8 +1,8 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { readSourceArticle } from "~/concepts/source-articles";
+import { PASTE_EXTRACTOR, readSourceArticle } from "~/concepts/source-articles";
 import { enrichSource } from "~/concepts/source-enrichment";
-import { PASTE_EXTRACTOR, pastedArticle } from "~/concepts/source-paste";
+import { pastedArticle } from "~/concepts/source-paste";
 import { saveSource } from "~/concepts/sources";
 
 // Real D1 and HTMLRewriter. The clipboard is a string here; whether iOS
@@ -26,6 +26,35 @@ describe("pasted articles", () => {
       wordCount: 202,
     });
     expect(pasted.article?.markdown.startsWith("\\# Hedgerows\n\n")).toBe(true);
+  });
+
+  it("makes each line of Safari Reader's text a paragraph, saved before or after", async () => {
+    // Reader's Body: one break between paragraphs, a blank line at a picture.
+    const body = `You are the irritant\n${words(80)}\n- ${words(80)}\n\nLast line`;
+    const wanted = `You are the irritant\n\n${words(80)}\n\n\\- ${words(80)}\n\nLast line`;
+    const { article } = await pastedArticle(body);
+    expect(article?.markdown).toBe(wanted);
+    expect(article?.text).toBe(body);
+    if (!article) return;
+
+    const save = (markdown: string, url: string) =>
+      saveSource(
+        env,
+        {
+          kind: "bookmark",
+          title: "Irritant",
+          url,
+          article: { ...article, markdown },
+        },
+        provenance,
+      );
+    const url = `https://example.org/lines/${crypto.randomUUID()}`;
+    // As rows written before the fix hold it.
+    const old = await save(body.replace("\n- ", "\n\\- "), url);
+    const read = await readSourceArticle(env.DB, "local", old.sourceId);
+    expect(read?.markdown).toBe(wanted);
+    // Sharing the same page again is not a new revision.
+    expect((await save(wanted, url)).revision).toBe(old.revision);
   });
 
   it("cuts pasted HTML like a fetched page and keeps a paywalled one", async () => {

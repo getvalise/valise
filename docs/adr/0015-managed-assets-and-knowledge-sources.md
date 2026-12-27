@@ -148,6 +148,15 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   source waiting. A repair that removes an article also removes the
   enrichments that read it.
 
+- 2026-12-27, a shared page keeps its paragraphs. Owner report: a page saved
+  from the iPhone lost its line breaks. Safari Reader's text has one break
+  between paragraphs, which Markdown reads as a space: on the reported page
+  109 lines were shown as 35 paragraphs, the longest 1,650 characters.
+  `valise-paste-1` articles make every line a paragraph, when saved and when
+  read, so the 11 in production need no write. `text`, which search and
+  summaries read, keeps the breaks as sent. Fetched pages (`valise-fetch-1`)
+  are not changed: their single breaks are often line wrapping in the page's
+  HTML, and a paragraph there would cut sentences.
 - 2026-12-26, a bookmark's link opens it whatever the list shows, and a dead
   link says so. `/library?details=source:…` drew the pane inside the
   bookmark's row, so a link to one on another page, under other filters, in
