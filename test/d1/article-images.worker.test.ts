@@ -174,6 +174,23 @@ describe("a saved article's images", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("keeps an AVIF picture, which some sites send whatever is asked for", async () => {
+    const source = await share(`<img src="/new.webp">`);
+    await maintainArticleImages(
+      env,
+      async () =>
+        new Response(new Uint8Array(50), {
+          headers: { "content-type": "image/avif" },
+        }),
+    );
+    const [image] = (await readArticleImages(env.DB, "local", source.sourceId))
+      .images;
+    if (!("objectId" in image)) throw new Error("not kept");
+    expect(
+      (await readObject(env, "local", image.objectId))?.metadata,
+    ).toMatchObject({ contentType: "image/avif", name: "new.avif" });
+  });
+
   it("settles a long article over several ticks, and stops at the limit", async () => {
     const count = MAX_ARTICLE_IMAGES + 2;
     const source = await share(

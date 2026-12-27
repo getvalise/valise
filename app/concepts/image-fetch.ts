@@ -12,24 +12,34 @@ const IMAGE_TYPES: Record<string, string> = {
   "image/gif": "gif",
   "image/webp": "webp",
 };
+/**
+ * The reader's browser shows AVIF too, which some sites send whatever is
+ * asked for. The summary model does not read it, so a bookmark's own images
+ * stay with the types above.
+ */
+export const READER_IMAGE_TYPES: Record<string, string> = {
+  ...IMAGE_TYPES,
+  "image/avif": "avif",
+};
 
 export type FetchedImage =
   | { file: File; sha256: string; host: string }
   /** `again`: the site did not answer, which a later try may change. */
   | { refused: string; again?: boolean };
 
-/** One image from a public URL, at most `cap` bytes of a raster type. */
+/** One image from a public URL, at most `cap` bytes of one of `types`. */
 export async function fetchImage(
   raw: string,
   cap: number,
   fetcher: Fetcher = fetch,
+  types: Record<string, string> = IMAGE_TYPES,
 ): Promise<FetchedImage> {
   const url = fetchableUrl(raw);
   if (!url) return { refused: "not a public http(s) URL" };
   if (cap <= 0) return { refused: "too_large" };
   const response = await fetchFollowing(
     url,
-    Object.keys(IMAGE_TYPES).join(", "),
+    Object.keys(types).join(", "),
     fetcher,
   );
   if (!response?.ok) {
@@ -43,7 +53,7 @@ export async function fetchImage(
     .split(";")[0]
     .trim()
     .toLowerCase();
-  const extension = IMAGE_TYPES[type];
+  const extension = types[type];
   if (!extension) {
     await response.body?.cancel();
     return {
