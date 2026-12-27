@@ -181,8 +181,8 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   Interaction contract, changes only. Default view: a copied image in its
   place, at most the column's width; one that was not copied is a link with
   its alt text. The footer says which: all copies, some, still copying, or
-  none. Failure states: too large, no room left, not a PNG, JPEG, GIF or WebP
-  image, or unreachable, each a link. Loading budget: one more row read; an
+  none. Failure states: too large, no room left, not a PNG, JPEG, GIF, WebP or
+  AVIF image, or unreachable, each a link. Loading budget: one more row read; an
   image loads when it nears the screen. The Library pane's excerpt keeps
   links. Evidence boundary: `test/d1/article-images.worker.test.ts` with a
   double for the image host, and `test/ui/article-images.spec.ts` at 1280 and

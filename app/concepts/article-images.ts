@@ -3,7 +3,7 @@ import {
   ATTACHMENT_LIMITS,
   allowanceOf,
 } from "~/concepts/attachment-limits";
-import { fetchImage } from "~/concepts/image-fetch";
+import { fetchImage, READER_IMAGE_TYPES } from "~/concepts/image-fetch";
 import { type ArticleImage, IMAGE_MARKDOWN } from "~/concepts/page-markdown";
 import { readSourceArticle } from "~/concepts/source-articles";
 import type { Fetcher } from "~/concepts/source-fetch";
@@ -155,7 +155,7 @@ export async function maintainArticleImages(
     const group = await Promise.all(
       next.slice(at, at + AT_ONCE).map(async (url) => ({
         url,
-        got: await fetchImage(url, cap, fetcher),
+        got: await fetchImage(url, cap, fetcher, READER_IMAGE_TYPES),
       })),
     );
     for (const { url, got } of group) {
