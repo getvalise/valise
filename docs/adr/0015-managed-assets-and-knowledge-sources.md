@@ -148,6 +148,45 @@ Dogfood checks: save a bookmark with notes and find it from another client; uplo
   source waiting. A repair that removes an article also removes the
   enrichments that read it.
 
+- 2026-12-27, the reader shows a saved article's images from copies Valise
+  keeps. Owner request: "it would also be great to show images where
+  possible, maybe just try to hotload them? or store if theyre small size?",
+  then: store copies, and have the phone send the text with its image links
+  so the server fetches only those. This replaces "images as links" in the
+  reader's contract of 2026-10-29.
+
+  The article's Markdown carries each image's URL where the picture was.
+  `maintainArticleImages` (`app/concepts/article-images.ts`), a minute job,
+  fetches those URLs as ValiseBot under the rules of `image-fetch.ts` and
+  never the page. It settles one article or 16 images a tick, at most 100
+  images an article, within the bookmark allowance of 2026-10-30 less the
+  files the bookmark links. A site that does not answer is tried three times,
+  an hour apart. `source_article_images` (migration 0093) holds one row per
+  source; a trigger on `source_articles` makes it due, whichever client wrote
+  the article, and the migration queues the articles that already name
+  images. The bytes are `objects` rows without an asset, so Documents, the
+  bookmark's attached files, search, summaries and MCP do not see them. They
+  go when the article drops the image or the bookmark is deleted; the nightly
+  clean-up then removes the bytes.
+
+  Loading from the original site was considered and refused: it tells the
+  site when the owner reads, and the picture goes when the page does.
+
+  `extractPage` writes Markdown (`page-markdown.ts`): headings, lists,
+  quotes, code, links and images, with source line wrapping joined. Fetched
+  pages are `valise-fetch-2`, and a page shared as HTML is
+  `valise-paste-html-1`. Articles saved as `valise-fetch-1` keep their plain
+  text and have no images.
+
+  Interaction contract, changes only. Default view: a copied image in its
+  place, at most the column's width; one that was not copied is a link with
+  its alt text. The footer says which: all copies, some, still copying, or
+  none. Failure states: too large, no room left, not a PNG, JPEG, GIF or WebP
+  image, or unreachable, each a link. Loading budget: one more row read; an
+  image loads when it nears the screen. The Library pane's excerpt keeps
+  links. Evidence boundary: `test/d1/article-images.worker.test.ts` with a
+  double for the image host, and `test/ui/article-images.spec.ts` at 1280 and
+  320 px, which also checks that the page asks the original site for nothing.
 - 2026-12-27, a shared page keeps its paragraphs. Owner report: a page saved
   from the iPhone lost its line breaks. Safari Reader's text has one break
   between paragraphs, which Markdown reads as a space: on the reported page

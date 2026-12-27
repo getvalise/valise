@@ -1320,6 +1320,34 @@ export const sourceArticles = sqliteTable(
 );
 
 /**
+ * The images of a source's newest article, one row per source: which of its
+ * image URLs Valise holds a copy of (`object_id`) and which it could not
+ * keep, and why. `due_at` is when the minute job looks at it next; null once
+ * every image is settled. A trigger in drizzle/0093 makes the row due when an
+ * article with images is written, whichever path writes it. The bytes are
+ * `objects` rows (ADR-0011), not assets, so no list or search shows them.
+ * ADR-0015, amendment of 2026-12-27.
+ */
+export const sourceArticleImages = sqliteTable(
+  "source_article_images",
+  {
+    sourceId: text("source_id")
+      .primaryKey()
+      .references(() => sources.sourceId),
+    userId: text("user_id").notNull(),
+    imagesJson: text("images_json").notNull().default("[]"),
+    attempts: integer("attempts").notNull().default(0),
+    dueAt: integer("due_at"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("source_article_images_due")
+      .on(table.dueAt)
+      .where(sql`${table.dueAt} IS NOT NULL`),
+  ],
+);
+
+/**
  * A passage the owner marked in a source, with an optional note. The quote
  * with the text just before and after it is the W3C TextQuoteSelector, so
  * the same anchor finds the passage in the reader and on the live page.

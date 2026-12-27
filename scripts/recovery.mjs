@@ -180,6 +180,9 @@ export function beforeTableRestore(table) {
     return ["DELETE FROM asset_folder_files;", "DELETE FROM asset_folders;"];
   // The same for the version 1 rows the asset INSERT trigger wrote.
   if (table === "asset_versions") return ["DELETE FROM asset_versions;"];
+  // And for the rows the article INSERT trigger made due.
+  if (table === "source_article_images")
+    return ["DELETE FROM source_article_images;"];
   return [];
 }
 

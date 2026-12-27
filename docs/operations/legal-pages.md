@@ -76,6 +76,7 @@ repository's pull request.
 | Resend sends the verification email | `app/lib/email.server.ts`; `app/backup/monitor.ts` mails only the operator |
 | Public pages open to anyone with the link | ADR-0026 |
 | A bookmark saved without its text: the page fetched from Valise's server, robots.txt not asked; an X post and its photos read from X's embed endpoints | `app/concepts/source-fetch.ts` (`fetchArticle`), `app/concepts/source-images.ts` (`captureImages`), `app/concepts/x-posts.ts`, ADR-0015 amendments of 2026-11-30 |
+| Images in a saved article: fetched from the sites that host them, by Valise's server, and kept with the bookmark | `app/concepts/article-images.ts`, ADR-0015 amendment of 2026-12-27 |
 | Skills downloaded from skills.sh and GitHub | `app/concepts/skills-registry.ts`, `app/concepts/skills-github.ts` |
 | Library export | `docs/operations/library-export.md` |
 | Vulnerability reports through GitHub's private reporting; one maintainer, no response deadline | `SECURITY.md` |

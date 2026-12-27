@@ -1,9 +1,11 @@
 import { data, Link } from "react-router";
 import { Markdown } from "~/components/markdown";
 import { ApplicationShell, Empty } from "~/components/ui";
+import { articleImageUrls } from "~/concepts/article-images";
 import { assetRef } from "~/concepts/assets";
 import { authorSlug } from "~/concepts/authors";
-import { FETCH_EXTRACTOR } from "~/concepts/source-fetch";
+import type { ArticleImage } from "~/concepts/page-markdown";
+import { fetchedByValise } from "~/concepts/source-fetch";
 import { HighlightRefused, highlightIdOf } from "~/concepts/source-highlights";
 import { sourceIdOf, sourceRef } from "~/concepts/sources";
 import { X_EXTRACTOR } from "~/concepts/x-posts";
@@ -28,7 +30,23 @@ import {
 } from "~/features/library/reader";
 import type { Route } from "./+types/library-read";
 
-/** One owned source and its newest article; nothing else is read. */
+/** What the reader says about the article's images, or nothing. */
+function imageLine(
+  urls: readonly string[],
+  { images, pending }: { images: readonly ArticleImage[]; pending: boolean },
+): string {
+  if (!urls.length) return "";
+  const held = images.filter((image) => "objectId" in image).length;
+  if (held === urls.length)
+    return "Images are copies Valise keeps, so reading loads nothing from the original site.";
+  if (pending)
+    return "Valise is copying the images; until then they are links, so reading loads nothing from the original site.";
+  return held
+    ? `${held} of ${urls.length} images are copies Valise keeps; the others could not be copied and are links, so reading loads nothing from the original site.`
+    : "The images could not be copied and are links, so reading loads nothing from the original site.";
+}
+
+/** One owned source, its newest article and the copies of its images. */
 export async function loader({ context, request, params }: Route.LoaderArgs) {
   const actor = await requireConsoleActor(context, request);
   const sourceId = sourceIdOf(params.sourceId);
@@ -37,9 +55,10 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     throw new Response("No saved item has this id.", { status: 404 });
   // Reading an item is the use search orders by; it never fails the page.
   await actor.store.library.recordUse("source", source.sourceId, "opened");
-  const [stars, highlights] = await Promise.all([
+  const [stars, highlights, copies] = await Promise.all([
     actor.store.library.rating("source", source.sourceId),
     actor.store.sources.highlights(source.sourceId, { removed: true }),
+    actor.store.sources.articleImages(source.sourceId),
   ]);
   const article =
     source.article && "markdown" in source.article ? source.article : null;
@@ -67,7 +86,10 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       ? {
           detected: article.detected,
           markdown: article.detected
-            ? withoutRemoteImages(article.markdown)
+            ? withoutRemoteImages(article.markdown, copies.images)
+            : "",
+          images: article.detected
+            ? imageLine(articleImageUrls(article.markdown), copies)
             : "",
           truncated: article.truncated,
           wordCount: article.wordCount,
@@ -289,7 +311,7 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
           <ReaderFooter>
             {article.extractor === X_EXTRACTOR
               ? "Read by Valise from X's embed of the post"
-              : article.extractor === FETCH_EXTRACTOR
+              : fetchedByValise(article.extractor)
                 ? "Fetched from the page by Valise"
                 : `Extracted from the page at capture by ${article.extractor}`}{" "}
             on{" "}
@@ -305,7 +327,7 @@ export default function ReaderPage({ loaderData }: Route.ComponentProps) {
                 ? "X's embed gives only the start of a long post; the rest is on X. "
                 : "The text was cut at 200,000 characters; the rest is in the original. "
               : ""}
-            Images are links, so reading loads nothing from the original site.{" "}
+            {article.images}{" "}
             {archive
               ? "The archived copy keeps the whole page as it was."
               : "No page archive was kept; this text is the saved copy."}

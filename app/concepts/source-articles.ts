@@ -17,6 +17,8 @@ export const MIN_ARTICLE_WORDS = 150;
  * 2026-10-30 and 2026-11-02.
  */
 export const PASTE_EXTRACTOR = "valise-paste-1";
+/** The same, sent as the page's HTML, so it keeps its shape and images. */
+export const PASTE_HTML_EXTRACTOR = "valise-paste-html-1";
 
 /**
  * Safari Reader's text has one line break between paragraphs, which Markdown

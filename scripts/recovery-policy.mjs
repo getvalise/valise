@@ -48,6 +48,7 @@ export const TABLES = [
   "source_revision_assets",
   "source_articles",
   "source_enrichments",
+  "source_article_images",
   "source_highlights",
   "docs",
   "doc_revisions",

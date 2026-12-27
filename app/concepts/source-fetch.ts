@@ -1,3 +1,11 @@
+import { decodeEntities } from "~/concepts/html-entities";
+import {
+  imageOf,
+  type Mark,
+  type PageEvent,
+  pageUrl,
+  renderPage,
+} from "~/concepts/page-markdown";
 import {
   type ArticleInput,
   MAX_ARTICLE_CHARS,
@@ -22,11 +30,14 @@ import {
  * user agent and the extractor name stored on each article move together. The
  * agent names the product and version only, not an install or a repository.
  */
-const FETCH_VERSION = 1;
+const FETCH_VERSION = 2;
 export const FETCH_USER_AGENT = `ValiseBot/${FETCH_VERSION}`;
 const MAX_PAGE_BYTES = 3 * 1024 * 1024;
 const PAGE_TIMEOUT_MS = 8000;
 export const FETCH_EXTRACTOR = `valise-fetch-${FETCH_VERSION}`;
+/** Whether Valise's own fetch made an article, whichever version did. */
+export const fetchedByValise = (extractor: string): boolean =>
+  extractor.startsWith("valise-fetch-");
 
 export type FetchStatus =
   | "fetched"
@@ -38,6 +49,7 @@ export type FetchStatus =
 
 export type FetchedArticle = {
   status: FetchStatus;
+  markdown: string;
   text: string;
   wordCount: number;
   pageWordCount: number;
@@ -83,6 +95,7 @@ export async function fetchArticle(
 ): Promise<FetchedArticle> {
   const empty = (status: FetchStatus): FetchedArticle => ({
     status,
+    markdown: "",
     text: "",
     wordCount: 0,
     pageWordCount: 0,
@@ -106,11 +119,13 @@ export async function fetchArticle(
   if (!response.ok || !/html/i.test(response.headers.get("content-type") ?? ""))
     return empty("fetch_failed");
   const html = await readCapped(response, MAX_PAGE_BYTES);
-  const page = await extractPage(html);
-  if (page.paywalled) return { ...page.article, status: "paywalled", text: "" };
+  // The last redirect's address, which relative images are relative to.
+  const page = await extractPage(html, response.url || url.toString());
+  const none = { markdown: "", text: "" };
+  if (page.paywalled) return { ...page.article, ...none, status: "paywalled" };
   return page.article.wordCount >= MIN_ARTICLE_WORDS
     ? { ...page.article, status: "fetched" }
-    : { ...page.article, status: "not_article", text: "" };
+    : { ...page.article, ...none, status: "not_article" };
 }
 
 /** The article row for text Valise extracted itself, from a fetch or a paste. */
@@ -120,9 +135,7 @@ export function articleInput(
 ): ArticleInput {
   return {
     detected: true,
-    // Plain text, shown through the Markdown renderer: escape line starts
-    // that would turn a sentence into a heading or list.
-    markdown: page.text.replace(/^([#>*+-]|\d+\.)/gm, "\\$1"),
+    markdown: page.markdown,
     text: page.text,
     truncated: page.text.length >= MAX_ARTICLE_CHARS,
     wordCount: page.wordCount,
@@ -224,22 +237,35 @@ async function readCapped(response: Response, cap: number): Promise<string> {
 
 const SKIP =
   "script, style, noscript, template, svg, nav, header, footer, aside, form, button, iframe, select";
-const BLOCK = "p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, div, br";
+const BLOCK =
+  "p, h1, h2, h3, h4, h5, h6, li, ul, ol, blockquote, pre, tr, td, th, div, section, figure, figcaption, table, dl, dt, dd, hr, br";
+const MARKS: Record<string, Mark> = {
+  strong: "strong",
+  b: "strong",
+  em: "em",
+  i: "em",
+  code: "code",
+};
+
+/** Which part of the page an event came from; one event may be in all. */
+const ARTICLE = 1;
+const MAIN = 2;
+const BODY = 4;
 
 /**
  * A Readability-style cut in HTMLRewriter, which a Worker has without a DOM:
- * text inside <article>, else <main>, else <body>, minus navigation, chrome
- * and scripts, with the page's own metadata.
+ * what is inside <article>, else <main>, else <body>, minus navigation,
+ * chrome and scripts, as Markdown and as text, with the page's own metadata.
+ * `base` is the page's URL, which relative links and images need.
  */
-export async function extractPage(html: string): Promise<{
+export async function extractPage(
+  html: string,
+  base: string | null = null,
+): Promise<{
   article: Omit<FetchedArticle, "status">;
   paywalled: boolean;
 }> {
-  const buffers = {
-    article: [] as string[],
-    main: [] as string[],
-    body: [] as string[],
-  };
+  const events: { zones: number; event: PageEvent }[] = [];
   let skip = 0;
   let inArticle = 0;
   let inMain = 0;
@@ -250,11 +276,29 @@ export async function extractPage(html: string): Promise<{
   const meta: Record<string, string> = {};
   let canonical: string | null = null;
   let language: string | null = null;
-  const push = (text: string) => {
-    if (skip) return;
-    if (inArticle) buffers.article.push(text);
-    if (inMain) buffers.main.push(text);
-    buffers.body.push(text);
+  // A text node arrives in chunks that can split an entity.
+  let pending = "";
+  const push = (event: PageEvent) => {
+    if (skip || !inBody) return;
+    events.push({
+      zones: (inArticle ? ARTICLE : 0) | (inMain ? MAIN : 0) | BODY,
+      event,
+    });
+  };
+  const flushText = () => {
+    if (pending) push({ at: "text", text: decodeEntities(pending) });
+    pending = "";
+  };
+  /** Runs `done` at the element's end, when it has one. */
+  const atEnd = (element: Element, done: () => void) => {
+    try {
+      element.onEndTag(() => {
+        flushText();
+        done();
+      });
+    } catch {
+      /* a void or self-closing element has no end tag */
+    }
   };
   const rewriter = new HTMLRewriter()
     .on("html", {
@@ -307,7 +351,9 @@ export async function extractPage(html: string): Promise<{
     .on("article", {
       element(element) {
         inArticle++;
-        element.onEndTag(() => {
+        push({ at: "block" });
+        atEnd(element, () => {
+          push({ at: "block" });
           inArticle--;
         });
       },
@@ -315,20 +361,64 @@ export async function extractPage(html: string): Promise<{
     .on("main", {
       element(element) {
         inMain++;
-        element.onEndTag(() => {
+        push({ at: "block" });
+        atEnd(element, () => {
+          push({ at: "block" });
           inMain--;
         });
       },
     })
     .on(BLOCK, {
       element(element) {
-        push("\n");
-        if (element.tagName !== "br" && !element.removed)
-          try {
-            element.onEndTag(() => push("\n"));
-          } catch {
-            /* a void or self-closing element has no end tag */
-          }
+        const tag = element.tagName;
+        if (skip) return;
+        if (tag === "br") return push({ at: "break" });
+        if (tag === "hr") return push({ at: "rule" });
+        if (tag === "td" || tag === "th") return push({ at: "cell" });
+        if (tag === "ul" || tag === "ol") {
+          push({ at: "list", ordered: tag === "ol" });
+          return atEnd(element, () => push({ at: "list-end" }));
+        }
+        if (tag === "blockquote") {
+          push({ at: "quote" });
+          return atEnd(element, () => push({ at: "quote-end" }));
+        }
+        if (tag === "pre") {
+          push({ at: "pre" });
+          return atEnd(element, () => push({ at: "pre-end" }));
+        }
+        if (tag === "li") push({ at: "item" });
+        else if (/^h[1-6]$/.test(tag))
+          push({ at: "heading", level: Number(tag[1]) });
+        else push({ at: "block" });
+        atEnd(element, () => push({ at: "block" }));
+      },
+    })
+    .on("strong, b, em, i, code", {
+      element(element) {
+        const mark = MARKS[element.tagName];
+        if (skip || !mark) return;
+        push({ at: "open", mark });
+        atEnd(element, () => push({ at: "close", mark }));
+      },
+    })
+    .on("a", {
+      element(element) {
+        if (skip) return;
+        const href = pageUrl(
+          decodeEntities(element.getAttribute("href") ?? ""),
+          base,
+        );
+        push({ at: "open", mark: "link", href: href ?? undefined });
+        atEnd(element, () => push({ at: "close", mark: "link" }));
+      },
+    })
+    .on("img", {
+      element(element) {
+        const image = imageOf(element, base);
+        if (!image) return;
+        if ("url" in image) push({ at: "image", ...image });
+        else if (image.alt) push({ at: "text", text: ` ${image.alt} ` });
       },
     })
     .on("body", {
@@ -341,30 +431,33 @@ export async function extractPage(html: string): Promise<{
     })
     .onDocument({
       text(chunk) {
-        if (inBody) push(chunk.text);
+        if (!inBody || skip) return;
+        pending += chunk.text;
+        if (chunk.lastInTextNode) flushText();
       },
     });
   await rewriter.transform(new Response(html)).text();
-  const clean = (parts: string[]) =>
-    decodeEntities(parts.join(""))
-      .replace(/[ \t\f\v ]+/g, " ")
-      .replace(/ *\n */g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+  const heading = decodeEntities(meta["og:title"] ?? title).trim() || null;
+  const render = (zone: number) =>
+    renderPage(
+      events.flatMap(({ zones, event }) => (zones & zone ? [event] : [])),
+      { title: heading },
+    );
   const words = (text: string) => (text.match(/\S+/g) ?? []).length;
-  const body = clean(buffers.body);
+  const body = render(BODY);
   const chosen =
-    [clean(buffers.article), clean(buffers.main)].find(
-      (text) => words(text) >= MIN_ARTICLE_WORDS,
+    [render(ARTICLE), render(MAIN)].find(
+      (part) => words(part.text) >= MIN_ARTICLE_WORDS,
     ) ?? body;
   const author = meta.author ?? meta["article:author"] ?? null;
   return {
     paywalled: /"isAccessibleForFree"\s*:\s*(false|"false")/i.test(jsonLd),
     article: {
-      text: chosen.slice(0, 200_000),
-      wordCount: words(chosen),
-      pageWordCount: words(body),
-      title: decodeEntities(meta["og:title"] ?? title).trim() || null,
+      markdown: cutBlocks(chosen.markdown),
+      text: chosen.text.slice(0, MAX_ARTICLE_CHARS),
+      wordCount: words(chosen.text),
+      pageWordCount: words(body.text),
+      title: heading,
       authors:
         author && !/^https?:/.test(author)
           ? [decodeEntities(author).trim()]
@@ -378,33 +471,9 @@ export async function extractPage(html: string): Promise<{
   };
 }
 
-export function decodeEntities(text: string): string {
-  const named: Record<string, string> = {
-    amp: "&",
-    lt: "<",
-    gt: ">",
-    quot: '"',
-    apos: "'",
-    nbsp: " ",
-    mdash: "—",
-    ndash: "–",
-    hellip: "…",
-    rsquo: "’",
-    lsquo: "‘",
-    rdquo: "”",
-    ldquo: "“",
-  };
-  return text.replace(
-    /&(#x[\da-f]+|#\d+|[a-z]+);/gi,
-    (whole, entity: string) => {
-      if (!entity.startsWith("#")) return named[entity.toLowerCase()] ?? whole;
-      const code =
-        entity[1].toLowerCase() === "x"
-          ? Number.parseInt(entity.slice(2), 16)
-          : Number(entity.slice(1));
-      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
-        ? String.fromCodePoint(code)
-        : "";
-    },
-  );
+/** Markdown within the article limit, cut between blocks. */
+function cutBlocks(markdown: string): string {
+  if (markdown.length <= MAX_ARTICLE_CHARS) return markdown;
+  const at = markdown.lastIndexOf("\n\n", MAX_ARTICLE_CHARS);
+  return markdown.slice(0, at > 0 ? at : MAX_ARTICLE_CHARS);
 }

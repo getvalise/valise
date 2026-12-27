@@ -48,7 +48,9 @@ the answer opens the bookmark.
     - Get Details of Safari Web Page on Shortcut Input, set to Name, then Set
       Variable `Page Title` to it.
     - Get Article using Safari Reader on Shortcut Input, Get Details of
-      Article set to Body, then Set Variable `Article Body` to it.
+      Article set to Body, then Set Variable `Article Body` to it. This is
+      plain text. To keep headings, links and images, use the script under
+      [Text with its images](#text-with-its-images) instead.
 
    Outside Safari there is no title or Reader article to read; Valise fetches
    the page itself.
@@ -81,12 +83,37 @@ and run `shortcuts sign --mode anyone --input <plist> --output <file>`.
 Opening the signed file imports it; the iCloud link still comes from a
 device.
 
-If Safari Reader returns nothing for a site, the Reader steps in step 7 can be replaced by
-Run JavaScript on Web Page with `completion(document.documentElement.outerHTML);`,
-sent as `text`; Valise cuts the article out of HTML the way it does for a
-fetched page. That needs Allow Running Scripts, under Settings → Apps →
-Shortcuts → Advanced, and Shortcuts asks per site before running it, so it is
-not the default.
+### Text with its images
+
+Safari Reader's Body has no image addresses. Run JavaScript on Web Page, in
+place of the two Reader actions in step 7, sends the page's text with each
+image's address where the picture was. Set `Article Body` to its result:
+
+```js
+const page = document.cloneNode(true);
+[...page.images].forEach((image, at) => {
+  const shown = document.images[at];
+  if (/^https?:/.test(shown.currentSrc) && shown.naturalWidth > 2) {
+    for (const name of ["srcset", "data-src", "data-original", "data-lazy-src"])
+      image.removeAttribute(name);
+    image.setAttribute("src", shown.currentSrc);
+  }
+});
+page
+  .querySelectorAll(
+    "script:not([type='application/ld+json']), style, svg, iframe",
+  )
+  .forEach((node) => node.remove());
+completion(page.documentElement.outerHTML);
+```
+
+Valise cuts the article out of that HTML and fetches only the images it
+names, so a page behind a login keeps its text and those images its host
+serves without the login. The page itself is not fetched.
+
+It needs Allow Running Scripts, under Settings → Apps → Shortcuts → Advanced,
+and Shortcuts asks per site before running it. Without the setting the
+Shortcut stops with an error, so the published Shortcut uses Reader.
 
 ## The request
 
@@ -127,8 +154,10 @@ curl -sS https://app.valise.run/capture \
 - A bookmark with the URL, title, tags and note. The same URL again revises
   that bookmark rather than adding a second one.
 - The article when `text` has at least 150 words, with extractor
-  `valise-paste-1`. Valise then never fetches that page. Reader's text has
-  one line break between paragraphs; each line is shown as its own paragraph.
+  `valise-paste-1`, or `valise-paste-html-1` when it is HTML. Valise then
+  never fetches that page. Reader's text has one line break between
+  paragraphs; each line is shown as its own paragraph. HTML keeps headings,
+  links and images, and Valise copies the images within a few minutes.
 - With fewer words, or none, the link only; Valise fetches the page itself
   within a few minutes, without your login, so a paywalled page keeps the
   link and title.

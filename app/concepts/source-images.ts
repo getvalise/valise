@@ -4,15 +4,11 @@ import {
   ATTACHMENT_LIMITS,
   MAX_SOURCE_IMAGES,
 } from "~/concepts/attachment-limits";
+import { fetchImage } from "~/concepts/image-fetch";
 import { uploadAssetFile } from "~/concepts/library";
 import type { Provenance } from "~/concepts/memories";
-import {
-  type Fetcher,
-  fetchableUrl,
-  fetchFollowing,
-  readBytesCapped,
-} from "~/concepts/source-fetch";
-import { fileSize, sha256Hex } from "~/r2/objects";
+import type { Fetcher } from "~/concepts/source-fetch";
+import { fileSize } from "~/r2/objects";
 
 /**
  * A bookmark's images, fetched by Valise from URLs its client saw on the
@@ -23,13 +19,6 @@ import { fileSize, sha256Hex } from "~/r2/objects";
  * linked rather than stored again, so a rerun capture adds nothing.
  * ADR-0015, amendment of 2026-10-30 (images).
  */
-
-const IMAGE_TYPES: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-};
 
 export type ImageCapture =
   | { url: string; assetId: string; created: boolean }
@@ -88,52 +77,21 @@ async function captureOne(
 ): Promise<
   { assetId: string; size: number; created: boolean } | { refused: string }
 > {
-  const url = fetchableUrl(raw);
-  if (!url) return { refused: "not a public http(s) URL" };
-  if (cap <= 0) return { refused: "too_large" };
-  const response = await fetchFollowing(
-    url,
-    Object.keys(IMAGE_TYPES).join(", "),
-    fetcher,
-  );
-  if (!response?.ok) return { refused: "the image could not be fetched" };
-  const type = (response.headers.get("content-type") ?? "")
-    .split(";")[0]
-    .trim()
-    .toLowerCase();
-  const extension = IMAGE_TYPES[type];
-  if (!extension) {
-    await response.body?.cancel();
-    return {
-      refused: `not a PNG, JPEG, GIF or WebP image (${type || "no type"})`,
-    };
-  }
-  if (Number(response.headers.get("content-length")) > cap) {
-    await response.body?.cancel();
-    return { refused: "too_large" };
-  }
-  const { bytes, over } = await readBytesCapped(response, cap);
-  if (over) return { refused: "too_large" };
-  if (!bytes.byteLength) return { refused: "the image was empty" };
-  const held = await heldAsset(
-    env.DB,
-    provenance.userId,
-    await sha256Hex(bytes.buffer as ArrayBuffer),
-  );
+  const got = await fetchImage(raw, cap, fetcher);
+  if ("refused" in got) return { refused: got.refused };
+  const { file, sha256, host } = got;
+  const held = await heldAsset(env.DB, provenance.userId, sha256);
   // Already this bookmark's: nothing new. Held elsewhere: linked, and counted.
   if (held && linked.has(held))
     return { assetId: held, size: 0, created: false };
-  if (held) return { assetId: held, size: bytes.byteLength, created: false };
-  const name = `${url.pathname.split("/").filter(Boolean).at(-1) ?? "image"}`
-    .replace(/\.[a-z0-9]{2,5}$/i, "")
-    .slice(0, 120);
+  if (held) return { assetId: held, size: file.size, created: false };
   const asset = await uploadAssetFile(
     env,
-    new File([bytes], `${name || "image"}.${extension}`, { type }),
-    { title: `Image from ${url.hostname}` },
+    file,
+    { title: `Image from ${host}` },
     provenance,
   );
-  return { assetId: asset.assetId, size: bytes.byteLength, created: true };
+  return { assetId: asset.assetId, size: file.size, created: true };
 }
 
 /** A ready, durable asset of the owner's with exactly these bytes. */

@@ -1,3 +1,4 @@
+import { readArticleImages } from "~/concepts/article-images";
 import type { AssetEnv } from "~/concepts/assets";
 import { allowanceOf } from "~/concepts/attachment-limits";
 import { deleteAsset } from "~/concepts/library";
@@ -58,6 +59,9 @@ export function sourceStore(
     /** `list_sources`: compact rows a keyset page at a time. */
     query: (input: SourceQuery) => querySources(db, userId, input),
     article: (sourceId: string) => readSourceArticle(db, userId, sourceId),
+    /** The copies Valise holds of the newest article's images. */
+    articleImages: (sourceId: string) =>
+      readArticleImages(db, userId, sourceId),
     enrichment: (sourceId: string) =>
       readSourceEnrichment(db, userId, sourceId),
     /** Today's enrichment spend against this tenant's daily allowance. */
